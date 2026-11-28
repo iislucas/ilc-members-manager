@@ -57,6 +57,7 @@ describe('MemberDetailsComponent', () => {
       updateMember: vi.fn(),
       addMember: vi.fn(),
       deleteMember: vi.fn().mockResolvedValue(undefined),
+      mergeMembers: vi.fn(),
       scheduleAccountDeletion: vi.fn(),
       cancelAccountDeletion: vi.fn(),
       createNextMemberId: vi.fn(),
@@ -882,7 +883,7 @@ describe('MemberDetailsComponent', () => {
       emails: ['other@example.com'],
     };
 
-    it('displays Schedule Deletion button for non-admin editing own profile', async () => {
+    it('displays Schedule Deletion in header actions menu for non-admin editing own profile', async () => {
       firebaseStateServiceMock.user.set({
         isAdmin: false,
         member: mockMember,
@@ -895,12 +896,18 @@ describe('MemberDetailsComponent', () => {
       await fixture.whenStable();
 
       const el = fixture.nativeElement as HTMLElement;
-      const deleteButton = el.querySelector('.delete-button');
-      expect(deleteButton).toBeTruthy();
-      expect(deleteButton?.textContent).toContain('Schedule Deletion');
+      const menuTrigger = el.querySelector('.header-actions-menu-trigger') as HTMLButtonElement;
+      expect(menuTrigger).toBeTruthy();
+      menuTrigger.click();
+      fixture.detectChanges();
+
+      const deleteItem = el.querySelector('.delete-action-item');
+      expect(deleteItem).toBeTruthy();
+      expect(deleteItem?.textContent).toContain('Schedule Deletion');
+      expect(el.querySelector('.merge-action-item')).toBeNull();
     });
 
-    it('does not display any deletion button for non-admin editing someone else', async () => {
+    it('does not display header actions menu for non-admin editing someone else', async () => {
       firebaseStateServiceMock.user.set({
         isAdmin: false,
         member: mockMember,
@@ -913,11 +920,10 @@ describe('MemberDetailsComponent', () => {
       await fixture.whenStable();
 
       const el = fixture.nativeElement as HTMLElement;
-      const deleteButton = el.querySelector('.delete-button');
-      expect(deleteButton).toBeNull();
+      expect(el.querySelector('.header-actions-menu-trigger')).toBeNull();
     });
 
-    it('displays Schedule Deletion button for admin editing their own profile', async () => {
+    it('displays Merge and Schedule Deletion in header actions menu for admin editing their own profile', async () => {
       firebaseStateServiceMock.user.set({
         isAdmin: true,
         member: mockMember,
@@ -930,12 +936,18 @@ describe('MemberDetailsComponent', () => {
       await fixture.whenStable();
 
       const el = fixture.nativeElement as HTMLElement;
-      const deleteButton = el.querySelector('.delete-button');
-      expect(deleteButton).toBeTruthy();
-      expect(deleteButton?.textContent).toContain('Schedule Deletion');
+      const menuTrigger = el.querySelector('.header-actions-menu-trigger') as HTMLButtonElement;
+      expect(menuTrigger).toBeTruthy();
+      menuTrigger.click();
+      fixture.detectChanges();
+
+      expect(el.querySelector('.merge-action-item')).toBeTruthy();
+      const deleteItem = el.querySelector('.delete-action-item');
+      expect(deleteItem).toBeTruthy();
+      expect(deleteItem?.textContent).toContain('Schedule Deletion');
     });
 
-    it('displays Delete (Admin) button for admin editing someone else', async () => {
+    it('displays Merge and Delete (Admin) in header actions menu for admin editing someone else', async () => {
       firebaseStateServiceMock.user.set({
         isAdmin: true,
         member: mockMember,
@@ -948,13 +960,25 @@ describe('MemberDetailsComponent', () => {
       await fixture.whenStable();
 
       const el = fixture.nativeElement as HTMLElement;
-      const deleteButton = el.querySelector('.delete-button');
-      expect(deleteButton).toBeTruthy();
-      expect(deleteButton?.textContent).toContain('Delete (Admin)');
+      const menuTrigger = el.querySelector('.header-actions-menu-trigger') as HTMLButtonElement;
+      expect(menuTrigger).toBeTruthy();
+      menuTrigger.click();
+      fixture.detectChanges();
+
+      const mergeItem = el.querySelector('.merge-action-item') as HTMLButtonElement;
+      expect(mergeItem).toBeTruthy();
+      expect(mergeItem.textContent).toContain('Merge with another member');
+
+      const deleteItem = el.querySelector('.delete-action-item');
+      expect(deleteItem).toBeTruthy();
+      expect(deleteItem?.textContent).toContain('Delete (Admin)');
+
+      mergeItem.click();
+      fixture.detectChanges();
+      expect(component.showMergeModal()).toBe(true);
     });
 
-    it('calls scheduleAccountDeletion and NOT deleteMember when member schedules own deletion', async () => {
-      vi.spyOn(window, 'confirm').mockReturnValue(true);
+    it('opens schedule deletion dialog and calls scheduleAccountDeletion when member confirms own deletion', async () => {
       (dataManagerServiceMock.scheduleAccountDeletion as any).mockResolvedValue({
         success: true,
         scheduledDeletionDate: '2026-10-25',
@@ -975,8 +999,13 @@ describe('MemberDetailsComponent', () => {
       await component.deleteMember(event);
 
       expect(component.showDeleteConfirmModal()).toBe(false);
+      expect(component.showScheduleDeletionModal()).toBe(true);
       expect(dataManagerServiceMock.deleteMember).not.toHaveBeenCalled();
+
+      await component.confirmScheduleDeletion();
+      expect(component.showScheduleDeletionModal()).toBe(false);
       expect(dataManagerServiceMock.scheduleAccountDeletion).toHaveBeenCalledWith('test-id');
+      expect(component.editableMember().scheduledDeletionDate).toBe('2026-10-25');
     });
 
     it('opens confirm modal when admin clicks delete button for another member', async () => {

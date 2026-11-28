@@ -705,4 +705,18 @@ export const ICONS = {
     width: defaultSize,
     height: defaultSize,
   },
+  merge: {
+    viewbox: '0 -960 960 960',
+    fill: 'currentColor',
+    html: `<path d="m256-160-56-56 240-240v-231l-64 64-56-57 160-160 160 160-56 57-64-64v231l240 240-56 56-224-224-224 224Z"/>`,
+    width: defaultSize,
+    height: defaultSize,
+  },
+  swap_horiz: {
+    viewbox: '0 -960 960 960',
+    fill: 'currentColor',
+    html: `<path d="M280-160 80-360l200-200 56 57-103 103h287v80H233l103 103-56 57Zm400-240-56-57 103-103H440v-80h287L624-743l56-57 200 200-200 200Z"/>`,
+    width: defaultSize,
+    height: defaultSize,
+  },
 };

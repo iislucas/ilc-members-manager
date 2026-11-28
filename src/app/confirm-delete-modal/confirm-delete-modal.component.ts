@@ -39,6 +39,9 @@ export class ConfirmDeleteModalComponent {
   );
   requireConfirmationWord = input<boolean>(true);
   confirmWord = input<string>('DELETE');
+  confirmButtonLabel = input<string>('Permanently Delete');
+  workingLabel = input<string>('');
+  checkboxLabel = input<string>('');
 
   // Outputs
   confirmed = output<void>();

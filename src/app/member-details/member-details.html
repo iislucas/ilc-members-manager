@@ -4,7 +4,87 @@
   <app-member-row-header
     [member]="e"
     [isDirty]="isDirty()"
-  ></app-member-row-header>
+  >
+    @if (showHeaderActionsMenu()) {
+      <div rowActions class="header-actions-menu-container">
+        <button
+          type="button"
+          class="icon-only-button header-actions-menu-trigger"
+          (click)="toggleHeaderMenu($event)"
+          [attr.aria-expanded]="headerMenuOpen()"
+          aria-haspopup="true"
+          aria-label="Member actions"
+          title="Member actions"
+        >
+          <app-icon name="more_vert" />
+        </button>
+        @if (headerMenuOpen()) {
+          <div
+            class="menu-overlay transparent"
+            (click)="headerMenuOpen.set(false); $event.stopPropagation()"
+          ></div>
+          <div class="header-actions-menu">
+            @if (canMergeMember()) {
+              <button
+                type="button"
+                class="menu-item merge-action-item"
+                [disabled]="isDirty()"
+                (click)="openMergeModal($event)"
+              >
+                <app-icon name="merge" />
+                <span class="action-text">
+                  <span class="action-label">Merge with another member…</span>
+                  <span class="action-note">
+                    @if (isDirty()) {
+                      Save or undo unsaved changes before merging.
+                    } @else {
+                      Combine a duplicate record into one profile.
+                    }
+                  </span>
+                </span>
+              </button>
+            }
+            @if (canShowDeleteAction()) {
+              <button
+                type="button"
+                class="menu-item delete-action-item"
+                (click)="deleteMember($event)"
+              >
+                <app-icon name="trash" />
+                <span class="action-text">
+                  <span class="action-label">
+                    {{ !isEditingSelf() && userIsAdmin() ? "Delete (Admin)" : "Schedule Deletion" }}
+                  </span>
+                  <span class="action-note">
+                    @if (!isEditingSelf() && userIsAdmin()) {
+                      Permanently delete this member record.
+                    } @else {
+                      Schedule this account for deletion in 30 days.
+                    }
+                  </span>
+                </span>
+              </button>
+            }
+          </div>
+        }
+      </div>
+    }
+  </app-member-row-header>
+
+  @if (mergeSuccessMessage(); as msg) {
+    <div class="note-box merge-success-banner">
+      <app-icon name="check_circle" />
+      <span>{{ msg }}</span>
+      <button
+        type="button"
+        class="icon-only-button"
+        (click)="mergeSuccessMessage.set(null)"
+        aria-label="Dismiss merge confirmation"
+      >
+        <app-icon name="close" />
+      </button>
+    </div>
+  }
 
   @if (e.scheduledDeletionDate) {
     <div class="deletion-notice top-notice">
@@ -1344,15 +1424,6 @@
               </button>
             }
           </div>
-        } @else if (canDelete() && (userIsAdmin() || isEditingSelf())) {
-          <button
-            type="button"
-            class="delete-button"
-            (click)="deleteMember($event)"
-          >
-            <app-icon name="trash" fill="#000" />
-            {{ !isEditingSelf() && userIsAdmin() ? "Delete (Admin)" : "Schedule Deletion" }}
-          </button>
         }
       </div>
     </div>
@@ -1367,4 +1438,27 @@
     (confirmed)="confirmAdminDelete()"
     (cancelled)="showDeleteConfirmModal.set(false)"
   ></app-confirm-delete-modal>
+
+  <app-confirm-delete-modal
+    [isOpen]="showScheduleDeletionModal()"
+    title="Schedule Account Deletion"
+    [entityName]="editableMember().name"
+    [entityIdentifier]="editableMember().memberId || editableMember().docId"
+    entityType="Account"
+    warningMessage="Your account will be scheduled for anonymization and deletion in 30 days. You can cancel this request at any time before the scheduled deletion date."
+    [requireConfirmationWord]="false"
+    confirmButtonLabel="Schedule Deletion"
+    workingLabel="Scheduling deletion..."
+    checkboxLabel="I understand my account will be scheduled for deletion in 30 days."
+    (confirmed)="confirmScheduleDeletion()"
+    (cancelled)="showScheduleDeletionModal.set(false)"
+  ></app-confirm-delete-modal>
+
+  <app-merge-members-modal
+    [isOpen]="showMergeModal()"
+    [member]="member()"
+    [allMembers]="allMembers()"
+    (merged)="onMemberMerged($event)"
+    (cancelled)="showMergeModal.set(false)"
+  ></app-merge-members-modal>
 </div>

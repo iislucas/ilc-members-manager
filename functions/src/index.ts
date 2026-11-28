@@ -217,6 +217,7 @@ lazyAll(() => require('./mail-processor') as typeof import('./mail-processor'), 
 lazy(() => require('./unsubscribe-handler') as typeof import('./unsubscribe-handler'), 'unsubscribeHandler');
 
 lazy(() => require('./manage-admin') as typeof import('./manage-admin'), 'setAdminPrivilege');
+lazy(() => require('./merge-members') as typeof import('./merge-members'), 'mergeMembers');
 
 Object.defineProperty(exports, 'actions', {
   enumerable: true,

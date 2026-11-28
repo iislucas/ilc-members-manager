@@ -53,6 +53,7 @@ import { IlcEvent, EventStatus, initEvent, firestoreDocToIlcEvent, Product, fire
 import { Grading, GradingFsDoc, firestoreDocToGrading } from '../../functions/src/data-model/gradings';
 import { UploadItem, firestoreDocToUploadItem, initUploadItem } from '../../functions/src/data-model/materials';
 import { Member, initMember, InstructorPublicData, initInstructor, MemberFsDoc, firestoreDocToMember, firestoreDocToInstructorPublicData, isValidPrimaryInstructorId } from '../../functions/src/data-model/members';
+import { MergeMembersRequest, MergeMembersResponse } from '../../functions/src/data-model/member-merge';
 import { Order, firestoreDocToOrder, OrderFsDoc, SquareSpaceOrder, SquareSpaceLineItem, MemberOrder, firestoreDocToMemberOrder, OrderKind } from '../../functions/src/data-model/orders';
 import { School, initSchool, SchoolFsDoc, firestoreDocToSchool } from '../../functions/src/data-model/schools';
 import { Counters } from '../../functions/src/data-model/system';
@@ -3357,6 +3358,29 @@ export class DataManagerService implements OnDestroy {
     );
     const result = await fn({ memberDocId });
     return result.data;
+  }
+
+  /**
+   * Merges `removeMemberDocId` into `keepMemberDocId` via the admin-only
+   * `mergeMembers` Cloud Function and immediately updates local caches.
+   */
+  async mergeMembers(request: MergeMembersRequest): Promise<MergeMembersResponse> {
+    const existingKeep = this.members.get(request.keepMemberDocId);
+    const existingRemove = this.members.get(request.removeMemberDocId);
+    const fn = httpsCallable<MergeMembersRequest, MergeMembersResponse>(
+      this.functions,
+      'mergeMembers',
+    );
+    const result = await fn(request);
+    const res = result.data;
+    if (res.success) {
+      await this.persistMemberLocally(res.mergedMember, existingKeep?.primarySchoolId);
+      await this.removeMemberLocally(
+        res.removedMemberDocId,
+        existingRemove?.primarySchoolId,
+      );
+    }
+    return res;
   }
 
   // --- Uploads & Materials Management ---------------------------------------

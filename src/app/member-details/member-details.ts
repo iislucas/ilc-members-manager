@@ -75,6 +75,8 @@ import { MemberRowHeaderComponent } from '../member-row-header/member-row-header
 import { ImageUploadPreviewComponent } from '../image-upload-preview/image-upload-preview';
 import { MarkdownEditor } from '../markdown-editor/markdown-editor';
 import { ConfirmDeleteModalComponent } from '../confirm-delete-modal/confirm-delete-modal.component';
+import { MergeMembersModalComponent } from '../merge-members-modal/merge-members-modal';
+import { MergeMembersResponse } from '../../../functions/src/data-model/member-merge';
 import { PasswordSetupComponent } from '../inline-auth/password-setup.component';
 import { environment } from '../../environments/environment';
 import { NotificationService } from '../notification.service';
@@ -122,6 +124,7 @@ export interface GroupedSeriesGrant {
     ImageUploadPreviewComponent,
     MarkdownEditor,
     ConfirmDeleteModalComponent,
+    MergeMembersModalComponent,
     PasswordSetupComponent,
   ],
   templateUrl: './member-details.html',
@@ -137,7 +140,11 @@ export class MemberDetailsComponent {
   // Maybe we can use membersService.members? and not need this...?
   allMembers = input.required<Member[]>();
   close = output();
+  headerMenuOpen = signal<boolean>(false);
   showDeleteConfirmModal = signal<boolean>(false);
+  showScheduleDeletionModal = signal<boolean>(false);
+  showMergeModal = signal<boolean>(false);
+  mergeSuccessMessage = signal<string | null>(null);
 
   // Constants
   environment = environment;
@@ -590,6 +597,24 @@ export class MemberDetailsComponent {
   /** True when the signed-in user can set or change their own account password here. */
   canManageOwnPassword = computed(
     () => this.isEditingSelf() && !!this.firebaseState.user()?.firebaseUser?.email,
+  );
+
+  /** True when the admin can initiate a member merge from this member view. */
+  canMergeMember = computed(
+    () => this.userIsAdmin() && Boolean(this.editableMember().docId),
+  );
+
+  /** True when Delete (Admin) or Schedule Deletion should appear in the header actions menu. */
+  canShowDeleteAction = computed(
+    () =>
+      !this.editableMember().scheduledDeletionDate &&
+      this.canDelete() &&
+      (this.userIsAdmin() || this.isEditingSelf()),
+  );
+
+  /** True when at least one action is available in the vertical dots header menu. */
+  showHeaderActionsMenu = computed(
+    () => this.canMergeMember() || this.canShowDeleteAction(),
   );
 
   /** Primary email for filtering orders / events. */
@@ -1624,42 +1649,93 @@ export class MemberDetailsComponent {
     }
   }
 
+  toggleHeaderMenu($event: Event) {
+    $event.preventDefault();
+    $event.stopPropagation();
+    this.headerMenuOpen.update((open) => !open);
+  }
+
+  openMergeModal($event: Event) {
+    $event.preventDefault();
+    $event.stopPropagation();
+    this.headerMenuOpen.set(false);
+    if (!this.canMergeMember() || this.isDirty()) return;
+    this.mergeSuccessMessage.set(null);
+    this.showMergeModal.set(true);
+  }
+
+  async onMemberMerged(res: MergeMembersResponse): Promise<void> {
+    this.showMergeModal.set(false);
+    if (res.keptMemberDocId !== this.member().docId) {
+      this.gotoMember(res.keptMemberDocId);
+      return;
+    }
+
+    this.form().reset();
+    this.memberFormModel.set(structuredClone(res.mergedMember));
+    this.instructorIdAssignment.set(this.initInstructorIdAssignment());
+    this.memberIdAssignment.set(this.initMemberIdAssignment());
+
+    if (res.keptMemberDocId && this.userIsAdmin()) {
+      this.isLoadingVideoGrants.set(true);
+      try {
+        const grants = await this.membersService.getMemberVideoGrants(res.keptMemberDocId);
+        this.memberVideoGrants.set(grants);
+      } catch (err) {
+        console.error('Failed to reload video grants after merge:', err);
+      } finally {
+        this.isLoadingVideoGrants.set(false);
+      }
+    }
+
+    const parts: string[] = [];
+    if (res.stats.videoGrantsTotal > 0) {
+      parts.push(`${res.stats.videoGrantsTotal} video grant${res.stats.videoGrantsTotal === 1 ? '' : 's'}`);
+    }
+    if (res.stats.gradingsTransferred > 0) {
+      parts.push(`${res.stats.gradingsTransferred} grading${res.stats.gradingsTransferred === 1 ? '' : 's'} transferred`);
+    }
+    const detail = parts.length > 0 ? ` (${parts.join(', ')})` : '';
+    this.mergeSuccessMessage.set(`Members merged successfully${detail}.`);
+  }
+
   async deleteMember($event: Event) {
     $event.preventDefault();
     $event.stopPropagation();
-    const member = this.editableMember();
+    this.headerMenuOpen.set(false);
 
-    // Members cannot delete their own account directly; they can only mark it for deletion.
+    // Members cannot delete their own account directly; they can only schedule deletion.
     if (this.isEditingSelf() || !this.userIsAdmin()) {
-      if (
-        confirm(
-          `Are you sure you want to schedule your account for deletion in 30 days?`,
-        )
-      ) {
-        this.asyncError.set(null);
-        if (member.docId) {
-          try {
-            const res = await this.membersService.scheduleAccountDeletion(
-              member.docId,
-            );
-            if (res.success) {
-              this.memberFormModel.update((m) => ({
-                ...m,
-                scheduledDeletionDate: res.scheduledDeletionDate,
-              }));
-            }
-          } catch (e: unknown) {
-            console.error(e);
-            this.asyncError.set(e as Error);
-          }
-        }
-      }
+      this.showScheduleDeletionModal.set(true);
       return;
     }
 
     // Administrators deleting another member's account:
     // Open safety confirmation modal to prevent accidental immediate deletion
     this.showDeleteConfirmModal.set(true);
+  }
+
+  async confirmScheduleDeletion(): Promise<void> {
+    const member = this.editableMember();
+    if (!member.docId) return;
+
+    this.asyncError.set(null);
+    try {
+      const res = await this.membersService.scheduleAccountDeletion(
+        member.docId,
+      );
+      if (res.success) {
+        this.memberFormModel.update((m) => ({
+          ...m,
+          scheduledDeletionDate: res.scheduledDeletionDate,
+        }));
+      }
+      this.showScheduleDeletionModal.set(false);
+    } catch (e: unknown) {
+      console.error(e);
+      this.asyncError.set(e as Error);
+      this.showScheduleDeletionModal.set(false);
+    }
   }
 
   async confirmAdminDelete(): Promise<void> {

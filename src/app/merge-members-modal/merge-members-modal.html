@@ -1,0 +1,594 @@
+@if (isOpen()) {
+  @let keep = keepMember();
+  @let remove = removeMember();
+  @let plan = mergePlan();
+  @let choices = effectiveChoices();
+
+  <div class="modal-backdrop" (click)="onCancel()" role="presentation">
+    <div
+      class="modal-dialog merge-modal-dialog"
+      (click)="$event.stopPropagation()"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Merge Members"
+    >
+      <div class="modal-header">
+        <div class="header-title-group">
+          <div class="merge-icon-wrapper">
+            <app-icon name="merge" width="22px" height="22px" />
+          </div>
+          <div>
+            <h3>Merge Members</h3>
+            <p class="header-subtitle">
+              Combine two duplicate member records into one, keeping all emails, videos, and history.
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          class="icon-only-button"
+          (click)="onCancel()"
+          [disabled]="isMerging()"
+          aria-label="Close merge dialog"
+          title="Close"
+        >
+          <app-icon name="close" width="20px" height="20px" />
+        </button>
+      </div>
+
+      <div class="modal-body">
+        <!-- Member Pair Selection / Mini-Cards -->
+        <div class="member-pair-grid">
+          <!-- Left Mini-Card: Keep -->
+          <div class="member-mini-card keep-card">
+            <div class="mini-card-header">
+              <span class="role-badge keep-badge">Keep</span>
+              @if (keep.memberId) {
+                <span class="identifier-chip">{{ keep.memberId }}</span>
+              } @else {
+                <span class="missing-identifier-chip">No Member ID</span>
+              }
+              @if (keep.instructorId) {
+                <span class="identifier-chip">Inst #{{ keep.instructorId }}</span>
+              }
+            </div>
+            <div class="mini-card-name">
+              {{ keep.name.trim() || "[Unnamed Member]" }}
+            </div>
+            <div class="mini-card-emails">
+              @for (em of keep.emails; track em) {
+                <span class="email-chip">{{ em }}</span>
+              } @empty {
+                <span class="muted-text">No email address</span>
+              }
+            </div>
+            <div class="mini-card-meta">
+              <span class="identifier-chip">{{ keep.membershipType }}</span>
+              @if (keep.currentMembershipExpires && keep.membershipType !== MembershipType.Life) {
+                <span class="meta-text">exp {{ keep.currentMembershipExpires }}</span>
+              }
+              @if (formatLocation(keep); as loc) {
+                <span class="meta-text">{{ loc }}</span>
+              }
+            </div>
+            @let keepLevels = formatLevels(keep);
+            @if (keepLevels.length > 0) {
+              <div class="level-info mini-card-levels">
+                @for (lvl of keepLevels; track lvl) {
+                  <span class="level-chip">{{ lvl }}</span>
+                }
+              </div>
+            }
+            <div class="mini-card-counts">
+              <span>{{ keepVideoGrants().length }} video grant{{ keepVideoGrants().length === 1 ? "" : "s" }}</span>
+              <span>·</span>
+              <span>{{ keep.gradingDocIds.length }} grading{{ keep.gradingDocIds.length === 1 ? "" : "s" }}</span>
+            </div>
+          </div>
+
+          <!-- Swap Button -->
+          <div class="swap-column">
+            <button
+              type="button"
+              class="subtle-button swap-btn"
+              [disabled]="!remove || isMerging()"
+              (click)="swapMembers()"
+              title="Swap which member is kept and which is removed"
+              aria-label="Swap kept and removed members"
+            >
+              <app-icon name="swap_horiz" width="20px" height="20px" />
+              <span>Swap</span>
+            </button>
+          </div>
+
+          <!-- Right Mini-Card: Search or Selected Remove Member -->
+          @if (!remove) {
+            <div class="member-mini-card picker-card">
+              <div class="mini-card-header">
+                <span class="role-badge remove-badge">Merge &amp; Remove</span>
+              </div>
+              <label for="mergeMemberSearch" class="picker-label">
+                Find the duplicate member by email, name, or ID:
+              </label>
+              <div class="member-search-wrapper">
+                <div class="search-input-box">
+                  <app-icon name="search" class="search-icon" />
+                  <input
+                    id="mergeMemberSearch"
+                    type="text"
+                    class="member-search-input"
+                    placeholder="Type email, name, or member ID..."
+                    [value]="searchTerm()"
+                    (input)="onSearchInput($event)"
+                    (focus)="onSearchFocus()"
+                    (blur)="onSearchBlur()"
+                    (keydown)="onSearchKeydown($event)"
+                    autocomplete="off"
+                    spellcheck="false"
+                  />
+                </div>
+                @if (dropdownOpen()) {
+                  @let matches = searchMatches();
+                  <div class="search-dropdown">
+                    @for (candidate of matches.items; track candidate.docId; let i = $index) {
+                      <button
+                        type="button"
+                        class="menu-item search-result-item"
+                        [class.active]="i === highlightedIndex()"
+                        (mousedown)="selectOtherMember(candidate)"
+                        (mouseenter)="highlightedIndex.set(i)"
+                      >
+                        <div class="result-top">
+                          <span class="identifier-chip">{{ candidate.memberId || "No ID" }}</span>
+                          <strong>{{ candidate.name.trim() || "[Unnamed]" }}</strong>
+                          <span class="result-type">{{ candidate.membershipType }}</span>
+                        </div>
+                        <div class="result-emails">
+                          @if (candidate.emails.length > 0) {
+                            {{ candidate.emails.join(", ") }}
+                          } @else {
+                            No email
+                          }
+                        </div>
+                      </button>
+                    } @empty {
+                      <div class="search-empty">No matching members found.</div>
+                    }
+                    @if (matches.totalCount > matches.items.length) {
+                      <div class="search-more-hint">
+                        Showing top {{ matches.items.length }} of {{ matches.totalCount }} matches — type more to narrow.
+                      </div>
+                    }
+                  </div>
+                }
+              </div>
+
+              @let suggestions = suggestedDuplicates();
+              @if (suggestions.length > 0) {
+                <div class="suggested-duplicates">
+                  <span class="suggestions-label">Likely duplicates:</span>
+                  <div class="suggestions-list">
+                    @for (dup of suggestions; track dup.docId) {
+                      <button
+                        type="button"
+                        class="subtle-button suggestion-btn"
+                        (click)="selectOtherMember(dup)"
+                      >
+                        <app-icon name="person_search" />
+                        <span>{{ formatMemberTitle(dup) }}</span>
+                        @if (dup.emails[0]; as dupEmail) {
+                          <span class="small-email">{{ dupEmail }}</span>
+                        }
+                      </button>
+                    }
+                  </div>
+                </div>
+              }
+            </div>
+          } @else {
+            <div class="member-mini-card remove-card">
+              <div class="mini-card-header">
+                <span class="role-badge remove-badge">Merge &amp; Remove</span>
+                @if (remove.memberId) {
+                  <span class="identifier-chip">{{ remove.memberId }}</span>
+                } @else {
+                  <span class="missing-identifier-chip">No Member ID</span>
+                }
+                @if (remove.instructorId) {
+                  <span class="identifier-chip">Inst #{{ remove.instructorId }}</span>
+                }
+                <button
+                  type="button"
+                  class="inline-link-button change-member-btn"
+                  [disabled]="isMerging()"
+                  (click)="clearOtherMember()"
+                >
+                  Change
+                </button>
+              </div>
+              <div class="mini-card-name">
+                {{ remove.name.trim() || "[Unnamed Member]" }}
+              </div>
+              <div class="mini-card-emails">
+                @for (em of remove.emails; track em) {
+                  <span class="email-chip">{{ em }}</span>
+                } @empty {
+                  <span class="muted-text">No email address</span>
+                }
+              </div>
+              <div class="mini-card-meta">
+                <span class="identifier-chip">{{ remove.membershipType }}</span>
+                @if (remove.currentMembershipExpires && remove.membershipType !== MembershipType.Life) {
+                  <span class="meta-text">exp {{ remove.currentMembershipExpires }}</span>
+                }
+                @if (formatLocation(remove); as loc) {
+                  <span class="meta-text">{{ loc }}</span>
+                }
+              </div>
+              @let removeLevels = formatLevels(remove);
+              @if (removeLevels.length > 0) {
+                <div class="level-info mini-card-levels">
+                  @for (lvl of removeLevels; track lvl) {
+                    <span class="level-chip">{{ lvl }}</span>
+                  }
+                </div>
+              }
+              <div class="mini-card-counts">
+                <span>{{ removeVideoGrants().length }} video grant{{ removeVideoGrants().length === 1 ? "" : "s" }}</span>
+                <span>·</span>
+                <span>{{ remove.gradingDocIds.length }} grading{{ remove.gradingDocIds.length === 1 ? "" : "s" }}</span>
+              </div>
+            </div>
+          }
+        </div>
+
+        <!-- Merge Plan Details (shown once a second member is selected) -->
+        @if (remove && plan) {
+          <!-- 1. Conflicts / Decisions -->
+          <section class="merge-section">
+            <div class="section-title-row">
+              <h4>
+                Data Conflicts &amp; Choices
+                @if (plan.conflicts.length > 0) {
+                  <span class="count-badge conflict-badge">
+                    {{ plan.conflicts.length }} field{{ plan.conflicts.length === 1 ? "" : "s" }} differ
+                  </span>
+                } @else {
+                  <span class="count-badge ok-badge">No conflicts</span>
+                }
+              </h4>
+            </div>
+
+            @if (plan.conflicts.length === 0) {
+              <div class="note-box clean-merge-note">
+                <app-icon name="check_circle" />
+                <span>
+                  All non-empty fields match or only exist on one member. Nothing will be overwritten.
+                </span>
+              </div>
+            } @else {
+              <p class="section-hint">
+                Both records have values for these fields. Smart defaults are pre-selected (higher levels, later expiry dates, combined notes) — click either option to choose which value to keep.
+              </p>
+              <div class="conflicts-list">
+                @for (field of plan.conflicts; track field.key) {
+                  @let selected = choices[field.key];
+                  <div class="conflict-row">
+                    <div class="conflict-field-header">
+                      <span class="conflict-field-label">{{ field.label }}</span>
+                      @if (reasonBadgeText(field.reason); as badge) {
+                        <span class="tag-chip reason-chip">{{ badge }}</span>
+                      }
+                    </div>
+                    @if (field.key === MergeFieldKey.StripeCustomerId) {
+                      <p class="conflict-field-note">
+                        Active Stripe subscriptions from both records are preserved; choose which Stripe Customer ID opens in Manage Billing.
+                      </p>
+                    }
+                    <div
+                      class="conflict-options"
+                      [class.three-options]="field.allowCombine"
+                      role="radiogroup"
+                      [attr.aria-label]="'Choose value for ' + field.label"
+                    >
+                      <button
+                        type="button"
+                        class="choice-option"
+                        role="radio"
+                        [attr.aria-checked]="selected === MergeChoice.Keep"
+                        [class.selected]="selected === MergeChoice.Keep"
+                        [disabled]="isMerging()"
+                        (click)="setFieldChoice(field.key, MergeChoice.Keep)"
+                      >
+                        <div class="choice-source">
+                          <span class="choice-radio-dot"></span>
+                          <span>From Keep ({{ keep.memberId || keep.name || "A" }})</span>
+                        </div>
+                        <div class="choice-value">{{ field.keepDisplay }}</div>
+                      </button>
+
+                      <button
+                        type="button"
+                        class="choice-option"
+                        role="radio"
+                        [attr.aria-checked]="selected === MergeChoice.Remove"
+                        [class.selected]="selected === MergeChoice.Remove"
+                        [disabled]="isMerging()"
+                        (click)="setFieldChoice(field.key, MergeChoice.Remove)"
+                      >
+                        <div class="choice-source">
+                          <span class="choice-radio-dot"></span>
+                          <span>From Removed ({{ remove.memberId || remove.name || "B" }})</span>
+                        </div>
+                        <div class="choice-value">{{ field.removeDisplay }}</div>
+                      </button>
+
+                      @if (field.allowCombine) {
+                        <button
+                          type="button"
+                          class="choice-option"
+                          role="radio"
+                          [attr.aria-checked]="selected === MergeChoice.Combine"
+                          [class.selected]="selected === MergeChoice.Combine"
+                          [disabled]="isMerging()"
+                          (click)="setFieldChoice(field.key, MergeChoice.Combine)"
+                        >
+                          <div class="choice-source">
+                            <span class="choice-radio-dot"></span>
+                            <span>Combine Both</span>
+                          </div>
+                          <div class="choice-value combined-preview">{{ field.combinedDisplay }}</div>
+                        </button>
+                      }
+                    </div>
+                  </div>
+                }
+              </div>
+            }
+          </section>
+
+          <!-- 2. Automatically Merged Collections (Emails, Videos, Tags, Linked Records) -->
+          <section class="merge-section">
+            <h4>Merged Collections (Union)</h4>
+            <div class="union-grid">
+              <!-- Emails -->
+              <div class="union-card">
+                <div class="union-card-title">
+                  <app-icon name="mail" />
+                  <span>Emails (Union — {{ orderedMergedEmails().length }} total)</span>
+                </div>
+                @if (orderedMergedEmails().length > 0) {
+                  <div class="union-chips">
+                    @for (em of orderedMergedEmails(); track em; let first = $first) {
+                      <button
+                        type="button"
+                        class="email-pill-btn"
+                        [class.primary-email-pill]="first"
+                        [disabled]="isMerging() || orderedMergedEmails().length <= 1"
+                        (click)="setPrimaryEmail(em)"
+                        [title]="first ? 'Primary email for orders and subscriptions' : 'Click to make primary email'"
+                      >
+                        <span>{{ em }}</span>
+                        @if (first) {
+                          <span class="primary-badge">Primary</span>
+                        }
+                        @if (isEmailAddedFromRemove(em)) {
+                          <span class="added-badge">+ added</span>
+                        }
+                      </button>
+                    }
+                  </div>
+                  <p class="union-hint">
+                    Union of both members' email addresses — every email stays linked for sign-in.@if (orderedMergedEmails().length > 1) { Click an email to set it as primary for future orders &amp; subscriptions.}
+                  </p>
+                } @else {
+                  <p class="muted-text">No emails on either member.</p>
+                }
+              </div>
+
+              <!-- VOD Videos -->
+              <div class="union-card">
+                <div class="union-card-title">
+                  <app-icon name="video_library" />
+                  <span>VOD Videos &amp; Grants (Union)</span>
+                </div>
+                @if (isLoadingVideoGrants()) {
+                  <app-spinner>Loading video grants...</app-spinner>
+                } @else {
+                  @let vSummary = videoGrantsSummary();
+                  <p class="union-summary-line">
+                    <strong>{{ vSummary.totalUnique }}</strong> unique video/series grant{{ vSummary.totalUnique === 1 ? "" : "s" }} after merge
+                    <span class="muted-text">
+                      ({{ vSummary.keepCount }} on kept + {{ vSummary.removeCount }} on removed@if (vSummary.sharedCount > 0) {, {{ vSummary.sharedCount }} overlapping})
+                    </span>
+                  </p>
+                  @if (vSummary.addedFromRemove.length > 0) {
+                    <div class="added-grants-toggle">
+                      <button
+                        type="button"
+                        class="inline-link-button"
+                        (click)="showVideoGrantDetails.set(!showVideoGrantDetails())"
+                      >
+                        {{ showVideoGrantDetails() ? "Hide" : "Show" }} {{ vSummary.addedFromRemove.length }} video{{ vSummary.addedFromRemove.length === 1 ? "" : "s" }} added from removed member
+                      </button>
+                    </div>
+                    @if (showVideoGrantDetails()) {
+                      <ul class="added-grants-list">
+                        @for (grant of vSummary.addedFromRemove; track grant.videoId || grant.docId) {
+                          <li>{{ videoTitleForGrant(grant) }}</li>
+                        }
+                      </ul>
+                    }
+                  }
+                  @if (mergedPreview()?.classVideoLibrarySubscription) {
+                    <div class="class-lib-pill">
+                      <app-icon name="check_circle" />
+                      <span>Class Video Library access preserved</span>
+                    </div>
+                  }
+                }
+              </div>
+
+              <!-- Tags & Linked Records -->
+              <div class="union-card full-span">
+                <div class="union-card-title">
+                  <app-icon name="link" />
+                  <span>Tags, Gradings &amp; Linked Records</span>
+                </div>
+                @if (plan.mergedTags.length > 0) {
+                  <div class="union-chips">
+                    @for (tag of plan.mergedTags; track tag) {
+                      <span class="tag-chip">{{ tag }}</span>
+                    }
+                  </div>
+                }
+                <p class="union-hint">
+                  All <strong>{{ plan.mergedGradingDocIds.length }}</strong> grading record{{ plan.mergedGradingDocIds.length === 1 ? "" : "s" }}, member order history &amp; global order links, event registrations, uploaded materials, video watch progress, annotations, managed events, owned schools, and linked students from the removed member will be transferred automatically.
+                </p>
+              </div>
+            </div>
+          </section>
+
+          <!-- 3. Auto-Filled Empty Fields -->
+          @if (plan.autoFilledFromRemove.length > 0) {
+            <section class="merge-section">
+              <div class="section-title-row">
+                <h4>
+                  Auto-Filled From Removed Member
+                  <span class="count-badge info-badge">
+                    {{ plan.autoFilledFromRemove.length }} field{{ plan.autoFilledFromRemove.length === 1 ? "" : "s" }}
+                  </span>
+                </h4>
+              </div>
+              <p class="section-hint">
+                These fields are empty on the kept member and will be filled from the removed member by default.
+              </p>
+              <div class="autofill-table-wrapper">
+                <table class="autofill-table">
+                  <thead>
+                    <tr>
+                      <th>Field</th>
+                      <th>Value copied from removed member</th>
+                      <th class="col-action">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    @for (field of plan.autoFilledFromRemove; track field.key) {
+                      @let takingRemove = choices[field.key] === MergeChoice.Remove;
+                      <tr [class.skipped-autofill]="!takingRemove">
+                        <td class="autofill-label">{{ field.label }}</td>
+                        <td class="autofill-value">
+                          @if (takingRemove) {
+                            {{ field.removeDisplay }}
+                          } @else {
+                            <span class="muted-text">(leave empty)</span>
+                          }
+                        </td>
+                        <td class="col-action">
+                          <button
+                            type="button"
+                            class="inline-link-button"
+                            [disabled]="isMerging()"
+                            (click)="setFieldChoice(field.key, takingRemove ? MergeChoice.Keep : MergeChoice.Remove)"
+                          >
+                            {{ takingRemove ? "Skip" : "Use value" }}
+                          </button>
+                        </td>
+                      </tr>
+                    }
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          }
+
+          <!-- Optional Unchanged Fields Disclosure -->
+          @if (unchangedNonEmptyFields().length > 0) {
+            <div class="unchanged-toggle-row">
+              <button
+                type="button"
+                class="inline-link-button"
+                (click)="showUnchangedFields.set(!showUnchangedFields())"
+              >
+                {{ showUnchangedFields() ? "Hide" : "Show" }} {{ unchangedNonEmptyFields().length }} unchanged / kept fields
+              </button>
+              @if (showUnchangedFields()) {
+                <div class="unchanged-grid">
+                  @for (field of unchangedNonEmptyFields(); track field.key) {
+                    <div class="unchanged-item">
+                      <span class="unchanged-label">{{ field.label }}:</span>
+                      <span class="unchanged-val">{{ field.keepDisplay }}</span>
+                    </div>
+                  }
+                </div>
+              }
+            </div>
+          }
+
+          <!-- Safety Confirmation -->
+          <div class="merge-warning-box">
+            <app-icon name="warning" width="20px" height="20px" />
+            <div class="warning-copy">
+              <strong>Permanent Action</strong>
+              <p>
+                <strong>{{ formatMemberTitle(remove) }}</strong> will be permanently deleted after all selected data and linked records are merged into
+                <strong>{{ formatMemberTitle(keep) }}</strong>. A pre-deletion snapshot of the removed member is saved to audit logs.
+              </p>
+            </div>
+          </div>
+
+          <label class="confirm-checkbox-label">
+            <input
+              type="checkbox"
+              [checked]="understoodRisk()"
+              [disabled]="isMerging()"
+              (change)="onUnderstoodChange($event)"
+            />
+            <span>
+              I have reviewed the merged values and understand that <strong>{{ formatMemberTitle(remove) }}</strong> will be permanently deleted.
+            </span>
+          </label>
+        }
+
+        @if (mergeError(); as err) {
+          <div class="error-container">
+            <span class="error-message">{{ err }}</span>
+            <button
+              type="button"
+              class="icon-only-button"
+              (click)="mergeError.set(null)"
+              aria-label="Dismiss error"
+            >
+              <app-icon name="close" />
+            </button>
+          </div>
+        }
+      </div>
+
+      <div class="modal-footer">
+        <button
+          type="button"
+          class="subtle-button"
+          (click)="onCancel()"
+          [disabled]="isMerging()"
+        >
+          Cancel
+        </button>
+
+        @if (isMerging()) {
+          <app-spinner>Merging members...</app-spinner>
+        } @else {
+          <button
+            type="button"
+            class="primary-button"
+            [disabled]="!canConfirmMerge()"
+            (click)="confirmMerge()"
+          >
+            <app-icon name="merge" width="16px" height="16px" />
+            Merge Members
+          </button>
+        }
+      </div>
+    </div>
+  </div>
+}

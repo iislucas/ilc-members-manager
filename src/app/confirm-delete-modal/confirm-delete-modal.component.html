@@ -56,7 +56,11 @@
               [disabled]="isDeleting()"
             />
             <span>
-              I understand this action will immediately delete this {{ entityType().toLowerCase() }} and revoke associated access.
+              @if (checkboxLabel()) {
+                {{ checkboxLabel() }}
+              } @else {
+                I understand this action will immediately delete this {{ entityType().toLowerCase() }} and revoke associated access.
+              }
             </span>
           </label>
 
@@ -92,7 +96,7 @@
         </button>
 
         @if (isDeleting()) {
-          <app-spinner>Deleting {{ entityType().toLowerCase() }}...</app-spinner>
+          <app-spinner>{{ workingLabel() || ('Deleting ' + entityType().toLowerCase() + '...') }}</app-spinner>
         } @else {
           <button
             type="button"
@@ -101,7 +105,7 @@
             (click)="onConfirm()"
           >
             <app-icon name="trash" width="16px" height="16px" fill="currentColor"></app-icon>
-            Permanently Delete
+            {{ confirmButtonLabel() }}
           </button>
         }
       </div>

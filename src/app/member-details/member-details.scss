@@ -10,6 +10,81 @@ app-member-row-header {
   padding: 0.2em;
 }
 
+.header-actions-menu-container {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.header-actions-menu {
+  @extend .menu-style;
+  position: absolute;
+  top: calc(100% + 5px);
+  right: 0;
+  min-width: 19em;
+  z-index: 100;
+
+  .menu-item {
+    background: none;
+    border: none;
+    box-shadow: none;
+    font: inherit;
+    color: v.$text-primary;
+    text-align: left;
+    align-items: flex-start;
+    width: 100%;
+    white-space: normal;
+
+    &:hover:not(:disabled) {
+      box-shadow: none;
+    }
+
+    &:active {
+      transform: none;
+      box-shadow: none;
+    }
+
+    app-icon {
+      flex-shrink: 0;
+      margin-top: 0.1em;
+    }
+
+    &.delete-action-item:hover:not(:disabled) {
+      color: v.$heading-accent-color;
+    }
+  }
+
+  .action-text {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15em;
+  }
+
+  .action-label {
+    font-weight: 500;
+  }
+
+  .action-note {
+    font-size: 0.8em;
+    color: v.$text-secondary;
+    max-width: 22em;
+  }
+}
+
+.merge-success-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 0.75em;
+  padding: 10px 12px;
+
+  span {
+    flex-grow: 1;
+    font-size: 0.9rem;
+    color: v.$text-primary;
+  }
+}
+
 .members-link {
   cursor: pointer;
   font-size: small;
