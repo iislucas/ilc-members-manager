@@ -7,7 +7,10 @@ import { FIREBASE_APP } from './app.config';
 import { FirebaseStateService, LoginStatus, createFirebaseStateServiceMock } from './firebase-state.service';
 import { initializeApp, deleteApp, FirebaseApp } from 'firebase/app';
 import { doc, getDocs, getDoc, query, where, orderBy, limit, collection, onSnapshot, writeBatch, deleteDoc, updateDoc, setDoc } from 'firebase/firestore';
+import { httpsCallable } from 'firebase/functions';
 import { Member, initMember } from '../../functions/src/data-model/members';
+import { FindInstructorsService } from './find-instructors.service';
+import { MergeMembersResponse } from '../../functions/src/data-model/member-merge';
 import { School, initSchool } from '../../functions/src/data-model/schools';
 import { VideoItem, initVideoItem } from '../../functions/src/data-model/vod';
 import { OrderKind, OrderStatus } from '../../functions/src/data-model/orders';
@@ -47,6 +50,11 @@ vi.mock('firebase/firestore', () => {
     },
   };
 });
+
+vi.mock('firebase/functions', () => ({
+  getFunctions: vi.fn().mockReturnValue({}),
+  httpsCallable: vi.fn(),
+}));
 
 describe('DataManagerService - searchEvents', () => {
   let service: DataManagerService;
@@ -1409,6 +1417,170 @@ describe('DataManagerService - searchEvents', () => {
         'system/email-templates document does not exist, using defaults.',
       );
       warnSpy.mockRestore();
+    });
+  });
+
+  describe('mergeMembers cache updates and ordering', () => {
+    it('upserts mergedMember with localUpdatedAt BEFORE onBeforeRemove and BEFORE removing removedMemberDocId, and refreshes affected caches', async () => {
+      const syncService = TestBed.inject(IncrementalSyncService);
+      const firebaseState = TestBed.inject(FirebaseStateService);
+      const findInstructorsService = TestBed.inject(FindInstructorsService);
+
+      const adminUser: UserDetails = {
+        firebaseUser: { uid: 'admin-uid-1', email: 'admin@example.com' } as UserDetails['firebaseUser'],
+        member: { ...initMember(), docId: 'admin-doc', instructorId: '99' },
+        memberProfiles: [],
+        schoolsManaged: [],
+        isAdmin: true,
+      };
+      vi.mocked(firebaseState.user).mockReturnValue(adminUser);
+
+      const keepMember: Member = {
+        ...initMember(),
+        docId: 'keep-doc',
+        memberId: 'DE146',
+        name: 'Alexander S',
+        emails: ['a@gmail.com'],
+        primarySchoolDocId: 'school-doc-old',
+        primarySchoolId: 'SCH-OLD',
+      };
+      const removeMember: Member = {
+        ...initMember(),
+        docId: 'remove-doc',
+        memberId: '',
+        name: 'Alexander S',
+        emails: ['a@googlemail.com'],
+        primarySchoolDocId: 'school-doc-rem',
+        primarySchoolId: 'SCH-REM',
+        instructorId: 'INST-OLD',
+      };
+      service.members.setEntries([keepMember, removeMember]);
+      findInstructorsService.instructors.setEntries([
+        {
+          docId: 'remove-doc',
+          instructorId: 'INST-OLD',
+          memberId: '',
+          name: 'Alexander S',
+          country: 'Germany',
+          studentLevel: '',
+          applicationLevel: '',
+          mastersLevels: [],
+          publicEmail: '',
+          publicPhone: '',
+          publicRegionOrCity: '',
+          publicCountyOrState: '',
+          instructorWebsite: '',
+          publicClassGoogleCalendarId: '',
+          publicProfileImageUrl: '',
+          publicProfileImageThumbUrl: '',
+          publicProfileImageOriginalUrl: '',
+          publicCoverImageUrl: '',
+          publicCoverImageOriginalUrl: '',
+          publicBioMarkdown: '',
+          instructorLicenseType: 'None',
+          instructorLicenseExpires: '',
+          tags: [],
+          lastUpdated: '2026-01-01T00:00:00.000Z',
+        } as never,
+      ]);
+
+      const mergedMember: Member = {
+        ...keepMember,
+        emails: ['a@gmail.com', 'a@googlemail.com'],
+        primarySchoolDocId: 'school-doc-new',
+        primarySchoolId: 'SCH-NEW',
+        lastUpdated: '2026-11-29T12:00:00.000Z',
+      };
+      const mockResponse: MergeMembersResponse = {
+        success: true,
+        keptMemberDocId: 'keep-doc',
+        removedMemberDocId: 'remove-doc',
+        mergedMember,
+        stats: {
+          videoGrantsTransferred: 1,
+          videoGrantsTotal: 1,
+          videoProgressTransferred: 0,
+          videoTimeRangesTransferred: 0,
+          gradingsTransferred: 0,
+          registrationsTransferred: 0,
+          ordersTransferred: 0,
+          globalOrdersUpdated: 2,
+          uploadsTransferred: 0,
+          notificationsTransferred: 0,
+          pushSubscriptionsTransferred: 0,
+          schoolsUpdated: 1,
+          eventsUpdated: 1,
+          videosUpdated: 1,
+          studentsReassigned: 1,
+        },
+      };
+      vi.mocked(httpsCallable).mockReturnValue(
+        vi.fn().mockResolvedValue({ data: mockResponse }) as never,
+      );
+
+      vi.mocked(syncService.upsertCachedEntry).mockClear();
+      vi.mocked(syncService.deleteCachedEntry).mockClear();
+      const updateMembersSpy = vi.spyOn(service, 'updateMembersSync').mockResolvedValue();
+      const updateStudentsSpy = vi.spyOn(service, 'updateMyStudentsSync').mockResolvedValue();
+      const updateSchoolsSpy = vi.spyOn(service, 'updateSchoolsSync').mockResolvedValue(service.schools);
+      const updateOrdersSpy = vi.spyOn(service, 'updateOrdersSync').mockResolvedValue(service.orders);
+      const updateEventsSpy = vi.spyOn(service, 'updateEventsSync').mockResolvedValue(service.events);
+      const updateVideosSpy = vi.spyOn(service, 'updateVideosSync').mockResolvedValue(service.videos);
+      const updateInstructorsSpy = vi
+        .spyOn(findInstructorsService, 'updateInstructorsSync')
+        .mockResolvedValue();
+
+      let keptPresentDuringHook = false;
+      let removedStillPresentDuringHook = false;
+
+      const res = await service.mergeMembers(
+        {
+          keepMemberDocId: 'keep-doc',
+          removeMemberDocId: 'remove-doc',
+          choices: {},
+        },
+        {
+          onBeforeRemove: () => {
+            keptPresentDuringHook = Boolean(service.members.get('keep-doc')?.emails.includes('a@googlemail.com'));
+            removedStillPresentDuringHook = Boolean(service.members.get('remove-doc'));
+          },
+        },
+      );
+
+      expect(res.success).toBe(true);
+      // Critical ordering: kept member updated BEFORE hook, removed member still present during hook
+      expect(keptPresentDuringHook).toBe(true);
+      expect(removedStillPresentDuringHook).toBe(true);
+      // After mergeMembers completes, removed member is evicted from memory & instructor catalog
+      expect(service.members.get('keep-doc')?.emails).toEqual(['a@gmail.com', 'a@googlemail.com']);
+      expect(service.members.get('remove-doc')).toBeUndefined();
+      expect(findInstructorsService.instructors.get('INST-OLD')).toBeUndefined();
+
+      // Upsert must include localUpdatedAt so lastSyncTimestamp is not skewed ahead of server triggers
+      expect(syncService.upsertCachedEntry).toHaveBeenCalledWith(
+        'members_admin_admin-uid-1',
+        'docId',
+        expect.objectContaining({
+          docId: 'keep-doc',
+          localUpdatedAt: expect.any(String),
+        }),
+      );
+      // Old school caches for both keep (changed school) and remove (both docId & schoolId) are cleaned up
+      expect(syncService.deleteCachedEntry).toHaveBeenCalledWith('school_members_school-doc-old', 'docId', 'keep-doc');
+      expect(syncService.deleteCachedEntry).toHaveBeenCalledWith('school_members_SCH-OLD', 'docId', 'keep-doc');
+      expect(syncService.deleteCachedEntry).toHaveBeenCalledWith('members_admin_admin-uid-1', 'docId', 'remove-doc');
+      expect(syncService.deleteCachedEntry).toHaveBeenCalledWith('school_members_school-doc-rem', 'docId', 'remove-doc');
+      expect(syncService.deleteCachedEntry).toHaveBeenCalledWith('school_members_SCH-REM', 'docId', 'remove-doc');
+      expect(syncService.deleteCachedEntry).toHaveBeenCalledWith('public_instructors', 'instructorId', 'INST-OLD');
+
+      // Background delta syncs triggered for all affected collections
+      expect(updateMembersSpy).toHaveBeenCalledWith(adminUser);
+      expect(updateStudentsSpy).toHaveBeenCalledWith(adminUser);
+      expect(updateInstructorsSpy).toHaveBeenCalled();
+      expect(updateSchoolsSpy).toHaveBeenCalled();
+      expect(updateOrdersSpy).toHaveBeenCalled();
+      expect(updateEventsSpy).toHaveBeenCalled();
+      expect(updateVideosSpy).toHaveBeenCalledWith(adminUser);
     });
   });
 });

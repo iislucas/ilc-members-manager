@@ -1214,4 +1214,82 @@ describe('MemberDetailsComponent', () => {
       expect(component.levelTrackMismatchWarning()).toContain('Application 2 normally comes after Student 4');
     });
   });
+
+  describe('Member merge auto-redirect to canonical memberDocId', () => {
+    const emptyMergeStats = {
+      videoGrantsTransferred: 0,
+      videoGrantsTotal: 1,
+      videoProgressTransferred: 0,
+      videoTimeRangesTransferred: 0,
+      gradingsTransferred: 1,
+      registrationsTransferred: 0,
+      ordersTransferred: 0,
+      globalOrdersUpdated: 0,
+      uploadsTransferred: 0,
+      notificationsTransferred: 0,
+      pushSubscriptionsTransferred: 0,
+      schoolsUpdated: 0,
+      eventsUpdated: 0,
+      videosUpdated: 0,
+      studentsReassigned: 0,
+    };
+
+    it('redirects with replaceState to keptMemberDocId in onBeforeRemoveMergedMember', () => {
+      const navigateSpy = vi.spyOn(component.routingService, 'navigateTo');
+      fixture.componentRef.setInput('basePath', 'members');
+      fixture.detectChanges();
+
+      const keptMember: Member = {
+        ...mockMember,
+        docId: 'kept-doc-123',
+        memberId: 'DE146',
+      };
+
+      component.onBeforeRemoveMergedMember({
+        success: true,
+        keptMemberDocId: 'kept-doc-123',
+        removedMemberDocId: 'removed-doc-999',
+        mergedMember: keptMember,
+        stats: emptyMergeStats,
+      });
+
+      expect(navigateSpy).toHaveBeenCalledWith('members/kept-doc-123', {
+        replaceState: true,
+      });
+    });
+
+    it('redirects to keptMemberDocId with replaceState and displays confirmation banner on merge completion', async () => {
+      const navigateSpy = vi.spyOn(component.routingService, 'navigateTo');
+      component.routingService.navigateTo('members/DE146');
+      navigateSpy.mockClear();
+
+      const mergedMember: Member = {
+        ...mockMember,
+        docId: 'kept-doc-123',
+        memberId: 'DE146',
+        emails: ['a@gmail.com', 'a@googlemail.com'],
+      };
+
+      await component.onMemberMerged({
+        success: true,
+        keptMemberDocId: 'kept-doc-123',
+        removedMemberDocId: 'removed-doc-999',
+        mergedMember,
+        stats: emptyMergeStats,
+      });
+
+      expect(navigateSpy).toHaveBeenCalledWith('members/kept-doc-123', {
+        replaceState: true,
+      });
+      expect(component.showMergeModal()).toBe(false);
+      expect(component.editableMember().docId).toBe('kept-doc-123');
+      expect(component.editableMember().emails).toEqual([
+        'a@gmail.com',
+        'a@googlemail.com',
+      ]);
+      expect(component.mergeSuccessMessage()).toContain('Members merged successfully');
+      expect(component.mergeSuccessMessage()).toContain('1 video grant');
+      expect(component.mergeSuccessMessage()).toContain('1 grading transferred');
+    });
+  });
 });

@@ -19,7 +19,7 @@ import { IconComponent } from '../icons/icon.component';
 import { SpinnerComponent } from '../spinner/spinner.component';
 import { FirebaseStateService } from '../firebase-state.service';
 import { RoutingService } from '../routing.service';
-import { MemberListPathPatterns } from '../app.config';
+import { MemberListPathPatterns, Views } from '../app.config';
 
 export enum MemberSortField {
   Id = 'id',
@@ -88,7 +88,7 @@ function compareMembersByField(a: Member, b: Member, field: MemberSortField, dir
       return mul * (aA - aB);
     }
     case MemberSortField.LastUpdated:
-      return mul * (a.lastUpdated || '').localeCompare(b.lastUpdated || '');
+      return mul * String(a.lastUpdated || '').localeCompare(String(b.lastUpdated || ''));
     case MemberSortField.MembershipExpiry:
       return mul * (a.currentMembershipExpires || '').localeCompare(b.currentMembershipExpires || '');
     case MemberSortField.InstructorId:
@@ -126,10 +126,21 @@ export class MemberListComponent {
   instructorName = input<string>('');
   instructorId = input<string>('');
 
-  searchTerm = computed(() => {
+  private static readonly LIST_VIEWS: ReadonlySet<string> = new Set([
+    Views.ManageMembers,
+    Views.MyStudents,
+    Views.SchoolMembers,
+    Views.InstructorStudents,
+  ]);
+
+  private activeListUrlParams = computed(() => {
     const match = this.routingService.matchedPatternId();
-    if (!match) return '';
-    return this.routingService.signals[match].urlParams.q();
+    if (!match || !MemberListComponent.LIST_VIEWS.has(match)) return null;
+    return this.routingService.signals[match]?.urlParams ?? null;
+  });
+
+  searchTerm = computed(() => {
+    return this.activeListUrlParams()?.q() ?? '';
   });
 
   // ── Tag filter ──
@@ -137,11 +148,8 @@ export class MemberListComponent {
 
   /** Currently selected tags from URL params (comma-separated). */
   selectedTags = computed<Set<string>>(() => {
-    const match = this.routingService.matchedPatternId();
-    if (match) {
-      const raw = this.routingService.signals[match].urlParams.tag() || '';
-      if (raw) return new Set(raw.split(',').map(t => t.trim()).filter(Boolean));
-    }
+    const raw = this.activeListUrlParams()?.tag() || '';
+    if (raw) return new Set(raw.split(',').map(t => t.trim()).filter(Boolean));
     return new Set<string>();
   });
 
@@ -165,15 +173,15 @@ export class MemberListComponent {
   }
 
   onSelectTag(tag: string) {
-    const match = this.routingService.matchedPatternId();
-    if (!match) return;
+    const params = this.activeListUrlParams();
+    if (!params) return;
     const current = new Set(this.selectedTags());
     if (current.has(tag)) {
       current.delete(tag);
     } else {
       current.add(tag);
     }
-    this.routingService.signals[match].urlParams.tag.set([...current].join(','));
+    params.tag.set([...current].join(','));
     this.limit.set(50);
   }
 
@@ -182,9 +190,9 @@ export class MemberListComponent {
   }
 
   clearTagFilter() {
-    const match = this.routingService.matchedPatternId();
-    if (!match) return;
-    this.routingService.signals[match].urlParams.tag.set('');
+    const params = this.activeListUrlParams();
+    if (!params) return;
+    params.tag.set('');
     this.tagFilterMenuOpen.set(false);
     this.limit.set(50);
   }
@@ -201,9 +209,9 @@ export class MemberListComponent {
   );
 
   sortField = computed<MemberSortField>(() => {
-    const match = this.routingService.matchedPatternId();
-    if (match) {
-      const sortField = this.routingService.signals[match].urlParams.sortBy() as MemberSortField;
+    const params = this.activeListUrlParams();
+    if (params) {
+      const sortField = params.sortBy() as MemberSortField;
       if (MemberListComponent.VALID_SORT_FIELDS.has(sortField)) {
         return sortField;
       }
@@ -212,9 +220,9 @@ export class MemberListComponent {
   });
 
   sortDirection = computed<SortDirection>(() => {
-    const match = this.routingService.matchedPatternId();
-    if (match) {
-      const sortDir = this.routingService.signals[match].urlParams.sortDir();
+    const params = this.activeListUrlParams();
+    if (params) {
+      const sortDir = params.sortDir();
       if (sortDir === SortDirection.Asc || sortDir === SortDirection.Desc) {
         return sortDir;
       }
@@ -223,16 +231,16 @@ export class MemberListComponent {
   });
 
   onSortFieldChange(value: MemberSortField) {
-    const match = this.routingService.matchedPatternId();
-    if (!match) return;
-    this.routingService.signals[match].urlParams.sortBy.set(value);
+    const params = this.activeListUrlParams();
+    if (!params) return;
+    params.sortBy.set(value);
   }
 
   toggleSortDirection() {
     const next = this.sortDirection() === SortDirection.Asc ? SortDirection.Desc : SortDirection.Asc;
-    const match = this.routingService.matchedPatternId();
-    if (!match) return;
-    this.routingService.signals[match].urlParams.sortDir.set(next);
+    const params = this.activeListUrlParams();
+    if (!params) return;
+    params.sortDir.set(next);
   }
 
   // Inactive member filtering
@@ -340,9 +348,7 @@ export class MemberListComponent {
   }
 
   jumpToMemberRoute = computed(() => {
-    const match = this.routingService.matchedPatternId();
-    if (!match) return '';
-    return this.routingService.signals[match].urlParams.jumpTo();
+    return this.activeListUrlParams()?.jumpTo() ?? '';
   });
 
   constructor() {
@@ -365,9 +371,9 @@ export class MemberListComponent {
 
   onSearch(event: Event) {
     const value = (event.target as HTMLInputElement).value;
-    const match = this.routingService.matchedPatternId();
-    if (match) {
-      this.routingService.signals[match].urlParams.q.set(value);
+    const params = this.activeListUrlParams();
+    if (params) {
+      params.q.set(value);
     }
     this.limit.set(50);
   }

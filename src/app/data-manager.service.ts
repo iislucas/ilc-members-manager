@@ -257,7 +257,6 @@ export class DataManagerService implements OnDestroy {
       'name',
       'emails',
       'publicEmail',
-      'memberId',
       'city',
       'countyOrState',
       'publicRegionOrCity',
@@ -2082,7 +2081,10 @@ export class DataManagerService implements OnDestroy {
     }
   }
 
-  private async persistMemberLocally(member: Member, oldSchoolId?: string): Promise<void> {
+  private async persistMemberLocally(
+    member: Member,
+    oldSchoolIds?: string | string[],
+  ): Promise<void> {
     this.members.upsert(member);
     const user = this.firebaseService.user();
     const userInstructorId = user?.member?.instructorId
@@ -2117,17 +2119,27 @@ export class DataManagerService implements OnDestroy {
       const schoolCacheKey = `school_members_${currentSchoolCacheId}`;
       await this.syncService.upsertCachedEntry(schoolCacheKey, 'docId', member);
     }
-    // If the member's school changed, remove from previous school's local cache
-    if (oldSchoolId && oldSchoolId !== currentSchoolCacheId) {
-      const oldSchoolCacheKey = `school_members_${oldSchoolId}`;
-      await this.syncService.deleteCachedEntry(oldSchoolCacheKey, 'docId', member.docId);
+    // If the member's school changed, remove from previous school's local cache(s)
+    const oldSchoolIdList = Array.isArray(oldSchoolIds)
+      ? oldSchoolIds
+      : oldSchoolIds
+        ? [oldSchoolIds]
+        : [];
+    for (const oldSchoolId of new Set(oldSchoolIdList.filter(Boolean))) {
+      if (oldSchoolId !== currentSchoolCacheId) {
+        const oldSchoolCacheKey = `school_members_${oldSchoolId}`;
+        await this.syncService.deleteCachedEntry(oldSchoolCacheKey, 'docId', member.docId);
+      }
     }
     if (typeof this.firebaseService.updateCachedMemberProfile === 'function') {
       await this.firebaseService.updateCachedMemberProfile(member);
     }
   }
 
-  private async removeMemberLocally(memberDocId: string, primarySchoolId?: string): Promise<void> {
+  private async removeMemberLocally(
+    memberDocId: string,
+    schoolCacheIds?: string | string[],
+  ): Promise<void> {
     this.members.deleteLocal(memberDocId);
     this.myStudents.deleteLocal(memberDocId);
     const user = this.firebaseService.user();
@@ -2135,8 +2147,13 @@ export class DataManagerService implements OnDestroy {
       const adminCacheKey = `members_admin_${user.firebaseUser?.uid || 'admin'}`;
       await this.syncService.deleteCachedEntry(adminCacheKey, 'docId', memberDocId);
     }
-    if (primarySchoolId) {
-      const schoolCacheKey = `school_members_${primarySchoolId}`;
+    const schoolIdList = Array.isArray(schoolCacheIds)
+      ? schoolCacheIds
+      : schoolCacheIds
+        ? [schoolCacheIds]
+        : [];
+    for (const schoolId of new Set(schoolIdList.filter(Boolean))) {
+      const schoolCacheKey = `school_members_${schoolId}`;
       await this.syncService.deleteCachedEntry(schoolCacheKey, 'docId', memberDocId);
     }
     if (user?.member?.docId) {
@@ -3362,9 +3379,19 @@ export class DataManagerService implements OnDestroy {
 
   /**
    * Merges `removeMemberDocId` into `keepMemberDocId` via the admin-only
-   * `mergeMembers` Cloud Function and immediately updates local caches.
+   * `mergeMembers` Cloud Function and immediately updates all affected local
+   * and IndexedDB caches.
+   *
+   * When `onBeforeRemove` is supplied, it runs AFTER the merged target member
+   * is persisted locally and BEFORE the removed source member is evicted from
+   * `this.members`. This lets the caller redirect the active route to
+   * `res.keptMemberDocId` before eviction so `MemberViewComponent` never
+   * momentarily observes a missing member and tears down its child views.
    */
-  async mergeMembers(request: MergeMembersRequest): Promise<MergeMembersResponse> {
+  async mergeMembers(
+    request: MergeMembersRequest,
+    options?: { onBeforeRemove?: (res: MergeMembersResponse) => void },
+  ): Promise<MergeMembersResponse> {
     const existingKeep = this.members.get(request.keepMemberDocId);
     const existingRemove = this.members.get(request.removeMemberDocId);
     const fn = httpsCallable<MergeMembersRequest, MergeMembersResponse>(
@@ -3374,13 +3401,97 @@ export class DataManagerService implements OnDestroy {
     const result = await fn(request);
     const res = result.data;
     if (res.success) {
-      await this.persistMemberLocally(res.mergedMember, existingKeep?.primarySchoolId);
-      await this.removeMemberLocally(
-        res.removedMemberDocId,
+      // Tag with `localUpdatedAt` so `IncrementalSyncService.upsertCachedEntry`
+      // does not advance `bundle.lastSyncTimestamp` ahead of server triggers
+      // (such as `onMemberUpdated` / `onMemberDeleted` tombstones) or concurrent writes.
+      const mergedLocal: Member = {
+        ...res.mergedMember,
+        localUpdatedAt: new Date().toISOString(),
+      };
+      const oldKeepSchoolIds = [
+        existingKeep?.primarySchoolDocId,
+        existingKeep?.primarySchoolId,
+      ].filter((id): id is string => Boolean(id));
+      const oldRemoveSchoolIds = [
+        existingRemove?.primarySchoolDocId,
         existingRemove?.primarySchoolId,
-      );
+      ].filter((id): id is string => Boolean(id));
+
+      await this.persistMemberLocally(mergedLocal, oldKeepSchoolIds);
+
+      // Allow caller to redirect to the surviving memberDocId before evicting
+      // the deleted member from memory so the active detail view never unmounts.
+      options?.onBeforeRemove?.(res);
+
+      await this.removeMemberLocally(res.removedMemberDocId, oldRemoveSchoolIds);
+
+      // Immediately evict a removed instructor's public profile if their instructorId
+      // was dropped or superseded during the merge.
+      const removedInstructorId = existingRemove?.instructorId?.trim().toUpperCase() || '';
+      const mergedInstructorId = res.mergedMember.instructorId?.trim().toUpperCase() || '';
+      if (removedInstructorId && removedInstructorId !== mergedInstructorId) {
+        this.findInstructorsService.instructors.deleteLocal(removedInstructorId);
+        await this.syncService.deleteCachedEntry(
+          'public_instructors',
+          'instructorId',
+          removedInstructorId,
+        );
+      }
+
+      // Refresh affected collections via incremental delta sync in the background
+      // so IndexedDB cursors (`lastSyncTimestamp`) and secondary caches pick up
+      // authoritative server timestamps, tombstones, and reassigned references.
+      this.refreshCachesAfterMerge(res, existingKeep, existingRemove);
     }
     return res;
+  }
+
+  private refreshCachesAfterMerge(
+    res: MergeMembersResponse,
+    existingKeep?: Member,
+    existingRemove?: Member,
+  ): void {
+    const user = this.firebaseService.user();
+    const bgTasks: Promise<unknown>[] = [];
+
+    if (user) {
+      bgTasks.push(this.updateMembersSync(user));
+      if (res.stats.studentsReassigned > 0) {
+        bgTasks.push(this.updateMyStudentsSync(user));
+      }
+    }
+
+    const hadOrHasInstructor = Boolean(
+      existingKeep?.instructorId ||
+        existingRemove?.instructorId ||
+        res.mergedMember.instructorId,
+    );
+    if (hadOrHasInstructor) {
+      bgTasks.push(this.findInstructorsService.updateInstructorsSync());
+    }
+
+    if (res.stats.schoolsUpdated > 0) {
+      bgTasks.push(this.updateSchoolsSync());
+    }
+    if (res.stats.globalOrdersUpdated > 0) {
+      bgTasks.push(this.updateOrdersSync());
+    }
+    if (res.stats.eventsUpdated > 0) {
+      bgTasks.push(this.updateEventsSync());
+    }
+    if (res.stats.videosUpdated > 0) {
+      bgTasks.push(this.updateVideosSync(user));
+    }
+
+    if (bgTasks.length > 0) {
+      void Promise.allSettled(bgTasks).then((results) => {
+        for (const r of results) {
+          if (r.status === 'rejected') {
+            console.warn('[DataManager] Post-merge background cache sync failed:', r.reason);
+          }
+        }
+      });
+    }
   }
 
   // --- Uploads & Materials Management ---------------------------------------

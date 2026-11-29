@@ -477,6 +477,11 @@
             ></app-filtered-members>
           } @loading (minimum 150ms) {
             <app-spinner class="view-loading">Loading members...</app-spinner>
+          } @error {
+            <div class="error-container">
+              <p class="error-message">Failed to load the members view. A newer app version may have been deployed.</p>
+              <button type="button" class="primary-button" (click)="reloadPage()">Reload page</button>
+            </div>
           } @placeholder {
             <div></div>
           }
@@ -727,6 +732,11 @@
             ></app-member-view>
           } @loading (minimum 150ms) {
             <app-spinner class="view-loading">Loading member...</app-spinner>
+          } @error {
+            <div class="error-container">
+              <p class="error-message">Failed to load member details. A newer app version may have been deployed.</p>
+              <button type="button" class="primary-button" (click)="reloadPage()">Reload page</button>
+            </div>
           } @placeholder {
             <div></div>
           }

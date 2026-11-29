@@ -1458,6 +1458,7 @@
     [isOpen]="showMergeModal()"
     [member]="member()"
     [allMembers]="allMembers()"
+    (beforeRemove)="onBeforeRemoveMergedMember($event)"
     (merged)="onMemberMerged($event)"
     (cancelled)="showMergeModal.set(false)"
   ></app-merge-members-modal>

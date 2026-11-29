@@ -139,6 +139,7 @@ export class MemberDetailsComponent {
   // all values from the member service, used for dup-checking...
   // Maybe we can use membersService.members? and not need this...?
   allMembers = input.required<Member[]>();
+  basePath = input<string>('members');
   close = output();
   headerMenuOpen = signal<boolean>(false);
   showDeleteConfirmModal = signal<boolean>(false);
@@ -518,16 +519,16 @@ export class MemberDetailsComponent {
   studentsToUpdateCount = signal<number>(0);
 
   // Local state, for assigning new instructors...
-  initInstructorIdAssignment(): Assignment {
+  initInstructorIdAssignment(member: Member = this.member()): Assignment {
     return {
       kind: AssignKind.UnchangedExistingId,
-      curId: this.member().instructorId,
+      curId: member.instructorId,
     };
   }
-  initMemberIdAssignment(): Assignment {
+  initMemberIdAssignment(member: Member = this.member()): Assignment {
     return {
       kind: AssignKind.UnchangedExistingId,
-      curId: this.member().memberId,
+      curId: member.memberId,
     };
   }
   instructorIdAssignment = linkedSignal<Assignment>(() =>
@@ -1478,20 +1479,25 @@ export class MemberDetailsComponent {
 
   isDupMemberId = computed(() => this.duplicateMembersForMemberId().length > 0);
 
-  gotoMember(memberId: string) {
-    if (!memberId) return;
+  private currentRouteMemberId(): string {
     const match = this.routingService.matchedPatternId();
-    if (match) {
-      const signals = this.routingService.signals[
-        match as keyof AppPathPatterns
-      ] as any;
-      if (signals?.pathVars?.memberId) {
-        signals.pathVars.memberId.set(memberId);
-        return;
-      }
+    if (
+      match === Views.ManageMemberView ||
+      match === Views.SchoolMemberView ||
+      match === Views.InstructorStudentView ||
+      match === Views.MyStudentView
+    ) {
+      return this.routingService.signals[match].pathVars.memberId();
     }
-    // Fallback
-    this.routingService.navigateToParts(['members', memberId]);
+    return '';
+  }
+
+  gotoMember(memberId: string, options?: { replaceState?: boolean }) {
+    if (!memberId) return;
+    const base = this.basePath().replace(/^\/+|\/+$/g, '') || 'members';
+    this.routingService.navigateTo(`${base}/${encodeURIComponent(memberId)}`, {
+      replaceState: options?.replaceState,
+    });
   }
 
   async saveMember(event: Event) {
@@ -1664,17 +1670,25 @@ export class MemberDetailsComponent {
     this.showMergeModal.set(true);
   }
 
+  onBeforeRemoveMergedMember(res: MergeMembersResponse): void {
+    // Always redirect to the surviving member's canonical docId BEFORE the
+    // removed member is evicted from local state so MemberViewComponent never
+    // observes an undefined member and tears down this view.
+    this.gotoMember(res.keptMemberDocId, { replaceState: true });
+  }
+
   async onMemberMerged(res: MergeMembersResponse): Promise<void> {
     this.showMergeModal.set(false);
-    if (res.keptMemberDocId !== this.member().docId) {
-      this.gotoMember(res.keptMemberDocId);
-      return;
+    // Guarantee the URL is on the surviving member's canonical docId even if
+    // `onMemberMerged` was invoked without `beforeRemove`.
+    if (this.currentRouteMemberId() !== res.keptMemberDocId) {
+      this.gotoMember(res.keptMemberDocId, { replaceState: true });
     }
 
     this.form().reset();
     this.memberFormModel.set(structuredClone(res.mergedMember));
-    this.instructorIdAssignment.set(this.initInstructorIdAssignment());
-    this.memberIdAssignment.set(this.initMemberIdAssignment());
+    this.instructorIdAssignment.set(this.initInstructorIdAssignment(res.mergedMember));
+    this.memberIdAssignment.set(this.initMemberIdAssignment(res.mergedMember));
 
     if (res.keptMemberDocId && this.userIsAdmin()) {
       this.isLoadingVideoGrants.set(true);
