@@ -36,7 +36,7 @@ import {
   RegistrationPaymentMethod,
 } from './data-model/events';
 import { FirestoreCollection, FirestoreSubcollection } from './data-model/collections';
-import { Grading, GradingStatus, PaymentStatus, initGrading, isGradingPaid, unpaidGradingsInProgressionOrder } from './data-model/gradings';
+import { Grading, GradingStatus, PaymentStatus, initGrading, isGradingPaid, orderDisplayNumber, unpaidGradingsInProgressionOrder } from './data-model/gradings';
 import { Member, MemberUpdates, MemberSubscriptionItem, MembershipType, firestoreDocToMember, initMember, SubscriptionItemType, SubscriptionStatus, SubscriptionInterval } from './data-model/members';
 import { NotificationKind } from './data-model/notifications';
 import { MemberOrder, MemberOrderKind, MemberOrderType, MemberOrderPaymentStatus, MemberOrderFulfillmentStatus, OrderItemCategory, StripeOrder, StripeOrderType, StripeOrderLineItem, StripeCheckoutMode, OrderStatus, OrderKind } from './data-model/orders';
@@ -571,6 +571,7 @@ async function sendGradingConfirmationEmail(
   try {
     await sendTransactionalEmail(db, {
       to: recipientEmail,
+      memberDocId: member.docId,
       templateKey: TransactionalEmailKey.GradingPaymentConfirmation,
       replacements: {
         name: member.name || 'ILC Student',
@@ -579,7 +580,7 @@ async function sendGradingConfirmationEmail(
         gradingEventName: 'Official ILC Grading',
         gradingDate: new Date().toISOString().split('T')[0],
         amount: formatTotalAmount(fulfilled.map((f) => f.lineItem)),
-        gradingUrl: `${appBase}/gradings`,
+        gradingUrl: `${appBase}/my-gradings`,
         appBase,
       },
     });
@@ -2205,6 +2206,7 @@ export async function fulfillStripeOrder(
               const videoUrl = `${appBase}/videos/${targetId}`;
               await sendTransactionalEmail(db, {
                 to: recipientEmail,
+                memberDocId: recipientMember?.docId,
                 templateKey: TransactionalEmailKey.VodGiftReceived,
                 replacements: {
                   name: recipientMember?.name || recipientName || 'ILC Member',
@@ -2383,18 +2385,24 @@ export async function fulfillStripeOrder(
   if (recipientEmail && !isEvent && !isGrading) {
     try {
       const appBase = environment.links?.appBase || 'https://app.iliqchuan.com';
-      const itemsSummary = order.lineItems.map((l) => l.description || 'ILC Purchase').join(', ');
-      const totalAmount = order.amountTotal ? (order.amountTotal / 100).toFixed(2) : '0.00';
       const currency = (order.currency || 'usd').toUpperCase();
+      const itemsSummary = formatStripeOrderItemsSummary(order.lineItems, currency);
+      const totalAmount = order.amountTotal ? (order.amountTotal / 100).toFixed(2) : '0.00';
+      const displayOrderNumber =
+        orderDisplayNumber(
+          order.created || orderDate,
+          order.invoiceId || order.stripeObjectId || orderDocId,
+        ) || orderDocId;
 
       if (order.stripeOrderType === StripeOrderType.Renewal) {
-        const planName = order.lineItems[0]?.description || 'ILC Subscription';
+        const planName = cleanSubscriptionPlanName(order.lineItems[0]?.description);
         const subMapNextRenew =
           order.subscriptionId
             ? memberUpdates.stripeSubscriptions?.[order.subscriptionId]?.nextAutoRenewDate
             : undefined;
         await sendTransactionalEmail(db, {
           to: recipientEmail,
+          memberDocId: member.docId,
           templateKey: TransactionalEmailKey.SubscriptionRenewal,
           replacements: {
             name: member.name || order.customerName || 'ILC Member',
@@ -2407,7 +2415,7 @@ export async function fulfillStripeOrder(
               memberUpdates.instructorLicenseNextAutoRenewDate ||
               memberUpdates.classVideoLibraryNextAutoRenewDate ||
               'Next billing cycle',
-            receiptUrl: '',
+            receiptUrl: order.receiptUrl || '',
             appBase,
           },
         });
@@ -2427,28 +2435,30 @@ export async function fulfillStripeOrder(
 
         await sendTransactionalEmail(db, {
           to: recipientEmail,
+          memberDocId: member.docId,
           templateKey: TransactionalEmailKey.VodPurchaseConfirmation,
           replacements: {
             name: member.name || order.customerName || 'ILC Member',
             videoTitle: displayTitle,
             videoUrl: videoId ? `${appBase}/videos/${videoId}` : `${appBase}/videos?tab=my-videos`,
             amount: `${totalAmount} ${currency}`,
-            receiptUrl: '',
+            receiptUrl: order.receiptUrl || '',
             appBase,
           },
         });
       } else {
         await sendTransactionalEmail(db, {
           to: recipientEmail,
+          memberDocId: member.docId,
           templateKey: TransactionalEmailKey.OrderConfirmation,
           replacements: {
             name: member.name || order.customerName || 'Valued Customer',
-            orderNumber: orderDocId,
+            orderNumber: displayOrderNumber,
             orderDate: orderDate || new Date().toISOString().split('T')[0],
             amount: totalAmount,
             currency,
             itemsSummary,
-            receiptUrl: '',
+            receiptUrl: order.receiptUrl || '',
             appBase,
           },
         });
@@ -2457,6 +2467,39 @@ export async function fulfillStripeOrder(
       logger.error('Failed to dispatch Stripe order confirmation email', { emailErr, orderDocId, recipientEmail });
     }
   }
+}
+
+/**
+ * Normalizes a Stripe subscription invoice line-item description for email display
+ * by removing redundant leading quantity prefixes (e.g. "1 × VIDEO : VID-LIBRARY").
+ */
+export function cleanSubscriptionPlanName(rawDescription?: string): string {
+  const cleaned = (rawDescription || '').replace(/^\d+\s*[×x]\s*/i, '').trim();
+  return cleaned || 'ILC Subscription';
+}
+
+/**
+ * Formats Stripe order line items as a clean markdown bullet list for confirmation emails.
+ */
+export function formatStripeOrderItemsSummary(
+  lineItems: StripeOrderLineItem[],
+  defaultCurrency = 'USD',
+): string {
+  if (!lineItems || lineItems.length === 0) {
+    return '- ILC Purchase';
+  }
+  return lineItems
+    .map((item) => {
+      const cleanedDesc = (item.description || '').replace(/^\d+\s*[×x]\s*/i, '').trim() || 'ILC Purchase';
+      const qtyPrefix = item.quantity && item.quantity > 1 ? `${item.quantity}× ` : '';
+      const itemCurrency = (item.currency || defaultCurrency || 'USD').toUpperCase();
+      const priceSuffix =
+        typeof item.amountTotal === 'number'
+          ? ` — ${(item.amountTotal / 100).toFixed(2)} ${itemCurrency}`
+          : '';
+      return `- ${qtyPrefix}${cleanedDesc}${priceSuffix}`;
+    })
+    .join('\n');
 }
 
 /**

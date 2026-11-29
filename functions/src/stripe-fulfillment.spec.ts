@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import * as admin from 'firebase-admin';
 import { StudentLevel, ApplicationLevel } from './data-model/curriculum';
-import { GradingStatus, PaymentStatus, gradingDisplayId } from './data-model/gradings';
+import { GradingStatus, PaymentStatus, gradingDisplayId, orderDisplayNumber } from './data-model/gradings';
 import { initMember, MembershipType } from './data-model/members';
 import { NotificationKind } from './data-model/notifications';
 import { initMemberOrder, OrderKind, MemberOrderKind, MemberOrderPaymentStatus, StripeOrder, StripeOrderType, StripeCheckoutMode, StripePaymentStatus, OrderStatus } from './data-model/orders';
@@ -10,7 +10,9 @@ import {
   RegistrationQuestionKind,
 } from './data-model/events';
 import {
+  cleanSubscriptionPlanName,
   createGuestMemberForStripeOrder,
+  formatStripeOrderItemsSummary,
   fulfillStripeOrder,
   fulfillSpouseLifeMembership,
   isVodStripeOrder,
@@ -24,6 +26,7 @@ import {
 } from './stripe-fulfillment';
 import { sendTransactionalEmail } from './email-dispatcher.js';
 import { TransactionalEmailKey } from './data-model/mail';
+import { orderConfirmationBody, subscriptionRenewalBody } from './email-templates';
 
 vi.mock('./email-dispatcher.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./email-dispatcher.js')>();
@@ -2724,6 +2727,169 @@ describe('stripe-fulfillment', () => {
         }),
         { merge: true },
       );
+    });
+  });
+
+  describe('order and subscription renewal email formatting & dispatch', () => {
+    it('cleans leading quantity prefixes in subscription plan names', () => {
+      expect(cleanSubscriptionPlanName('1 × VIDEO : VID-LIBRARY')).toBe('VIDEO : VID-LIBRARY');
+      expect(cleanSubscriptionPlanName('2 x Annual Membership')).toBe('Annual Membership');
+      expect(cleanSubscriptionPlanName('MEMBERSHIP : Annual : Regular')).toBe('MEMBERSHIP : Annual : Regular');
+      expect(cleanSubscriptionPlanName('')).toBe('ILC Subscription');
+      expect(cleanSubscriptionPlanName(undefined)).toBe('ILC Subscription');
+    });
+
+    it('formats order line items as a clean markdown bullet list', () => {
+      expect(
+        formatStripeOrderItemsSummary(
+          [
+            {
+              productId: 'p1',
+              priceId: 'pr1',
+              description: 'MEMBERSHIP : Annual : Regular',
+              quantity: 1,
+              amountTotal: 8500,
+              currency: 'usd',
+            },
+            {
+              productId: 'p2',
+              priceId: 'pr2',
+              description: '2 × Extra Item',
+              quantity: 2,
+              amountTotal: 4000,
+              currency: 'usd',
+            },
+          ],
+          'USD',
+        ),
+      ).toBe('- MEMBERSHIP : Annual : Regular — 85.00 USD\n- 2× Extra Item — 40.00 USD');
+      expect(formatStripeOrderItemsSummary([], 'USD')).toBe('- ILC Purchase');
+    });
+
+    it('links orderConfirmationBody and subscriptionRenewalBody to /my-orders with unsubscribe footer', () => {
+      const orderBody = orderConfirmationBody({ appBase: 'https://app.iliqchuan.com' });
+      expect(orderBody).toContain('https://app.iliqchuan.com/my-orders');
+      expect(orderBody).not.toContain('/myProfile');
+      expect(orderBody).toContain('{unsubscribeUrl}');
+
+      const renewalBody = subscriptionRenewalBody({ appBase: 'https://app.iliqchuan.com' });
+      expect(renewalBody).toContain('https://app.iliqchuan.com/my-orders');
+      expect(renewalBody).not.toContain('/settings?tab=subscriptions');
+      expect(renewalBody).toContain('{unsubscribeUrl}');
+    });
+
+    it('sends OrderConfirmation with memberDocId, display order number, and bulleted items', async () => {
+      vi.mocked(sendTransactionalEmail).mockClear();
+      const checkoutOrder: StripeOrder = {
+        docId: 'firestore_order_1',
+        lastUpdated: '2026-11-13T20:46:15.000Z',
+        ilcAppOrderKind: OrderKind.Stripe,
+        stripeOrderType: StripeOrderType.Checkout,
+        stripeObjectId: 'cs_live_test_1234',
+        checkoutSessionId: 'cs_live_test_1234',
+        subscriptionId: 'sub_live_1234',
+        mode: StripeCheckoutMode.Subscription,
+        paymentStatus: StripePaymentStatus.Paid,
+        created: '2026-11-13T20:46:15.000Z',
+        customerEmail: sampleMember.emails[0],
+        amountTotal: 8500,
+        currency: 'usd',
+        lineItems: [
+          {
+            productId: 'prod_mem',
+            priceId: 'price_mem',
+            description: 'MEMBERSHIP : Annual : Regular',
+            quantity: 1,
+            amountTotal: 8500,
+            currency: 'usd',
+          },
+        ],
+      };
+
+      await fulfillStripeOrder(mockDb, sampleMember, checkoutOrder, 'firestore_order_1');
+
+      expect(sendTransactionalEmail).toHaveBeenCalledWith(
+        mockDb,
+        expect.objectContaining({
+          to: sampleMember.emails[0],
+          memberDocId: sampleMember.docId,
+          templateKey: TransactionalEmailKey.OrderConfirmation,
+          replacements: expect.objectContaining({
+            orderNumber: orderDisplayNumber('2026-11-13T20:46:15.000Z', 'cs_live_test_1234'),
+            amount: '85.00',
+            currency: 'USD',
+            itemsSummary: '- MEMBERSHIP : Annual : Regular — 85.00 USD',
+          }),
+        }),
+      );
+    });
+
+    it('sends SubscriptionRenewal with memberDocId and cleaned planName', async () => {
+      vi.mocked(sendTransactionalEmail).mockClear();
+      const renewalOrder: StripeOrder = {
+        docId: 'firestore_renewal_1',
+        lastUpdated: '2026-11-20T16:55:20.000Z',
+        ilcAppOrderKind: OrderKind.Stripe,
+        stripeOrderType: StripeOrderType.Renewal,
+        stripeObjectId: 'in_live_9999',
+        invoiceId: 'in_live_9999',
+        subscriptionId: 'sub_vid_123',
+        mode: StripeCheckoutMode.Subscription,
+        paymentStatus: StripePaymentStatus.Paid,
+        created: '2026-11-20T16:55:20.000Z',
+        customerEmail: sampleMember.emails[0],
+        amountTotal: 799,
+        currency: 'usd',
+        lineItems: [
+          {
+            productId: 'prod_vid',
+            priceId: 'price_vid',
+            description: '1 × VIDEO : VID-LIBRARY',
+            quantity: 1,
+            amountTotal: 799,
+            currency: 'usd',
+          },
+        ],
+      };
+
+      await fulfillStripeOrder(mockDb, sampleMember, renewalOrder, 'firestore_renewal_1');
+
+      expect(sendTransactionalEmail).toHaveBeenCalledWith(
+        mockDb,
+        expect.objectContaining({
+          to: sampleMember.emails[0],
+          memberDocId: sampleMember.docId,
+          templateKey: TransactionalEmailKey.SubscriptionRenewal,
+          replacements: expect.objectContaining({
+            planName: 'VIDEO : VID-LIBRARY',
+            amount: '7.99 USD',
+            renewalDate: '2026-11-20',
+          }),
+        }),
+      );
+    });
+
+    it('does not send any transactional email for Cancellation orders', async () => {
+      vi.mocked(sendTransactionalEmail).mockClear();
+      const cancelOrder: StripeOrder = {
+        docId: 'firestore_cancel_1',
+        lastUpdated: '2026-11-25T11:51:35.000Z',
+        ilcAppOrderKind: OrderKind.Stripe,
+        stripeOrderType: StripeOrderType.Cancellation,
+        stripeObjectId: 'sub_cancel_1',
+        subscriptionId: 'sub_cancel_1',
+        mode: StripeCheckoutMode.Subscription,
+        paymentStatus: null,
+        created: '2026-11-25T11:51:35.000Z',
+        customerEmail: sampleMember.emails[0],
+        amountTotal: null,
+        currency: 'usd',
+        lineItems: [],
+      };
+
+      await fulfillStripeOrder(mockDb, sampleMember, cancelOrder, 'firestore_cancel_1');
+
+      expect(sendTransactionalEmail).not.toHaveBeenCalled();
     });
   });
 });

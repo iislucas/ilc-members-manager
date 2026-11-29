@@ -409,7 +409,7 @@ export const sendAdminTestEmail = onCall(
       gradingLevel: 'Student Level 3',
       gradingEventName: 'Annual International Grading Examination',
       gradingDate: 'October 12, 2026',
-      gradingUrl: `${origin}/gradings`,
+      gradingUrl: `${origin}/my-gradings`,
       planName: 'Annual Instructor Association Membership',
       renewalDate: new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' }),
       nextRenewalDate: 'Next billing cycle',

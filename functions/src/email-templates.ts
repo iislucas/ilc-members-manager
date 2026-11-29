@@ -248,7 +248,7 @@ ${itemsSummary}
 
 **Total:** ${amount} ${currency}
 
-You can view your order history and profile details in your [Account](${appBase}/myProfile).
+You can view your order history and manage your subscriptions anytime in [My Orders & Subscriptions](${appBase}/my-orders).
 
 ${footer}`;
 }
@@ -446,7 +446,7 @@ Your subscription for **${planName}** renewed successfully on ${renewalDate}.
 **Amount Paid:** ${amount}
 **Next Scheduled Renewal:** ${nextRenewalDate}
 
-You can review and manage your subscriptions anytime in your [Account Settings](${appBase}/settings?tab=subscriptions).
+You can review and manage your subscriptions anytime in [My Orders & Subscriptions](${appBase}/my-orders).
 
 ${footer}`;
 }
