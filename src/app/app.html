@@ -1023,6 +1023,17 @@
             <div></div>
           }
         }
+        @case (Views.MyOrderView) {
+          @defer {
+            <app-member-order-view
+              (titleLoaded)="onOrderTitleLoaded($event)"
+            ></app-member-order-view>
+          } @loading (minimum 150ms) {
+            <app-spinner class="view-loading">Loading order details...</app-spinner>
+          } @placeholder {
+            <div></div>
+          }
+        }
         @case (Views.OrderView) {
           @defer {
             <app-order-view (titleLoaded)="onOrderTitleLoaded($event)"></app-order-view>

@@ -776,6 +776,18 @@ export class DataManagerService implements OnDestroy {
     );
   }
 
+  public async getMemberOrderById(
+    memberDocId: string,
+    orderId: string,
+  ): Promise<MemberOrder | null> {
+    if (!memberDocId || !orderId) return null;
+    const snap = await getDoc(
+      doc(this.db, 'members', memberDocId, 'orders', orderId),
+    );
+    if (!snap.exists()) return null;
+    return firestoreDocToMemberOrder(snap);
+  }
+
   /**
    * Listens to the signed-in user's video grants from two sources and merges
    * them into `myVideoGrants`:

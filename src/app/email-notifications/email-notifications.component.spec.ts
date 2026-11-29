@@ -972,7 +972,7 @@ describe('EmailNotificationsComponent', () => {
       expect(component.vodPreviewSubject()).toBe('Access Granted: 21 Form Detailed Breakdown');
       expect(component.vodPreviewHtml()).toContain('Alex Chen');
 
-      expect(component.gradingPreviewSubject()).toBe('Grading Assessment Fee Received: Student Level 3');
+      expect(component.gradingPreviewSubject()).toBe('ILC HQ Grading Fee Received: Student Level 3');
       expect(component.gradingPreviewHtml()).toContain('Alex Chen');
 
       expect(component.subscriptionPreviewSubject()).toBe('Subscription Renewal Receipt: Annual Instructor Association Membership');

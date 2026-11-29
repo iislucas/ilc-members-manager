@@ -170,23 +170,36 @@
                    Stripe/Squarespace reference stays below it. -->
               @let orderNum = getOrderNumber(order);
               @if (orderNum) {
-                <div class="order-number" title="Order reference">
+                <a
+                  class="order-number order-ref-link"
+                  [href]="orderHref(order)"
+                  title="View order details"
+                >
                   Order Ref #{{ orderNum }}
-                </div>
+                </a>
               }
               <!-- When this order bought a grading, that grading's reference —
                    the same one shown on the grading page. It is issued once the
                    grading event date is set. -->
-              @if (getOrderGrading(order)) {
+              @let orderGrading = getOrderGrading(order);
+              @if (orderGrading) {
                 @let gradingId = getGradingId(order);
                 @if (gradingId) {
-                  <div class="grading-id" title="Reference of the grading this order paid for">
+                  <a
+                    class="grading-id grading-ref-link"
+                    [href]="gradingHref(orderGrading)"
+                    title="Open the grading this order paid for"
+                  >
                     Grading Ref #{{ gradingId }}
-                  </div>
+                  </a>
                 } @else {
-                  <div class="grading-id needs-date" title="A grading reference is issued once the grading event date is set">
+                  <a
+                    class="grading-id needs-date grading-ref-link"
+                    [href]="gradingHref(orderGrading)"
+                    title="A grading reference is issued once the grading event date is set"
+                  >
                     Please set the grading event date
-                  </div>
+                  </a>
                 }
               }
               @if (rawId) {
@@ -224,14 +237,14 @@
             </div>
 
             <div class="col-desc">
-              <span class="main-desc">{{
+              <a class="main-desc order-title-link" [href]="orderHref(order)">{{
                 order.description ||
                   "Order #" +
                     (getOrderNumber(order) ||
                       order.orderNumber ||
                       order.orderDocId ||
                       order.docId)
-              }}</span>
+              }}</a>
               <div class="badge-group">
                 <span class="badge qty-badge">
                   Qty: {{ getOrderQuantity(order) }}
@@ -256,6 +269,13 @@
                     {{ order.paymentStatus }}
                   </span>
                 }
+                <a
+                  class="receipt-link"
+                  [href]="orderHref(order)"
+                  title="View order details and included items"
+                >
+                  <span>Details →</span>
+                </a>
                 @if (order.stripeReceiptUrl) {
                   <a
                     class="receipt-link"

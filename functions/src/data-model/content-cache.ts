@@ -230,6 +230,7 @@ export function initEmailTemplates(): EmailTemplates {
     orderConfirmationBody: orderConfirmationBody({
       name: '{name}',
       orderNumber: '{orderNumber}',
+      orderUrl: '{orderUrl}',
       orderDate: '{orderDate}',
       amount: '{amount}',
       currency: '{currency}',
@@ -242,6 +243,7 @@ export function initEmailTemplates(): EmailTemplates {
     eventRegistrationConfirmationBody: eventRegistrationConfirmationBody({
       name: '{name}',
       eventTitle: '{eventTitle}',
+      eventUrl: '{eventUrl}',
       eventDates: '{eventDates}',
       eventLocation: '{eventLocation}',
       attendanceType: '{attendanceType}',
@@ -297,6 +299,8 @@ export function initEmailTemplates(): EmailTemplates {
     subscriptionRenewalBody: subscriptionRenewalBody({
       name: '{name}',
       planName: '{planName}',
+      planUrl: '{planUrl}',
+      orderUrl: '{orderUrl}',
       amount: '{amount}',
       renewalDate: '{renewalDate}',
       nextRenewalDate: '{nextRenewalDate}',

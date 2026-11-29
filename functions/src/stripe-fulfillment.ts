@@ -36,7 +36,7 @@ import {
   RegistrationPaymentMethod,
 } from './data-model/events';
 import { FirestoreCollection, FirestoreSubcollection } from './data-model/collections';
-import { Grading, GradingStatus, PaymentStatus, initGrading, isGradingPaid, unpaidGradingsInProgressionOrder } from './data-model/gradings';
+import { Grading, GradingStatus, PaymentStatus, initGrading, isGradingPaid, orderDisplayNumber, unpaidGradingsInProgressionOrder } from './data-model/gradings';
 import { Member, MemberUpdates, MemberSubscriptionItem, MembershipType, firestoreDocToMember, initMember, SubscriptionItemType, SubscriptionStatus, SubscriptionInterval } from './data-model/members';
 import { NotificationKind } from './data-model/notifications';
 import { MemberOrder, MemberOrderKind, MemberOrderType, MemberOrderPaymentStatus, MemberOrderFulfillmentStatus, OrderItemCategory, StripeOrder, StripeOrderType, StripeOrderLineItem, StripeCheckoutMode, OrderStatus, OrderKind } from './data-model/orders';
@@ -393,6 +393,10 @@ export async function mirrorOrderToMemberSubcollection(
     subscriptionId: order.subscriptionId || '',
     stripeInvoiceId: order.invoiceId || '',
     stripeReceiptUrl: order.receiptUrl || '',
+    ...(order.metadata?.['eventDocId'] ? { eventDocId: order.metadata['eventDocId'] } : {}),
+    ...(order.metadata?.['videoId'] ? { videoId: order.metadata['videoId'] } : {}),
+    ...(order.metadata?.['seriesId'] ? { seriesId: order.metadata['seriesId'] } : {}),
+    ...(order.metadata?.['schoolId'] ? { schoolId: order.metadata['schoolId'] } : {}),
   };
 
   const sanitized = Object.fromEntries(
@@ -564,13 +568,21 @@ async function sendGradingConfirmationEmail(
   db: admin.firestore.Firestore,
   member: Member,
   fulfilled: GradingFulfillment[],
+  orderDocId?: string,
 ): Promise<void> {
   const recipientEmail = member.emails?.[0];
   if (!recipientEmail || fulfilled.length === 0) return;
   const appBase = environment.links?.appBase || 'https://app.iliqchuan.com';
+  const gradingUrl =
+    fulfilled.length === 1 && fulfilled[0].gradingDocId
+      ? `${appBase}/gradings/${fulfilled[0].gradingDocId}?from=my-gradings`
+      : orderDocId
+        ? `${appBase}/my-gradings?orderId=${encodeURIComponent(orderDocId)}`
+        : `${appBase}/my-gradings`;
   try {
     await sendTransactionalEmail(db, {
       to: recipientEmail,
+      memberDocId: member.docId,
       templateKey: TransactionalEmailKey.GradingPaymentConfirmation,
       replacements: {
         name: member.name || 'ILC Student',
@@ -579,7 +591,7 @@ async function sendGradingConfirmationEmail(
         gradingEventName: 'Official ILC Grading',
         gradingDate: new Date().toISOString().split('T')[0],
         amount: formatTotalAmount(fulfilled.map((f) => f.lineItem)),
-        gradingUrl: `${appBase}/gradings`,
+        gradingUrl,
         appBase,
       },
     });
@@ -1571,6 +1583,8 @@ export async function fulfillEventRegistration(
               finalReg.amountDueCents > 0
                 ? `Remaining Balance Due at Door: ${currency.toUpperCase()} ${(finalReg.amountDueCents / 100).toFixed(2)}.\n\n${baseInstructions}`
                 : baseInstructions;
+            const appBase = environment.links?.appBase || 'https://app.iliqchuan.com';
+            const eventUrl = eventDocId ? `${appBase}/events/${eventDocId}` : `${appBase}/events`;
             await sendTransactionalEmail(db, {
               to: email,
               memberDocId: memberDocId || undefined,
@@ -1578,14 +1592,15 @@ export async function fulfillEventRegistration(
               replacements: {
                 name: name || (memberDocId ? 'ILC Member' : 'ILC Attendee'),
                 eventTitle: eventTitle || 'ILC Workshop',
+                eventUrl,
                 eventDates: dates,
                 eventLocation: event.location || (hasOnline ? 'Online' : 'TBD'),
                 attendanceType: isUpgrade ? `${packageSummary} (Upgraded)` : packageSummary,
-                onlineJoiningLink: onlineJoiningLink || 'Details on event page',
+                onlineJoiningLink: onlineJoiningLink || `[View on event page](${eventUrl})`,
                 specialInstructions,
                 amount: ((amountPaidCents || finalReg.amountPaidCents || 0) / 100).toFixed(2),
                 receiptUrl: '',
-                appBase: environment.links?.appBase || 'https://app.iliqchuan.com',
+                appBase,
               },
             });
           } catch (emailErr) {
@@ -2205,6 +2220,7 @@ export async function fulfillStripeOrder(
               const videoUrl = `${appBase}/videos/${targetId}`;
               await sendTransactionalEmail(db, {
                 to: recipientEmail,
+                memberDocId: recipientMember?.docId,
                 templateKey: TransactionalEmailKey.VodGiftReceived,
                 replacements: {
                   name: recipientMember?.name || recipientName || 'ILC Member',
@@ -2355,6 +2371,7 @@ export async function fulfillStripeOrder(
     db,
     member,
     gradingResults.filter((r) => r.created && !r.problem),
+    orderDocId,
   );
 
   await memberRef.update(memberUpdates);
@@ -2383,22 +2400,46 @@ export async function fulfillStripeOrder(
   if (recipientEmail && !isEvent && !isGrading) {
     try {
       const appBase = environment.links?.appBase || 'https://app.iliqchuan.com';
-      const itemsSummary = order.lineItems.map((l) => l.description || 'ILC Purchase').join(', ');
-      const totalAmount = order.amountTotal ? (order.amountTotal / 100).toFixed(2) : '0.00';
       const currency = (order.currency || 'usd').toUpperCase();
+      const itemLinkContext = {
+        schoolId: fulfilledSchoolInfo?.schoolId || order.metadata?.['schoolId'] || '',
+        videoId: order.metadata?.['videoId'] || primaryVodWatchVideoId || '',
+        eventDocId: order.metadata?.['eventDocId'] || '',
+      };
+      const itemsSummary = formatStripeOrderItemsSummary(
+        order.lineItems,
+        currency,
+        appBase,
+        order.metadata,
+        itemLinkContext,
+      );
+      const totalAmount = order.amountTotal ? (order.amountTotal / 100).toFixed(2) : '0.00';
+      const displayOrderNumber =
+        orderDisplayNumber(
+          order.created || orderDate,
+          order.invoiceId || order.stripeObjectId || orderDocId,
+        ) || orderDocId;
+      const orderUrl = `${appBase}/my-orders/${orderDocId}`;
 
       if (order.stripeOrderType === StripeOrderType.Renewal) {
-        const planName = order.lineItems[0]?.description || 'ILC Subscription';
+        const planName = cleanSubscriptionPlanName(order.lineItems[0]?.description);
+        const planUrl =
+          (order.lineItems[0]
+            ? resolveStripeItemUrl(order.lineItems[0], order.metadata, appBase, itemLinkContext)
+            : '') || orderUrl;
         const subMapNextRenew =
           order.subscriptionId
             ? memberUpdates.stripeSubscriptions?.[order.subscriptionId]?.nextAutoRenewDate
             : undefined;
         await sendTransactionalEmail(db, {
           to: recipientEmail,
+          memberDocId: member.docId,
           templateKey: TransactionalEmailKey.SubscriptionRenewal,
           replacements: {
             name: member.name || order.customerName || 'ILC Member',
             planName,
+            planUrl,
+            orderUrl,
             amount: `${totalAmount} ${currency}`,
             renewalDate: orderDate || new Date().toISOString().split('T')[0],
             nextRenewalDate:
@@ -2407,7 +2448,7 @@ export async function fulfillStripeOrder(
               memberUpdates.instructorLicenseNextAutoRenewDate ||
               memberUpdates.classVideoLibraryNextAutoRenewDate ||
               'Next billing cycle',
-            receiptUrl: '',
+            receiptUrl: order.receiptUrl || '',
             appBase,
           },
         });
@@ -2427,28 +2468,31 @@ export async function fulfillStripeOrder(
 
         await sendTransactionalEmail(db, {
           to: recipientEmail,
+          memberDocId: member.docId,
           templateKey: TransactionalEmailKey.VodPurchaseConfirmation,
           replacements: {
             name: member.name || order.customerName || 'ILC Member',
             videoTitle: displayTitle,
             videoUrl: videoId ? `${appBase}/videos/${videoId}` : `${appBase}/videos?tab=my-videos`,
             amount: `${totalAmount} ${currency}`,
-            receiptUrl: '',
+            receiptUrl: order.receiptUrl || '',
             appBase,
           },
         });
       } else {
         await sendTransactionalEmail(db, {
           to: recipientEmail,
+          memberDocId: member.docId,
           templateKey: TransactionalEmailKey.OrderConfirmation,
           replacements: {
             name: member.name || order.customerName || 'Valued Customer',
-            orderNumber: orderDocId,
+            orderNumber: displayOrderNumber,
+            orderUrl,
             orderDate: orderDate || new Date().toISOString().split('T')[0],
             amount: totalAmount,
             currency,
             itemsSummary,
-            receiptUrl: '',
+            receiptUrl: order.receiptUrl || '',
             appBase,
           },
         });
@@ -2457,6 +2501,89 @@ export async function fulfillStripeOrder(
       logger.error('Failed to dispatch Stripe order confirmation email', { emailErr, orderDocId, recipientEmail });
     }
   }
+}
+
+/**
+ * Normalizes a Stripe subscription invoice line-item description for email display
+ * by removing redundant leading quantity prefixes (e.g. "1 × VIDEO : VID-LIBRARY").
+ */
+export function cleanSubscriptionPlanName(rawDescription?: string): string {
+  const cleaned = (rawDescription || '').replace(/^\d+\s*[×x]\s*/i, '').trim();
+  return cleaned || 'ILC Subscription';
+}
+
+export interface StripeItemLinkContext {
+  schoolId?: string;
+  videoId?: string;
+  eventDocId?: string;
+}
+
+/**
+ * Resolves a member-accessible app sub-page URL for a purchased Stripe line item,
+ * or '' when the item has no dedicated portal page.
+ */
+export function resolveStripeItemUrl(
+  item: StripeOrderLineItem,
+  metadata: Record<string, string> | undefined,
+  appBase: string,
+  context?: StripeItemLinkContext,
+): string {
+  const base = appBase.replace(/\/+$/, '');
+  const category = categorizeLineItem(item, metadata);
+  switch (category) {
+    case OrderItemCategory.Membership:
+      return `${base}/members-area`;
+    case OrderItemCategory.InstructorLicense:
+      return `${base}/instructors-area`;
+    case OrderItemCategory.SchoolLicense:
+      return context?.schoolId
+        ? `${base}/school-license?schoolId=${encodeURIComponent(context.schoolId)}`
+        : `${base}/my-schools`;
+    case OrderItemCategory.VideoLibrary:
+      return `${base}/class-video-library`;
+    case OrderItemCategory.Vod:
+      return context?.videoId
+        ? `${base}/videos/${context.videoId}`
+        : `${base}/videos?tab=my-videos`;
+    case OrderItemCategory.Event:
+      return context?.eventDocId
+        ? `${base}/events/${context.eventDocId}`
+        : `${base}/events`;
+    case OrderItemCategory.Grading:
+      return `${base}/my-gradings`;
+    default:
+      return '';
+  }
+}
+
+/**
+ * Formats Stripe order line items as a clean bulleted list for confirmation emails,
+ * linking each item directly to its relevant portal sub-page when available.
+ */
+export function formatStripeOrderItemsSummary(
+  lineItems: StripeOrderLineItem[],
+  defaultCurrency = 'USD',
+  appBase = '',
+  metadata?: Record<string, string>,
+  context?: StripeItemLinkContext,
+): string {
+  if (!lineItems || lineItems.length === 0) {
+    return '• ILC Purchase';
+  }
+  return lineItems
+    .map((item) => {
+      const cleanedDesc = (item.description || '').replace(/^\d+\s*[×x]\s*/i, '').trim() || 'ILC Purchase';
+      const qtyPrefix = item.quantity && item.quantity > 1 ? `${item.quantity}× ` : '';
+      const itemUrl = appBase ? resolveStripeItemUrl(item, metadata, appBase, context) : '';
+      const label = itemUrl ? `[${cleanedDesc}](${itemUrl})` : cleanedDesc;
+      const itemCurrency = (item.currency || defaultCurrency || 'USD').toUpperCase();
+      const priceSuffix =
+        typeof item.amountTotal === 'number'
+          ? ` — ${(item.amountTotal / 100).toFixed(2)} ${itemCurrency}`
+          : '';
+      return `• ${qtyPrefix}${label}${priceSuffix}`;
+    })
+    .join('\n');
 }
 
 /**

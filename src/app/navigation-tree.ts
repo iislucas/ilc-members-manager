@@ -81,7 +81,7 @@ export class NavigationTreeService {
       if (!view || (!EVENT_VIEWS.has(view) && !EVENT_ANCESTOR_TITLE_VIEWS.has(view))) {
         this.loadedEventTitle.set(null);
       }
-      if (view !== Views.OrderView) this.loadedOrderTitle.set(null);
+      if (view !== Views.OrderView && view !== Views.MyOrderView) this.loadedOrderTitle.set(null);
       if (!view || !SCHOOL_TITLE_VIEWS.has(view)) this.loadedSchoolTitle.set(null);
       if (view !== Views.GradingView) this.loadedGradingTitle.set(null);
       if (view !== Views.InstructorView) this.loadedInstructorTitle.set(null);
@@ -142,7 +142,7 @@ export class NavigationTreeService {
       return false;
     }
     if (EVENT_VIEWS.has(view)) return !this.loadedEventTitle();
-    if (view === Views.OrderView) return !this.loadedOrderTitle();
+    if (view === Views.OrderView || view === Views.MyOrderView) return !this.loadedOrderTitle();
     if (
       view === Views.ManageSchoolEdit ||
       view === Views.MySchoolEdit ||
@@ -262,6 +262,7 @@ export class NavigationTreeService {
     if (
       view === Views.MyProfile ||
       view === Views.MyOrders ||
+      view === Views.MyOrderView ||
       view === Views.MemberGradings ||
       view === Views.NextGrading ||
       view === Views.BecomeAMember ||
@@ -485,6 +486,7 @@ export class NavigationTreeService {
       case Views.ClassVideoLibraryPurchase:
       case Views.NextGrading:
       case Views.OrderComplete:
+      case Views.MyOrderView:
         return [this.node(Views.MyOrders, 'Orders')];
 
       // --- Orders, articles, settings ---
@@ -889,6 +891,7 @@ export class NavigationTreeService {
       case Views.ManageOrders:
         return 'Orders';
       case Views.OrderView:
+      case Views.MyOrderView:
         return this.loadedOrderTitle() || 'Order Details';
       case Views.MembersAreaPost:
       case Views.InstructorsAreaPost:

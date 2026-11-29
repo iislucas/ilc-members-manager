@@ -89,7 +89,7 @@ export function getEmailKindLabel(key: TransactionalEmailKey | string): string {
     case TransactionalEmailKey.VodAccessGranted:
       return 'Video Access Granted by Admins';
     case TransactionalEmailKey.GradingPaymentConfirmation:
-      return 'Grading Assessment Fee Receipts';
+      return 'ILC HQ Grading Fee Receipts';
     case TransactionalEmailKey.GradingRequestReceived:
       return 'Grading Requests';
     case TransactionalEmailKey.GradingRequestAccepted:

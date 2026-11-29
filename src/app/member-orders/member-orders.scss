@@ -492,6 +492,18 @@
       color: v.$text-primary;
       text-align: right;
     }
+
+    a.order-ref-link,
+    a.grading-ref-link,
+    a.order-title-link {
+      text-decoration: none;
+      color: inherit;
+
+      &:hover {
+        color: v.$heading-accent-color;
+        text-decoration: underline;
+      }
+    }
   }
 }
 

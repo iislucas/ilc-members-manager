@@ -278,6 +278,19 @@ export class MemberOrdersComponent {
     return order.orderNumber || order.orderDocId || order.docId || '';
   }
 
+  orderHref(order: MemberOrder): string {
+    const orderId = order.orderDocId || order.docId;
+    return this.routingService.hrefForView(Views.MyOrderView, { orderId });
+  }
+
+  gradingHref(grading: Grading): string {
+    const href = this.routingService.hrefForView(Views.GradingView, {
+      gradingId: grading.docId,
+    });
+    const sep = href.includes('?') ? '&' : '?';
+    return `${href}${sep}from=my-gradings`;
+  }
+
   async copyOrderId(orderId: string, event?: Event) {
     if (event) {
       event.stopPropagation();

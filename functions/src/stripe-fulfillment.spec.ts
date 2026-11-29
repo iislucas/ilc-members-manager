@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import * as admin from 'firebase-admin';
 import { StudentLevel, ApplicationLevel } from './data-model/curriculum';
-import { GradingStatus, PaymentStatus, gradingDisplayId } from './data-model/gradings';
+import { GradingStatus, PaymentStatus, gradingDisplayId, orderDisplayNumber } from './data-model/gradings';
 import { initMember, MembershipType } from './data-model/members';
 import { NotificationKind } from './data-model/notifications';
 import { initMemberOrder, OrderKind, MemberOrderKind, MemberOrderPaymentStatus, StripeOrder, StripeOrderType, StripeCheckoutMode, StripePaymentStatus, OrderStatus } from './data-model/orders';
@@ -10,12 +10,15 @@ import {
   RegistrationQuestionKind,
 } from './data-model/events';
 import {
+  cleanSubscriptionPlanName,
   createGuestMemberForStripeOrder,
+  formatStripeOrderItemsSummary,
   fulfillStripeOrder,
   fulfillSpouseLifeMembership,
   isVodStripeOrder,
   mirrorOrderToMemberSubcollection,
   resolveMemberForStripeOrder,
+  resolveStripeItemUrl,
   extendDateByYears,
   extendDateByMonths,
   syncSubscriptionStatusToMember,
@@ -24,6 +27,15 @@ import {
 } from './stripe-fulfillment';
 import { sendTransactionalEmail } from './email-dispatcher.js';
 import { TransactionalEmailKey } from './data-model/mail';
+import {
+  eventRegistrationConfirmationBody,
+  gradingPaymentConfirmationBody,
+  gradingPaymentConfirmationSubject,
+  orderConfirmationBody,
+  subscriptionRenewalBody,
+  vodGiftReceivedBody,
+  vodPurchaseConfirmationBody,
+} from './email-templates';
 
 vi.mock('./email-dispatcher.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./email-dispatcher.js')>();
@@ -2724,6 +2736,259 @@ describe('stripe-fulfillment', () => {
         }),
         { merge: true },
       );
+    });
+  });
+
+  describe('order and subscription renewal email formatting & dispatch', () => {
+    it('cleans leading quantity prefixes in subscription plan names', () => {
+      expect(cleanSubscriptionPlanName('1 × VIDEO : VID-LIBRARY')).toBe('VIDEO : VID-LIBRARY');
+      expect(cleanSubscriptionPlanName('2 x Annual Membership')).toBe('Annual Membership');
+      expect(cleanSubscriptionPlanName('MEMBERSHIP : Annual : Regular')).toBe('MEMBERSHIP : Annual : Regular');
+      expect(cleanSubscriptionPlanName('')).toBe('ILC Subscription');
+      expect(cleanSubscriptionPlanName(undefined)).toBe('ILC Subscription');
+    });
+
+    it('resolves member-accessible sub-page URLs per Stripe item category', () => {
+      const base = 'https://app.iliqchuan.com';
+      expect(
+        resolveStripeItemUrl(
+          { productId: 'p1', priceId: 'pr1', description: 'MEMBERSHIP : Annual : Regular', quantity: 1, amountTotal: 8500, currency: 'usd' },
+          undefined,
+          base,
+        ),
+      ).toBe('https://app.iliqchuan.com/members-area');
+      expect(
+        resolveStripeItemUrl(
+          { productId: 'p2', priceId: 'pr2', description: 'VIDEO : VID-LIBRARY', quantity: 1, amountTotal: 799, currency: 'usd' },
+          undefined,
+          base,
+        ),
+      ).toBe('https://app.iliqchuan.com/class-video-library');
+      expect(
+        resolveStripeItemUrl(
+          { productId: 'p3', priceId: 'pr3', description: 'Instructor License', quantity: 1, amountTotal: 10000, currency: 'usd' },
+          undefined,
+          base,
+        ),
+      ).toBe('https://app.iliqchuan.com/instructors-area');
+      expect(
+        resolveStripeItemUrl(
+          { productId: 'p4', priceId: 'pr4', description: 'School License', quantity: 1, amountTotal: 15000, currency: 'usd' },
+          undefined,
+          base,
+          { schoolId: 'SCH-42' },
+        ),
+      ).toBe('https://app.iliqchuan.com/school-license?schoolId=SCH-42');
+    });
+
+    it('formats order line items as a bulleted list with deep links when appBase is given', () => {
+      expect(
+        formatStripeOrderItemsSummary(
+          [
+            {
+              productId: 'p1',
+              priceId: 'pr1',
+              description: 'MEMBERSHIP : Annual : Regular',
+              quantity: 1,
+              amountTotal: 8500,
+              currency: 'usd',
+            },
+            {
+              productId: 'p2',
+              priceId: 'pr2',
+              description: '2 × Extra Item',
+              quantity: 2,
+              amountTotal: 4000,
+              currency: 'usd',
+            },
+          ],
+          'USD',
+          'https://app.iliqchuan.com',
+        ),
+      ).toBe(
+        '• [MEMBERSHIP : Annual : Regular](https://app.iliqchuan.com/members-area) — 85.00 USD\n• 2× Extra Item — 40.00 USD',
+      );
+      expect(formatStripeOrderItemsSummary([], 'USD')).toBe('• ILC Purchase');
+    });
+
+    it('deep-links specific entities across all 6 templates and uses ILC HQ grading fee wording', () => {
+      const base = 'https://app.iliqchuan.com';
+
+      const orderBody = orderConfirmationBody({
+        orderNumber: '20261129-4821',
+        orderUrl: `${base}/my-orders/ord_123`,
+        appBase: base,
+      });
+      expect(orderBody).toContain('**[20261129-4821](https://app.iliqchuan.com/my-orders/ord_123)**');
+      expect(orderBody).toContain('[Order Page](https://app.iliqchuan.com/my-orders/ord_123)');
+      expect(orderBody).toContain('https://app.iliqchuan.com/my-orders');
+      expect(orderBody).not.toContain('/myProfile');
+      expect(orderBody).toContain('{unsubscribeUrl}');
+
+      const renewalBody = subscriptionRenewalBody({
+        planName: 'VIDEO : VID-LIBRARY',
+        planUrl: `${base}/class-video-library`,
+        orderUrl: `${base}/my-orders/ord_456`,
+        appBase: base,
+      });
+      expect(renewalBody).toContain('**[VIDEO : VID-LIBRARY](https://app.iliqchuan.com/class-video-library)**');
+      expect(renewalBody).toContain('[Order Page](https://app.iliqchuan.com/my-orders/ord_456)');
+      expect(renewalBody).toContain('https://app.iliqchuan.com/my-orders');
+      expect(renewalBody).not.toContain('/settings?tab=subscriptions');
+
+      const eventBody = eventRegistrationConfirmationBody({
+        eventTitle: 'Summer Retreat',
+        eventUrl: `${base}/events/evt_123`,
+        appBase: base,
+      });
+      expect(eventBody).toContain('**[Summer Retreat](https://app.iliqchuan.com/events/evt_123)**');
+      expect(eventBody).toContain('[Summer Retreat Event Page](https://app.iliqchuan.com/events/evt_123)');
+
+      const vodBody = vodPurchaseConfirmationBody({
+        videoTitle: '21 Form',
+        videoUrl: `${base}/videos/vid_123`,
+        appBase: base,
+      });
+      expect(vodBody).toContain('**[21 Form](https://app.iliqchuan.com/videos/vid_123)**');
+
+      const giftBody = vodGiftReceivedBody({
+        giverName: 'Sam Chin',
+        videoTitle: 'Spinning Hands',
+        videoUrl: `${base}/videos/vid_456`,
+        appBase: base,
+      });
+      expect(giftBody).toContain('**[Spinning Hands](https://app.iliqchuan.com/videos/vid_456)**');
+
+      expect(gradingPaymentConfirmationSubject({ gradingLevel: 'Student Level 4' })).toBe(
+        'ILC HQ Grading Fee Received: Student Level 4',
+      );
+      const gradingBody = gradingPaymentConfirmationBody({
+        gradingLevel: 'Student Level 4',
+        gradingUrl: `${base}/gradings/gr_123?from=my-gradings`,
+        amount: '100.00 USD',
+        appBase: base,
+      });
+      expect(gradingBody).toContain(
+        'Your ILC HQ grading fee of **100.00 USD** for **[Student Level 4](https://app.iliqchuan.com/gradings/gr_123?from=my-gradings)**',
+      );
+      expect(gradingBody.toLowerCase()).not.toContain('assessment fee');
+    });
+
+    it('sends OrderConfirmation with memberDocId, display order number, orderUrl, and linked items', async () => {
+      vi.mocked(sendTransactionalEmail).mockClear();
+      const checkoutOrder: StripeOrder = {
+        docId: 'firestore_order_1',
+        lastUpdated: '2026-11-13T20:46:15.000Z',
+        ilcAppOrderKind: OrderKind.Stripe,
+        stripeOrderType: StripeOrderType.Checkout,
+        stripeObjectId: 'cs_live_test_1234',
+        checkoutSessionId: 'cs_live_test_1234',
+        subscriptionId: 'sub_live_1234',
+        mode: StripeCheckoutMode.Subscription,
+        paymentStatus: StripePaymentStatus.Paid,
+        created: '2026-11-13T20:46:15.000Z',
+        customerEmail: sampleMember.emails[0],
+        amountTotal: 8500,
+        currency: 'usd',
+        lineItems: [
+          {
+            productId: 'prod_mem',
+            priceId: 'price_mem',
+            description: 'MEMBERSHIP : Annual : Regular',
+            quantity: 1,
+            amountTotal: 8500,
+            currency: 'usd',
+          },
+        ],
+      };
+
+      await fulfillStripeOrder(mockDb, sampleMember, checkoutOrder, 'firestore_order_1');
+
+      expect(sendTransactionalEmail).toHaveBeenCalledWith(
+        mockDb,
+        expect.objectContaining({
+          to: sampleMember.emails[0],
+          memberDocId: sampleMember.docId,
+          templateKey: TransactionalEmailKey.OrderConfirmation,
+          replacements: expect.objectContaining({
+            orderNumber: orderDisplayNumber('2026-11-13T20:46:15.000Z', 'cs_live_test_1234'),
+            orderUrl: 'https://app.iliqchuan.com/my-orders/firestore_order_1',
+            amount: '85.00',
+            currency: 'USD',
+            itemsSummary: '• [MEMBERSHIP : Annual : Regular](https://app.iliqchuan.com/members-area) — 85.00 USD',
+          }),
+        }),
+      );
+    });
+
+    it('sends SubscriptionRenewal with memberDocId, cleaned planName, orderUrl, and deep-linked planUrl', async () => {
+      vi.mocked(sendTransactionalEmail).mockClear();
+      const renewalOrder: StripeOrder = {
+        docId: 'firestore_renewal_1',
+        lastUpdated: '2026-11-20T16:55:20.000Z',
+        ilcAppOrderKind: OrderKind.Stripe,
+        stripeOrderType: StripeOrderType.Renewal,
+        stripeObjectId: 'in_live_9999',
+        invoiceId: 'in_live_9999',
+        subscriptionId: 'sub_vid_123',
+        mode: StripeCheckoutMode.Subscription,
+        paymentStatus: StripePaymentStatus.Paid,
+        created: '2026-11-20T16:55:20.000Z',
+        customerEmail: sampleMember.emails[0],
+        amountTotal: 799,
+        currency: 'usd',
+        lineItems: [
+          {
+            productId: 'prod_vid',
+            priceId: 'price_vid',
+            description: '1 × VIDEO : VID-LIBRARY',
+            quantity: 1,
+            amountTotal: 799,
+            currency: 'usd',
+          },
+        ],
+      };
+
+      await fulfillStripeOrder(mockDb, sampleMember, renewalOrder, 'firestore_renewal_1');
+
+      expect(sendTransactionalEmail).toHaveBeenCalledWith(
+        mockDb,
+        expect.objectContaining({
+          to: sampleMember.emails[0],
+          memberDocId: sampleMember.docId,
+          templateKey: TransactionalEmailKey.SubscriptionRenewal,
+          replacements: expect.objectContaining({
+            planName: 'VIDEO : VID-LIBRARY',
+            planUrl: 'https://app.iliqchuan.com/class-video-library',
+            orderUrl: 'https://app.iliqchuan.com/my-orders/firestore_renewal_1',
+            amount: '7.99 USD',
+            renewalDate: '2026-11-20',
+          }),
+        }),
+      );
+    });
+
+    it('does not send any transactional email for Cancellation orders', async () => {
+      vi.mocked(sendTransactionalEmail).mockClear();
+      const cancelOrder: StripeOrder = {
+        docId: 'firestore_cancel_1',
+        lastUpdated: '2026-11-25T11:51:35.000Z',
+        ilcAppOrderKind: OrderKind.Stripe,
+        stripeOrderType: StripeOrderType.Cancellation,
+        stripeObjectId: 'sub_cancel_1',
+        subscriptionId: 'sub_cancel_1',
+        mode: StripeCheckoutMode.Subscription,
+        paymentStatus: null,
+        created: '2026-11-25T11:51:35.000Z',
+        customerEmail: sampleMember.emails[0],
+        amountTotal: null,
+        currency: 'usd',
+        lineItems: [],
+      };
+
+      await fulfillStripeOrder(mockDb, sampleMember, cancelOrder, 'firestore_cancel_1');
+
+      expect(sendTransactionalEmail).not.toHaveBeenCalled();
     });
   });
 });
