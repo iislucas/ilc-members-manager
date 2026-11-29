@@ -42,6 +42,7 @@ export interface OrderEmailParams extends BaseEmailParams {
 
 export interface EventRegistrationEmailParams extends BaseEmailParams {
   eventTitle?: string;
+  eventUrl?: string;
   eventDates?: string;
   eventLocation?: string;
   attendanceType?: string;
@@ -95,6 +96,7 @@ export interface GradingWorkflowEmailParams extends BaseEmailParams {
 
 export interface SubscriptionRenewalEmailParams extends BaseEmailParams {
   planName?: string;
+  planUrl?: string;
   amount?: string;
   renewalDate?: string;
   nextRenewalDate?: string;
@@ -241,7 +243,7 @@ export function orderConfirmationBody(params?: OrderEmailParams): string {
 
   return `Hi ${name},
 
-Thank you for your order **${orderNumber}** placed on ${orderDate}.
+Thank you for your order **[${orderNumber}](${appBase}/my-orders)** placed on ${orderDate}.
 
 **Order Summary:**
 ${itemsSummary}
@@ -263,6 +265,7 @@ export function eventRegistrationConfirmationSubject(params?: EventRegistrationE
 export function eventRegistrationConfirmationBody(params?: EventRegistrationEmailParams): string {
   const name = params?.name || '{name}';
   const eventTitle = params?.eventTitle || '{eventTitle}';
+  const eventUrl = params?.eventUrl || '{eventUrl}';
   const eventDates = params?.eventDates || '{eventDates}';
   const eventLocation = params?.eventLocation || '{eventLocation}';
   const attendanceType = params?.attendanceType || '{attendanceType}';
@@ -278,7 +281,7 @@ export function eventRegistrationConfirmationBody(params?: EventRegistrationEmai
 
   return `Hi ${name},
 
-You are confirmed for **${eventTitle}**!
+You are confirmed for **[${eventTitle}](${eventUrl})**!
 
 **Dates:** ${eventDates}
 **Location:** ${eventLocation} (${attendanceType})
@@ -287,7 +290,7 @@ You are confirmed for **${eventTitle}**!
 **Instructions:**
 ${specialInstructions}
 
-You can find complete workshop schedules and resources on the [Events Page](${appBase}/events).
+You can view full details on the [${eventTitle} Event Page](${eventUrl}) or browse upcoming workshops on the [Events Calendar](${appBase}/events).
 
 ${footer}`;
 }
@@ -314,10 +317,10 @@ export function vodPurchaseConfirmationBody(params?: VodEmailParams): string {
 
   return `Hi ${name},
 
-Thank you for purchasing **${videoTitle}** (${amount}).
+Thank you for purchasing **[${videoTitle}](${videoUrl})** (${amount}).
 
 You have instant access to watch this video in your account:
-[Watch Video Now](${videoUrl})
+[Watch ${videoTitle}](${videoUrl})
 
 If you are not signed in yet, sign in at [app.iliqchuan.com](${appBase}/login) using the email address you entered at checkout. You can find all of your videos anytime under [My Videos](${appBase}/videos?tab=my-videos).
 
@@ -348,13 +351,15 @@ export function vodGiftReceivedBody(params?: VodGiftEmailParams): string {
 
   return `Hi ${name},
 
-**${giverName}** has gifted you access to **${videoTitle}**!
+**${giverName}** has gifted you access to **[${videoTitle}](${videoUrl})**!
 
 Personal note from ${giverName}:
 ${giftMessage}
 
 You have instant access to watch this video in your account:
-[Watch Video Now](${videoUrl})
+[Watch ${videoTitle}](${videoUrl})
+
+You can find all of your videos anytime under [My Videos](${appBase}/videos?tab=my-videos).
 
 ${footer}`;
 }
@@ -391,7 +396,7 @@ ${footer}`;
 // Subject for grading payment confirmation email.
 export function gradingPaymentConfirmationSubject(params?: GradingEmailParams): string {
   const gradingLevel = params?.gradingLevel || '{gradingLevel}';
-  return `Grading Assessment Fee Received: ${gradingLevel}`;
+  return `ILC HQ Grading Fee Received: ${gradingLevel}`;
 }
 
 // Body for grading payment confirmation email.
@@ -403,7 +408,7 @@ export function gradingPaymentConfirmationBody(params?: GradingEmailParams): str
   const gradingUrl = params?.gradingUrl || '{gradingUrl}';
   const appBase = params?.appBase || '{appBase}';
   const footer = renderEmailFooter({
-    reason: 'You received this email because a grading assessment fee was paid.',
+    reason: 'You received this email because an ILC HQ grading fee was paid.',
     unsubscribeUrl: params?.unsubscribeUrl,
     preferencesUrl: params?.preferencesUrl,
     appBase,
@@ -411,9 +416,9 @@ export function gradingPaymentConfirmationBody(params?: GradingEmailParams): str
 
   return `Hi ${name},
 
-Your assessment fee of **${amount}** for **${gradingLevel}** (${gradingEventName}) has been received.
+Your ILC HQ grading fee of **${amount}** for **[${gradingLevel}](${gradingUrl})** (${gradingEventName}) has been received.
 
-You can review your assessment details and requirements in the [Grading Portal](${gradingUrl}).
+You can review your grading details and requirements on your [Grading Page](${gradingUrl}) or view all your gradings in [My Gradings](${appBase}/my-gradings).
 
 ${footer}`;
 }
@@ -428,6 +433,7 @@ export function subscriptionRenewalSubject(params?: SubscriptionRenewalEmailPara
 export function subscriptionRenewalBody(params?: SubscriptionRenewalEmailParams): string {
   const name = params?.name || '{name}';
   const planName = params?.planName || '{planName}';
+  const planUrl = params?.planUrl || '{planUrl}';
   const amount = params?.amount || '{amount}';
   const renewalDate = params?.renewalDate || '{renewalDate}';
   const nextRenewalDate = params?.nextRenewalDate || '{nextRenewalDate}';
@@ -441,7 +447,7 @@ export function subscriptionRenewalBody(params?: SubscriptionRenewalEmailParams)
 
   return `Hi ${name},
 
-Your subscription for **${planName}** renewed successfully on ${renewalDate}.
+Your subscription for **[${planName}](${planUrl})** renewed successfully on ${renewalDate}.
 
 **Amount Paid:** ${amount}
 **Next Scheduled Renewal:** ${nextRenewalDate}

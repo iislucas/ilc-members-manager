@@ -1657,6 +1657,8 @@ export const registerEventInPerson = onCall<
         product.purchaseDetailsMarkdown ||
         linkedEvent?.purchaseDetailsMarkdown ||
         'See event page for full details.';
+      const appBase = environment.links?.appBase || 'https://app.iliqchuan.com';
+      const eventUrl = product.eventDocId ? `${appBase}/events/${product.eventDocId}` : `${appBase}/events`;
       await sendTransactionalEmail(db, {
         to: email,
         memberDocId: memberDocId || undefined,
@@ -1664,14 +1666,15 @@ export const registerEventInPerson = onCall<
         replacements: {
           name: name || 'ILC Attendee',
           eventTitle,
+          eventUrl,
           eventDates: dates,
           eventLocation: linkedEvent?.location || (hasOnline ? 'Online' : 'TBD'),
           attendanceType: `${packageSummary} (Pay at Door)`,
-          onlineJoiningLink: onlineJoiningLink || 'Details on event page',
+          onlineJoiningLink: onlineJoiningLink || `[View on event page](${eventUrl})`,
           specialInstructions: `${dueNote}\n\n${baseInstructions}`,
           amount: '0.00',
           receiptUrl: '',
-          appBase: environment.links?.appBase || 'https://app.iliqchuan.com',
+          appBase,
         },
       });
     } catch (emailErr) {

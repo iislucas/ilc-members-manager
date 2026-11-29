@@ -58,6 +58,7 @@ export interface TestEmailReplacements {
   itemsSummary: string;
   receiptUrl: string;
   eventTitle: string;
+  eventUrl: string;
   eventDates: string;
   eventLocation: string;
   attendanceType: string;
@@ -76,6 +77,7 @@ export interface TestEmailReplacements {
   gradingDate: string;
   gradingUrl: string;
   planName: string;
+  planUrl: string;
   renewalDate: string;
   nextRenewalDate: string;
   period: string;
@@ -338,6 +340,7 @@ export class EmailNotificationsComponent {
   readonly eventRegChips: EditorChip[] = [
     { token: '{name}', description: "Attendee's full name" },
     { token: '{eventTitle}', description: 'Workshop or event title' },
+    { token: '{eventUrl}', description: 'Direct link to event page' },
     { token: '{eventDates}', description: 'Event dates' },
     { token: '{eventLocation}', description: 'Event venue or Online' },
     { token: '{attendanceType}', description: 'In-Person, Online, or Both' },
@@ -384,8 +387,8 @@ export class EmailNotificationsComponent {
     { token: '{gradingLevel}', description: 'Grading curriculum level' },
     { token: '{gradingEventName}', description: 'Grading event or session name' },
     { token: '{gradingDate}', description: 'Date of grading examination' },
-    { token: '{amount}', description: 'Assessment fee paid' },
-    { token: '{gradingUrl}', description: 'Grading portal link' },
+    { token: '{amount}', description: 'ILC HQ grading fee paid' },
+    { token: '{gradingUrl}', description: 'Direct link to grading page' },
     { token: '{unsubscribeUrl}', description: 'Direct one-click unsubscribe link' },
     { token: '{preferencesUrl}', description: 'Link to notification preferences' },
     { token: '{appBase}', description: 'Application base URL' },
@@ -450,6 +453,7 @@ export class EmailNotificationsComponent {
   readonly subscriptionChips: EditorChip[] = [
     { token: '{name}', description: "Subscriber's full name" },
     { token: '{planName}', description: 'Subscription plan name' },
+    { token: '{planUrl}', description: 'Direct link to subscription page' },
     { token: '{amount}', description: 'Renewal price paid' },
     { token: '{renewalDate}', description: 'Date of current renewal' },
     { token: '{receiptUrl}', description: 'Link to receipt' },
@@ -680,9 +684,10 @@ export class EmailNotificationsComponent {
       orderDate: new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' }),
       amount: '$120.00',
       currency: 'USD',
-      itemsSummary: '- 1x Annual Membership Renewal ($120.00)',
-      receiptUrl: `${origin}/orders/1001`,
+      itemsSummary: `• [Annual Membership Renewal](${origin}/members-area) — 120.00 USD`,
+      receiptUrl: `${origin}/my-orders`,
       eventTitle: 'Zhong Xin Dao Summer Retreat',
+      eventUrl: `${origin}/events`,
       eventDates: 'July 15 - July 20, 2026',
       eventLocation: 'Fishkill, NY, USA',
       attendanceType: 'In-Person & Online',
@@ -701,6 +706,7 @@ export class EmailNotificationsComponent {
       gradingDate: 'October 12, 2026',
       gradingUrl: `${origin}/my-gradings`,
       planName: 'Annual Instructor Association Membership',
+      planUrl: `${origin}/instructors-area`,
       renewalDate: new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' }),
       nextRenewalDate: 'Next billing cycle',
       period: 'the next 3 months',
