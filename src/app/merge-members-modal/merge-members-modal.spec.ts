@@ -183,8 +183,17 @@ describe('MergeMembersModalComponent', () => {
         studentsReassigned: 0,
       },
     };
-    dataManagerMock.mergeMembers.mockResolvedValue(mockResponse);
+    dataManagerMock.mergeMembers.mockImplementation(
+      async (
+        _req: unknown,
+        opts?: { onBeforeRemove?: (res: MergeMembersResponse) => void },
+      ) => {
+        opts?.onBeforeRemove?.(mockResponse);
+        return mockResponse;
+      },
+    );
 
+    const beforeRemoveSpy = vi.spyOn(component.beforeRemove, 'emit');
     const emitSpy = vi.spyOn(component.merged, 'emit');
     component.understoodRisk.set(true);
     expect(component.canConfirmMerge()).toBe(true);
@@ -196,7 +205,11 @@ describe('MergeMembersModalComponent', () => {
         removeMemberDocId: 'doc-b',
         primaryEmail: 'alice@example.com',
       }),
+      expect.objectContaining({
+        onBeforeRemove: expect.any(Function),
+      }),
     );
+    expect(beforeRemoveSpy).toHaveBeenCalledWith(mockResponse);
     expect(emitSpy).toHaveBeenCalledWith(mockResponse);
   });
 });

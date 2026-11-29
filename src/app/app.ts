@@ -521,4 +521,10 @@ export class App {
     this.logoutError.set(null);
     this.firebaseService.loginError.set(null);
   }
+
+  public reloadPage() {
+    if (typeof window !== 'undefined') {
+      window.location.reload();
+    }
+  }
 }

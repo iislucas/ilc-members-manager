@@ -111,6 +111,7 @@
     <app-member-details
       [member]="m"
       [allMembers]="dataService.members.entries()"
+      [basePath]="basePath()"
       (close)="goBack()"
     ></app-member-details>
   } @else {

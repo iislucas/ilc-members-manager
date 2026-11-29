@@ -63,6 +63,7 @@ export class MergeMembersModalComponent {
   allMembers = input.required<Member[]>();
 
   // Outputs
+  beforeRemove = output<MergeMembersResponse>();
   merged = output<MergeMembersResponse>();
   cancelled = output<void>();
 
@@ -514,12 +515,17 @@ export class MergeMembersModalComponent {
     this.isMerging.set(true);
     this.mergeError.set(null);
     try {
-      const response = await this.dataService.mergeMembers({
-        keepMemberDocId: this.keepMember().docId,
-        removeMemberDocId: remove.docId,
-        choices: this.effectiveChoices(),
-        primaryEmail: this.effectivePrimaryEmail() || undefined,
-      });
+      const response = await this.dataService.mergeMembers(
+        {
+          keepMemberDocId: this.keepMember().docId,
+          removeMemberDocId: remove.docId,
+          choices: this.effectiveChoices(),
+          primaryEmail: this.effectivePrimaryEmail() || undefined,
+        },
+        {
+          onBeforeRemove: (res) => this.beforeRemove.emit(res),
+        },
+      );
       this.isMerging.set(false);
       this.merged.emit(response);
     } catch (err: unknown) {
