@@ -33,6 +33,7 @@ export interface InstructorEmailParams extends BaseEmailParams {
 
 export interface OrderEmailParams extends BaseEmailParams {
   orderNumber?: string;
+  orderUrl?: string;
   orderDate?: string;
   amount?: string;
   currency?: string;
@@ -97,6 +98,7 @@ export interface GradingWorkflowEmailParams extends BaseEmailParams {
 export interface SubscriptionRenewalEmailParams extends BaseEmailParams {
   planName?: string;
   planUrl?: string;
+  orderUrl?: string;
   amount?: string;
   renewalDate?: string;
   nextRenewalDate?: string;
@@ -229,6 +231,7 @@ export function orderConfirmationSubject(params?: OrderEmailParams): string {
 export function orderConfirmationBody(params?: OrderEmailParams): string {
   const name = params?.name || '{name}';
   const orderNumber = params?.orderNumber || '{orderNumber}';
+  const orderUrl = params?.orderUrl || '{orderUrl}';
   const orderDate = params?.orderDate || '{orderDate}';
   const itemsSummary = params?.itemsSummary || '{itemsSummary}';
   const amount = params?.amount || '{amount}';
@@ -243,14 +246,14 @@ export function orderConfirmationBody(params?: OrderEmailParams): string {
 
   return `Hi ${name},
 
-Thank you for your order **[${orderNumber}](${appBase}/my-orders)** placed on ${orderDate}.
+Thank you for your order **[${orderNumber}](${orderUrl})** placed on ${orderDate}.
 
 **Order Summary:**
 ${itemsSummary}
 
 **Total:** ${amount} ${currency}
 
-You can view your order history and manage your subscriptions anytime in [My Orders & Subscriptions](${appBase}/my-orders).
+You can view this order anytime on your [Order Page](${orderUrl}), or manage all orders and subscriptions in [My Orders & Subscriptions](${appBase}/my-orders).
 
 ${footer}`;
 }
@@ -434,6 +437,7 @@ export function subscriptionRenewalBody(params?: SubscriptionRenewalEmailParams)
   const name = params?.name || '{name}';
   const planName = params?.planName || '{planName}';
   const planUrl = params?.planUrl || '{planUrl}';
+  const orderUrl = params?.orderUrl || '{orderUrl}';
   const amount = params?.amount || '{amount}';
   const renewalDate = params?.renewalDate || '{renewalDate}';
   const nextRenewalDate = params?.nextRenewalDate || '{nextRenewalDate}';
@@ -452,7 +456,7 @@ Your subscription for **[${planName}](${planUrl})** renewed successfully on ${re
 **Amount Paid:** ${amount}
 **Next Scheduled Renewal:** ${nextRenewalDate}
 
-You can review and manage your subscriptions anytime in [My Orders & Subscriptions](${appBase}/my-orders).
+You can view this receipt on your [Order Page](${orderUrl}), or manage your subscriptions anytime in [My Orders & Subscriptions](${appBase}/my-orders).
 
 ${footer}`;
 }

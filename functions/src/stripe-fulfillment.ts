@@ -393,6 +393,10 @@ export async function mirrorOrderToMemberSubcollection(
     subscriptionId: order.subscriptionId || '',
     stripeInvoiceId: order.invoiceId || '',
     stripeReceiptUrl: order.receiptUrl || '',
+    ...(order.metadata?.['eventDocId'] ? { eventDocId: order.metadata['eventDocId'] } : {}),
+    ...(order.metadata?.['videoId'] ? { videoId: order.metadata['videoId'] } : {}),
+    ...(order.metadata?.['seriesId'] ? { seriesId: order.metadata['seriesId'] } : {}),
+    ...(order.metadata?.['schoolId'] ? { schoolId: order.metadata['schoolId'] } : {}),
   };
 
   const sanitized = Object.fromEntries(
@@ -2415,13 +2419,14 @@ export async function fulfillStripeOrder(
           order.created || orderDate,
           order.invoiceId || order.stripeObjectId || orderDocId,
         ) || orderDocId;
+      const orderUrl = `${appBase}/my-orders/${orderDocId}`;
 
       if (order.stripeOrderType === StripeOrderType.Renewal) {
         const planName = cleanSubscriptionPlanName(order.lineItems[0]?.description);
         const planUrl =
           (order.lineItems[0]
             ? resolveStripeItemUrl(order.lineItems[0], order.metadata, appBase, itemLinkContext)
-            : '') || `${appBase}/my-orders`;
+            : '') || orderUrl;
         const subMapNextRenew =
           order.subscriptionId
             ? memberUpdates.stripeSubscriptions?.[order.subscriptionId]?.nextAutoRenewDate
@@ -2434,6 +2439,7 @@ export async function fulfillStripeOrder(
             name: member.name || order.customerName || 'ILC Member',
             planName,
             planUrl,
+            orderUrl,
             amount: `${totalAmount} ${currency}`,
             renewalDate: orderDate || new Date().toISOString().split('T')[0],
             nextRenewalDate:
@@ -2481,6 +2487,7 @@ export async function fulfillStripeOrder(
           replacements: {
             name: member.name || order.customerName || 'Valued Customer',
             orderNumber: displayOrderNumber,
+            orderUrl,
             orderDate: orderDate || new Date().toISOString().split('T')[0],
             amount: totalAmount,
             currency,

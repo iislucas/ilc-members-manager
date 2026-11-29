@@ -94,6 +94,7 @@ export enum Views {
   Notifications = 'notifications',
   OrderComplete = 'orderComplete',
   MyOrders = 'myOrders',
+  MyOrderView = 'myOrderView',
   MyMaterials = 'myMaterials',
   ManageMaterials = 'manageMaterials',
   Videos = 'videos',
@@ -301,6 +302,7 @@ export const initPathPatterns = {
   // page or navigation — reachable directly via its URL.
   [Views.OrderComplete]: addUrlParams(pathPattern`order-complete`, [{ name: 'session_id', ephemeral: true }]),
   [Views.MyOrders]: addUrlParams(pathPattern`my-orders`, ['tab']),
+  [Views.MyOrderView]: pathPattern`my-orders/${pv('orderId')}`,
   [Views.MyMaterials]: addUrlParams(pathPattern`my-materials`, [
     'q', 'tag', 'date', 'eventId', 'type', 'location',
   ]),

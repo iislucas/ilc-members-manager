@@ -366,6 +366,11 @@ export type MemberOrder = {
   stripeInvoiceId?: string;
   stripeReceiptUrl?: string; // Hosted invoice or receipt URL from Stripe
   gradingDocId?: string; // If this order purchased a grading
+  gradingDocIds?: string[]; // If this order purchased one or more gradings
+  eventDocId?: string; // If this order registered for an event
+  videoId?: string; // If this order purchased a VOD video
+  seriesId?: string; // If this order purchased a VOD series
+  schoolId?: string; // If this order purchased/renewed a school license
 };
 
 export type MemberOrderFsDoc = Omit<MemberOrder, 'lastUpdated' | 'docId'> & {

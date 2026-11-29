@@ -393,6 +393,7 @@ export const sendAdminTestEmail = onCall(
       appBase: origin,
       instructorSopUrl: `${origin}/instructors-area/sop`,
       orderNumber: '1001',
+      orderUrl: `${origin}/my-orders`,
       orderDate: new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' }),
       amount: '$120.00',
       currency: 'USD',

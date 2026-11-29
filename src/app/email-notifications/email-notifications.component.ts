@@ -52,6 +52,7 @@ export interface TestEmailReplacements {
   appBase: string;
   instructorSopUrl: string;
   orderNumber: string;
+  orderUrl: string;
   orderDate: string;
   amount: string;
   currency: string;
@@ -327,6 +328,7 @@ export class EmailNotificationsComponent {
   readonly orderChips: EditorChip[] = [
     { token: '{name}', description: "Customer's full name" },
     { token: '{orderNumber}', description: 'Order or invoice number' },
+    { token: '{orderUrl}', description: 'Direct link to member order page' },
     { token: '{orderDate}', description: 'Date order was placed' },
     { token: '{amount}', description: 'Total amount paid' },
     { token: '{currency}', description: 'Currency code (e.g. USD)' },
@@ -454,6 +456,7 @@ export class EmailNotificationsComponent {
     { token: '{name}', description: "Subscriber's full name" },
     { token: '{planName}', description: 'Subscription plan name' },
     { token: '{planUrl}', description: 'Direct link to subscription page' },
+    { token: '{orderUrl}', description: 'Direct link to member order page' },
     { token: '{amount}', description: 'Renewal price paid' },
     { token: '{renewalDate}', description: 'Date of current renewal' },
     { token: '{receiptUrl}', description: 'Link to receipt' },
@@ -681,6 +684,7 @@ export class EmailNotificationsComponent {
       appBase: origin,
       instructorSopUrl: `${origin}/instructors-area/sop`,
       orderNumber: '1001',
+      orderUrl: `${origin}/my-orders`,
       orderDate: new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' }),
       amount: '$120.00',
       currency: 'USD',

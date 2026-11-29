@@ -230,6 +230,7 @@ export function initEmailTemplates(): EmailTemplates {
     orderConfirmationBody: orderConfirmationBody({
       name: '{name}',
       orderNumber: '{orderNumber}',
+      orderUrl: '{orderUrl}',
       orderDate: '{orderDate}',
       amount: '{amount}',
       currency: '{currency}',
@@ -299,6 +300,7 @@ export function initEmailTemplates(): EmailTemplates {
       name: '{name}',
       planName: '{planName}',
       planUrl: '{planUrl}',
+      orderUrl: '{orderUrl}',
       amount: '{amount}',
       renewalDate: '{renewalDate}',
       nextRenewalDate: '{nextRenewalDate}',

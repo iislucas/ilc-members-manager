@@ -1,0 +1,227 @@
+<div class="member-order-view">
+  @if (actionError()) {
+    <div class="banner error-banner">
+      <app-icon name="error" width="20px" height="20px"></app-icon>
+      <span>{{ actionError() }}</span>
+      <button type="button" class="banner-close" (click)="actionError.set(null)">
+        ✕
+      </button>
+    </div>
+  }
+
+  @if (loading() && !order()) {
+    <div class="loading-box">
+      <app-spinner>Loading order details...</app-spinner>
+    </div>
+  } @else if (fetchError() && !order()) {
+    <div class="empty-state">
+      <h2>Unable to load order</h2>
+      <p>{{ fetchError() }}</p>
+      <a
+        class="primary-button"
+        [href]="routingService.hrefForView(Views.MyOrders)"
+      >
+        Back to My Orders
+      </a>
+    </div>
+  } @else if (order(); as ord) {
+    <!-- Summary Header Card -->
+    <section class="summary-card">
+      <div class="summary-top">
+        <div class="summary-heading">
+          <div class="order-ref-label">
+            @if (orderNumber()) {
+              Order Ref #{{ orderNumber() }}
+            } @else {
+              Order Details
+            }
+          </div>
+          <h1 class="order-title">
+            {{ ord.description || "Order #" + (orderNumber() || ord.docId) }}
+          </h1>
+          <div class="order-meta">
+            <span class="meta-date">
+              @if (ord.created && ord.created.includes("T")) {
+                {{ ord.created | date: "medium" }}
+              } @else {
+                {{ ord.created || ord.date | date: "mediumDate" }}
+              }
+            </span>
+            @if (ord.orderType && ord.orderType !== "checkout") {
+              <span
+                [class]="'badge type-badge ' + getOrderTypeBadgeClass(ord.orderType)"
+              >
+                {{ ord.orderType }}
+              </span>
+            }
+            @if (ord.paymentStatus) {
+              <span
+                [class]="
+                  'badge status-badge ' +
+                  getPaymentStatusBadgeClass(ord.paymentStatus)
+                "
+              >
+                {{ ord.paymentStatus }}
+              </span>
+            }
+            @if (ord.fulfillmentStatus) {
+              <span class="badge fulfillment-badge">
+                {{ ord.fulfillmentStatus }}
+              </span>
+            }
+          </div>
+        </div>
+
+        <div class="summary-total">
+          <span class="total-label">Total</span>
+          <span class="total-amount">
+            {{ formatAmount(ord.amountTotal, ord.currency) }}
+          </span>
+        </div>
+      </div>
+
+      @if (rawOrderId() || ord.stripeReceiptUrl) {
+        <div class="summary-footer">
+          @if (rawOrderId()) {
+            <div class="raw-ref">
+              <span class="raw-ref-label">Reference ID:</span>
+              <code class="raw-ref-code" [title]="rawOrderId()">{{
+                rawOrderId()
+              }}</code>
+              <button
+                type="button"
+                class="icon-only-button copy-btn"
+                [class.copied]="copiedId()"
+                [title]="copiedId() ? 'Copied!' : 'Copy full order ID'"
+                (click)="copyOrderId()"
+              >
+                @if (copiedId()) {
+                  <app-icon name="check" width="14px" height="14px"></app-icon>
+                } @else {
+                  <app-icon
+                    name="content_copy"
+                    width="14px"
+                    height="14px"
+                  ></app-icon>
+                }
+              </button>
+            </div>
+          }
+          @if (ord.stripeReceiptUrl) {
+            <a
+              class="receipt-link"
+              [href]="ord.stripeReceiptUrl"
+              target="_blank"
+              rel="noopener"
+            >
+              <app-icon name="receipt_long" width="16px" height="16px"></app-icon>
+              <span>View Stripe Receipt</span>
+            </a>
+          }
+        </div>
+      }
+    </section>
+
+    <!-- Related Links Section -->
+    @if (relatedLinks().length > 0) {
+      <section class="section-card">
+        <h2 class="section-heading">Included in this order</h2>
+        <p class="section-sub">
+          Jump straight to the items, pages, or records unlocked by this order.
+        </p>
+        <div class="related-grid">
+          @for (link of relatedLinks(); track link.id) {
+            <a class="related-link-card" [href]="link.href">
+              <app-icon
+                [name]="link.icon"
+                width="26px"
+                height="26px"
+              ></app-icon>
+              <div class="related-text">
+                <div class="related-title">{{ link.title }}</div>
+                <div class="related-sub">{{ link.subtitle }}</div>
+              </div>
+              <span class="related-arrow" aria-hidden="true">→</span>
+            </a>
+          }
+        </div>
+      </section>
+    }
+
+    <!-- Line Items Section -->
+    @if (ord.lineItems && ord.lineItems.length > 0) {
+      <section class="section-card">
+        <h2 class="section-heading">Order Items</h2>
+        <div class="line-items-list">
+          @for (item of ord.lineItems; track $index) {
+            <div class="line-item-row">
+              <div class="item-info">
+                @let itemUrl = lineItemHref(item);
+                @if (itemUrl) {
+                  <a class="item-name item-link" [href]="itemUrl">
+                    {{ item.description || "ILC Purchase" }}
+                  </a>
+                } @else {
+                  <span class="item-name">
+                    {{ item.description || "ILC Purchase" }}
+                  </span>
+                }
+                <span class="item-qty">Qty: {{ item.quantity || 1 }}</span>
+              </div>
+              <div class="item-price">
+                {{ formatAmount(item.amountTotal, item.currency || ord.currency) }}
+              </div>
+            </div>
+          }
+        </div>
+        <div class="line-items-total">
+          <span>Order Total</span>
+          <strong>{{ formatAmount(ord.amountTotal, ord.currency) }}</strong>
+        </div>
+      </section>
+    }
+
+    <!-- Actions Footer -->
+    <div class="actions-bar">
+      <a
+        class="secondary-btn back-link"
+        [href]="routingService.hrefForView(Views.MyOrders)"
+      >
+        ← Back to My Orders &amp; Subscriptions
+      </a>
+
+      @if (showStripePortal()) {
+        @if (portalLoading()) {
+          <app-spinner>Opening Stripe...</app-spinner>
+        } @else {
+          <button
+            type="button"
+            class="primary-button"
+            (click)="onOpenCustomerPortal()"
+          >
+            <app-icon name="link" width="16px" height="16px"></app-icon>
+            <span>Manage Billing on Stripe</span>
+          </button>
+        }
+      }
+    </div>
+  } @else if (fetchCompleted()) {
+    <div class="empty-state">
+      <h2>Order not found</h2>
+      <p>
+        We couldn't find this order on your account. Make sure you are signed in
+        with the email address used for the purchase.
+      </p>
+      <a
+        class="primary-button"
+        [href]="routingService.hrefForView(Views.MyOrders)"
+      >
+        Back to My Orders
+      </a>
+    </div>
+  } @else {
+    <div class="loading-box">
+      <app-spinner>Loading order details...</app-spinner>
+    </div>
+  }
+</div>

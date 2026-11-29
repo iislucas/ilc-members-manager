@@ -2814,8 +2814,13 @@ describe('stripe-fulfillment', () => {
     it('deep-links specific entities across all 6 templates and uses ILC HQ grading fee wording', () => {
       const base = 'https://app.iliqchuan.com';
 
-      const orderBody = orderConfirmationBody({ orderNumber: '20261129-4821', appBase: base });
-      expect(orderBody).toContain('**[20261129-4821](https://app.iliqchuan.com/my-orders)**');
+      const orderBody = orderConfirmationBody({
+        orderNumber: '20261129-4821',
+        orderUrl: `${base}/my-orders/ord_123`,
+        appBase: base,
+      });
+      expect(orderBody).toContain('**[20261129-4821](https://app.iliqchuan.com/my-orders/ord_123)**');
+      expect(orderBody).toContain('[Order Page](https://app.iliqchuan.com/my-orders/ord_123)');
       expect(orderBody).toContain('https://app.iliqchuan.com/my-orders');
       expect(orderBody).not.toContain('/myProfile');
       expect(orderBody).toContain('{unsubscribeUrl}');
@@ -2823,9 +2828,11 @@ describe('stripe-fulfillment', () => {
       const renewalBody = subscriptionRenewalBody({
         planName: 'VIDEO : VID-LIBRARY',
         planUrl: `${base}/class-video-library`,
+        orderUrl: `${base}/my-orders/ord_456`,
         appBase: base,
       });
       expect(renewalBody).toContain('**[VIDEO : VID-LIBRARY](https://app.iliqchuan.com/class-video-library)**');
+      expect(renewalBody).toContain('[Order Page](https://app.iliqchuan.com/my-orders/ord_456)');
       expect(renewalBody).toContain('https://app.iliqchuan.com/my-orders');
       expect(renewalBody).not.toContain('/settings?tab=subscriptions');
 
@@ -2867,7 +2874,7 @@ describe('stripe-fulfillment', () => {
       expect(gradingBody.toLowerCase()).not.toContain('assessment fee');
     });
 
-    it('sends OrderConfirmation with memberDocId, display order number, and linked items', async () => {
+    it('sends OrderConfirmation with memberDocId, display order number, orderUrl, and linked items', async () => {
       vi.mocked(sendTransactionalEmail).mockClear();
       const checkoutOrder: StripeOrder = {
         docId: 'firestore_order_1',
@@ -2905,6 +2912,7 @@ describe('stripe-fulfillment', () => {
           templateKey: TransactionalEmailKey.OrderConfirmation,
           replacements: expect.objectContaining({
             orderNumber: orderDisplayNumber('2026-11-13T20:46:15.000Z', 'cs_live_test_1234'),
+            orderUrl: 'https://app.iliqchuan.com/my-orders/firestore_order_1',
             amount: '85.00',
             currency: 'USD',
             itemsSummary: '• [MEMBERSHIP : Annual : Regular](https://app.iliqchuan.com/members-area) — 85.00 USD',
@@ -2913,7 +2921,7 @@ describe('stripe-fulfillment', () => {
       );
     });
 
-    it('sends SubscriptionRenewal with memberDocId, cleaned planName, and deep-linked planUrl', async () => {
+    it('sends SubscriptionRenewal with memberDocId, cleaned planName, orderUrl, and deep-linked planUrl', async () => {
       vi.mocked(sendTransactionalEmail).mockClear();
       const renewalOrder: StripeOrder = {
         docId: 'firestore_renewal_1',
@@ -2952,6 +2960,7 @@ describe('stripe-fulfillment', () => {
           replacements: expect.objectContaining({
             planName: 'VIDEO : VID-LIBRARY',
             planUrl: 'https://app.iliqchuan.com/class-video-library',
+            orderUrl: 'https://app.iliqchuan.com/my-orders/firestore_renewal_1',
             amount: '7.99 USD',
             renewalDate: '2026-11-20',
           }),
