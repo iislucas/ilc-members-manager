@@ -97,6 +97,14 @@ export enum NotificationKind {
   StudentSelectedSchool = 'StudentSelectedSchool',
   // Sent to a student's primary instructor and school owner/managers when the student's membership activates.
   StudentMembershipActivated = 'StudentMembershipActivated',
+  // Admin-only: a new unassigned support message arrived (in-app or via web-helper-team@ email).
+  SupportThreadNew = 'SupportThreadNew',
+  // Sent to an admin when a support thread is handed off to them.
+  SupportThreadAssigned = 'SupportThreadAssigned',
+  // Sent to the assigned admin (or all admins if unassigned) when the requester replies.
+  SupportThreadMemberReplied = 'SupportThreadMemberReplied',
+  // Sent to a member when an admin posts a public reply to their support thread.
+  SupportThreadAdminReplied = 'SupportThreadAdminReplied',
 }
 
 // Two presentation styles for notifications: an 'action' has an expectation/TODO
@@ -124,6 +132,9 @@ const ACTION_NOTIFICATION_KINDS: ReadonlySet<NotificationKind> = new Set([
   NotificationKind.OrderNeedsAttention,
   NotificationKind.OrderIssuesSummary,
   NotificationKind.InstructorLicenseActivated,
+  NotificationKind.SupportThreadNew,
+  NotificationKind.SupportThreadAssigned,
+  NotificationKind.SupportThreadMemberReplied,
 ]);
 
 export function notificationStyle(kind: NotificationKind): NotificationStyle {
@@ -153,6 +164,7 @@ export function notificationAudience(n: MemberNotification): NotificationAudienc
     case NotificationKind.NewUpload:
     case NotificationKind.NewUploadsSummary:
     case NotificationKind.MemberLevelUnrecognised:
+    case NotificationKind.SupportThreadNew:
       return NotificationAudience.Admin;
 
     // Public notifications: public/everyone sees these
@@ -522,7 +534,31 @@ export type MemberNotification = MemberNotificationCommon & (
     kind: NotificationKind.StudentMembershipActivated;
     data: NotificationStudentAffiliationData;
   }
+  | {
+    kind: NotificationKind.SupportThreadNew;
+    data: NotificationSupportData;
+  }
+  | {
+    kind: NotificationKind.SupportThreadAssigned;
+    data: NotificationSupportData;
+  }
+  | {
+    kind: NotificationKind.SupportThreadMemberReplied;
+    data: NotificationSupportData;
+  }
+  | {
+    kind: NotificationKind.SupportThreadAdminReplied;
+    data: NotificationSupportData;
+  }
 );
+
+export interface NotificationSupportData {
+  threadId: string;
+  subject: string;
+  messageId?: string;
+  requesterName?: string;
+  actorName?: string;
+}
 
 export enum EventDigestFrequency {
   None = 'none',

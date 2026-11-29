@@ -63,6 +63,7 @@ export class NavigationTreeService {
   public loadedInstructorTitle = signal<string | null>(null);
   public loadedVideoTitle = signal<string | null>(null);
   public loadedRegistrationTitle = signal<string | null>(null);
+  public loadedSupportTitle = signal<string | null>(null);
 
   /** The matched route, with the two "index" routes mapped to what they render. */
   public currentView = computed(() => {
@@ -87,6 +88,9 @@ export class NavigationTreeService {
       if (view !== Views.InstructorView) this.loadedInstructorTitle.set(null);
       if (view !== Views.VideoView) this.loadedVideoTitle.set(null);
       if (view !== Views.EventRegistrationView) this.loadedRegistrationTitle.set(null);
+      if (view !== Views.MySupportThread && view !== Views.AdminSupportThread) {
+        this.loadedSupportTitle.set(null);
+      }
     });
   }
 
@@ -280,7 +284,9 @@ export class NavigationTreeService {
       view === Views.MySchools ||
       view === Views.MySchoolEdit ||
       view === Views.Notifications ||
-      view === Views.UserNotificationSettings
+      view === Views.UserNotificationSettings ||
+      view === Views.MySupport ||
+      view === Views.MySupportThread
     ) {
       return 'me';
     }
@@ -326,7 +332,9 @@ export class NavigationTreeService {
       view === Views.Statistics ||
       view === Views.ImportExport ||
       view === Views.AppNotificationSettings ||
-      view === Views.Settings
+      view === Views.Settings ||
+      view === Views.AdminSupportInbox ||
+      view === Views.AdminSupportThread
     ) {
       return 'admin';
     }
@@ -489,9 +497,13 @@ export class NavigationTreeService {
       case Views.MyOrderView:
         return [this.node(Views.MyOrders, 'Orders')];
 
-      // --- Orders, articles, settings ---
+      // --- Orders, support, articles, settings ---
       case Views.OrderView:
         return [this.node(Views.ManageOrders, 'Orders')];
+      case Views.MySupportThread:
+        return [this.node(Views.MySupport, 'Help & Support')];
+      case Views.AdminSupportThread:
+        return [this.node(Views.AdminSupportInbox, 'Support Inbox')];
       case Views.MembersAreaPost: {
         const cat = this.routing.signals[Views.MembersAreaCategory].pathVars.category() || 'All';
         return [{ label: 'Members Area', url: `/members-area/category/${encodeURIComponent(cat)}` }];
@@ -971,6 +983,14 @@ export class NavigationTreeService {
         return 'Sign In';
       case Views.OfflineActionQueue:
         return 'Offline Action Queue';
+      case Views.MySupport:
+        return 'Help & Support';
+      case Views.MySupportThread:
+        return this.loadedSupportTitle() || 'Support Conversation';
+      case Views.AdminSupportInbox:
+        return 'Support Inbox';
+      case Views.AdminSupportThread:
+        return this.loadedSupportTitle() || 'Support Conversation';
       case Views.NewMember:
         return 'New Member';
       case Views.MyStudentView: {

@@ -1,0 +1,1340 @@
+/* support-actions.ts
+ *
+ * Core business logic and Callable Cloud Functions for the unified Support Inbox
+ * & In-App Admin Chat platform.
+ *
+ * Security model:
+ * - All writes to `support_threads`, `messages`, and `internal_notes` go through
+ *   these server-validated functions (direct client writes are denied in firestore.rules).
+ * - Internal notes live in a separate `internal_notes` subcollection readable only
+ *   by admins.
+ * - Claiming (`claimSupportThread`) uses a Firestore transaction so two admins
+ *   cannot accidentally accept the same unassigned thread.
+ */
+
+import { onCall, HttpsError, CallableRequest } from 'firebase-functions/v2/https';
+import * as admin from 'firebase-admin';
+import * as logger from 'firebase-functions/logger';
+import { allowedOrigins, assertAdmin, getUserMemberDocIds, verifiedAuthEmail } from '../common';
+import { environment } from '../environment/environment';
+import { FirestoreCollection, FirestoreSubcollection } from '../data-model/collections';
+import { normalizeEmail } from '../data-model/email';
+import { Member } from '../data-model/members';
+import { ACL } from '../data-model/system';
+import {
+  MailDeliveryState,
+  MailQueueDoc,
+  TransactionalEmailKey,
+} from '../data-model/mail';
+import {
+  NotificationAudience,
+  NotificationKind,
+} from '../data-model/notifications';
+import {
+  AddSupportInternalNoteRequest,
+  AddSupportInternalNoteResponse,
+  ClaimSupportThreadRequest,
+  ClaimSupportThreadResponse,
+  CreateSupportThreadRequest,
+  CreateSupportThreadResponse,
+  HandoffSupportThreadRequest,
+  HandoffSupportThreadResponse,
+  LinkSupportThreadMemberRequest,
+  LinkSupportThreadMemberResponse,
+  MarkSupportThreadReadRequest,
+  MarkSupportThreadReadResponse,
+  ReplyToSupportThreadRequest,
+  ReplyToSupportThreadResponse,
+  SupportAttachment,
+  SupportCategory,
+  SupportChannel,
+  SupportInternalNote,
+  SupportInternalNoteKind,
+  SupportMessage,
+  SupportMessageAuthorRole,
+  SupportThread,
+  SupportThreadStatus,
+  UpdateSupportThreadStatusRequest,
+  UpdateSupportThreadStatusResponse,
+  formatSupportThreadRef,
+  makeSupportPreview,
+} from '../data-model/support';
+import { createMemberNotification } from '../notifications';
+import { markdownToHtml } from '../email-markdown';
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const MAX_SUBJECT_LEN = 200;
+const MAX_BODY_LEN = 10000;
+const MAX_ATTACHMENTS = 10;
+const GUEST_RATE_LIMIT_PER_HOUR = 5;
+
+export interface ResolvedMemberRef {
+  memberDocId: string;
+  memberId: string;
+  name: string;
+}
+
+export interface SupportCallerContext {
+  email: string;
+  isAdmin: boolean;
+  memberDocIds: string[];
+  memberDocId?: string;
+  memberId?: string;
+  displayName: string;
+}
+
+export interface AdminDirectoryEntry {
+  email: string;
+  memberDocIds: string[];
+  displayName: string;
+}
+
+/**
+ * Returns email lookup variants including `@gmail.com` <-> `@googlemail.com`
+ * equivalence so member auto-matching catches both forms.
+ */
+export function emailLookupVariants(rawEmail: string): string[] {
+  const email = normalizeEmail(rawEmail);
+  if (!email) return [];
+  const variants = [email];
+  if (email.endsWith('@googlemail.com')) {
+    variants.push(email.replace(/@googlemail\.com$/, '@gmail.com'));
+  } else if (email.endsWith('@gmail.com')) {
+    variants.push(email.replace(/@gmail\.com$/, '@googlemail.com'));
+  }
+  return variants;
+}
+
+/**
+ * Resolves a member profile from an email address (checking ACL first, then
+ * `/members` `emails` array across gmail/googlemail variants). Returns null if none.
+ */
+export async function resolveMemberByEmailOptional(
+  db: admin.firestore.Firestore,
+  rawEmail: string,
+): Promise<ResolvedMemberRef | null> {
+  const variants = emailLookupVariants(rawEmail);
+  for (const email of variants) {
+    const aclSnap = await db.collection(FirestoreCollection.Acl).doc(email).get();
+    if (aclSnap.exists) {
+      const acl = aclSnap.data() as ACL;
+      const firstId = acl.memberDocIds?.[0];
+      if (firstId) {
+        const mSnap = await db.collection(FirestoreCollection.Members).doc(firstId).get();
+        if (mSnap.exists) {
+          const m = mSnap.data() as Member;
+          return {
+            memberDocId: mSnap.id,
+            memberId: m.memberId || '',
+            name: (m.name || '').trim(),
+          };
+        }
+      }
+    }
+    const q = await db
+      .collection(FirestoreCollection.Members)
+      .where('emails', 'array-contains', email)
+      .limit(1)
+      .get();
+    if (!q.empty) {
+      const doc = q.docs[0];
+      const m = doc.data() as Member;
+      return {
+        memberDocId: doc.id,
+        memberId: m.memberId || '',
+        name: (m.name || '').trim(),
+      };
+    }
+  }
+  return null;
+}
+
+/**
+ * Loads all active admins from `/acl` (`isAdmin == true`) along with their
+ * linked memberDocIds and display names.
+ */
+export async function getActiveAdmins(
+  db: admin.firestore.Firestore,
+): Promise<AdminDirectoryEntry[]> {
+  const snap = await db
+    .collection(FirestoreCollection.Acl)
+    .where('isAdmin', '==', true)
+    .get();
+
+  const entries: AdminDirectoryEntry[] = [];
+  for (const doc of snap.docs) {
+    const acl = doc.data() as ACL;
+    const memberDocIds = acl.memberDocIds || [];
+    let displayName = doc.id;
+    if (memberDocIds.length > 0) {
+      const mSnap = await db.collection(FirestoreCollection.Members).doc(memberDocIds[0]).get();
+      if (mSnap.exists) {
+        const m = mSnap.data() as Member;
+        if (m.name?.trim()) {
+          displayName = m.name.trim();
+        }
+      }
+    }
+    entries.push({
+      email: doc.id,
+      memberDocIds,
+      displayName,
+    });
+  }
+  return entries;
+}
+
+export async function isActiveAdminEmail(
+  db: admin.firestore.Firestore,
+  email: string,
+): Promise<boolean> {
+  const normalized = normalizeEmail(email);
+  if (!normalized) return false;
+  const aclSnap = await db.collection(FirestoreCollection.Acl).doc(normalized).get();
+  return aclSnap.exists && aclSnap.data()?.isAdmin === true;
+}
+
+function sanitizeAttachments(raw?: SupportAttachment[]): SupportAttachment[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .slice(0, MAX_ATTACHMENTS)
+    .filter(
+      (a) =>
+        a &&
+        typeof a.storagePath === 'string' &&
+        a.storagePath.startsWith('support/') &&
+        !a.storagePath.includes('..') &&
+        typeof a.fileName === 'string' &&
+        a.fileName.trim().length > 0,
+    )
+    .map((a) => ({
+      id: (a.id || `att_${Date.now()}`).slice(0, 64),
+      fileName: a.fileName.trim().slice(0, 200),
+      contentType: (a.contentType || 'application/octet-stream').slice(0, 120),
+      sizeBytes: typeof a.sizeBytes === 'number' && a.sizeBytes >= 0 ? a.sizeBytes : 0,
+      storagePath: a.storagePath.trim(),
+    }));
+}
+
+function validateCategory(raw?: SupportCategory | string): SupportCategory {
+  if (raw && Object.values(SupportCategory).includes(raw as SupportCategory)) {
+    return raw as SupportCategory;
+  }
+  return SupportCategory.Other;
+}
+
+/**
+ * Fans out a notification to a set of member doc IDs (deduplicated).
+ */
+export async function notifyMemberDocIds(
+  db: admin.firestore.Firestore,
+  memberDocIds: string[],
+  notification: Parameters<typeof createMemberNotification>[2],
+): Promise<void> {
+  const uniqueIds = Array.from(new Set(memberDocIds.filter((id) => Boolean(id))));
+  await Promise.all(
+    uniqueIds.map(async (memberDocId) => {
+      try {
+        await createMemberNotification(db, memberDocId, notification);
+      } catch (err) {
+        logger.warn(`Failed to write support notification to member ${memberDocId}:`, err);
+      }
+    }),
+  );
+}
+
+/**
+ * Best-effort dismissal of `SupportThreadNew` notifications for all admins except
+ * the claiming admin so the queue stays tidy once someone takes responsibility.
+ */
+async function dismissNewThreadNotificationsForOtherAdmins(
+  db: admin.firestore.Firestore,
+  threadId: string,
+  claimingMemberDocIds: string[],
+): Promise<void> {
+  const admins = await getActiveAdmins(db);
+  const exclude = new Set(claimingMemberDocIds);
+  const notifDocId = `${threadId}_support_new`;
+  const targetMemberIds = new Set<string>();
+  for (const a of admins) {
+    for (const id of a.memberDocIds) {
+      if (!exclude.has(id)) targetMemberIds.add(id);
+    }
+  }
+  await Promise.all(
+    Array.from(targetMemberIds).map(async (mId) => {
+      try {
+        const ref = db
+          .collection(FirestoreCollection.Members)
+          .doc(mId)
+          .collection(FirestoreSubcollection.Notifications)
+          .doc(notifDocId);
+        const snap = await ref.get();
+        if (snap.exists && snap.data()?.dismissed !== true) {
+          await ref.update({ dismissed: true });
+        }
+      } catch (err) {
+        logger.warn(`Failed to dismiss support_new notification for member ${mId}:`, err);
+      }
+    }),
+  );
+}
+
+/**
+ * Queues an outbound threaded email in `/mail` when an admin replies to a support thread.
+ * Includes the replying admin's specific name, Reply-To web-helper-team@iliqchuan.com,
+ * RFC 5322 threading headers, and loop-prevention headers.
+ */
+export async function queueSupportReplyEmail(
+  db: admin.firestore.Firestore,
+  params: {
+    thread: SupportThread;
+    messageId: string;
+    adminName: string;
+    bodyText: string;
+  },
+): Promise<string | undefined> {
+  const fromAddress = environment.email?.from;
+  if (!fromAddress || !params.thread.requesterEmail) {
+    return undefined;
+  }
+
+  const appBase = (environment.links?.appBase || 'https://app.iliqchuan.com').replace(/\/+$/, '');
+  const contactEmail = environment.email?.contact || 'web-helper-team@iliqchuan.com';
+  const refTag = formatSupportThreadRef(params.thread.docId);
+  const rawSubject = params.thread.subject || 'Your Support Request';
+  const subjectPrefix = rawSubject.toLowerCase().startsWith('re:') ? rawSubject : `Re: ${rawSubject}`;
+  const subject = subjectPrefix.includes(refTag) ? subjectPrefix : `${subjectPrefix} ${refTag}`;
+
+  const threadUrl = `${appBase}/support/${params.thread.docId}`;
+  const markdownBody = [
+    params.bodyText.trim(),
+    '',
+    '---',
+    `You can reply directly to this email or continue the conversation in the [Members Portal](${threadUrl}).`,
+    '',
+    `Reference: ${refTag}`,
+  ].join('\n');
+
+  const htmlBody = markdownToHtml(markdownBody);
+
+  const headers: Record<string, string> = {
+    'X-ILC-Support-Thread-Id': params.thread.docId,
+    'X-ILC-Support-Message-Id': params.messageId,
+  };
+  if (params.thread.lastEmailMessageId) {
+    headers['In-Reply-To'] = params.thread.lastEmailMessageId;
+    const refs = Array.from(
+      new Set([...(params.thread.emailReferences || []), params.thread.lastEmailMessageId]),
+    );
+    headers['References'] = refs.join(' ');
+  }
+
+  const mailRef = db.collection(FirestoreCollection.Mail).doc();
+  const mailDoc: MailQueueDoc = {
+    to: params.thread.requesterEmail,
+    from: fromAddress,
+    fromName: `${params.adminName} — ILC Support`,
+    replyTo: contactEmail,
+    subject,
+    headers,
+    message: {
+      subject,
+      text: markdownBody,
+      html: htmlBody,
+    },
+    status: MailDeliveryState.Pending,
+    delivery: {
+      state: MailDeliveryState.Pending,
+      attempts: 0,
+      error: null,
+    },
+    templateKey: TransactionalEmailKey.SupportAdminReply,
+    metadata: {
+      supportThreadId: params.thread.docId,
+      supportMessageId: params.messageId,
+      repliedBy: params.adminName,
+      queuedAt: new Date().toISOString(),
+    },
+    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+  };
+
+  await mailRef.set(mailDoc);
+  return mailRef.id;
+}
+
+// ---------------------------------------------------------------------------
+// Core Testable Action Implementations
+// ---------------------------------------------------------------------------
+
+export async function createSupportThreadCore(
+  db: admin.firestore.Firestore,
+  caller: SupportCallerContext | null,
+  req: CreateSupportThreadRequest,
+): Promise<CreateSupportThreadResponse> {
+  // Honeypot anti-spam trap for guest submissions
+  if (req.website && req.website.trim().length > 0) {
+    throw new HttpsError('invalid-argument', 'Invalid submission.');
+  }
+
+  const subject = (req.subject || '').trim();
+  const bodyText = (req.bodyText || '').trim();
+  if (subject.length < 2 || subject.length > MAX_SUBJECT_LEN) {
+    throw new HttpsError(
+      'invalid-argument',
+      `Subject must be between 2 and ${MAX_SUBJECT_LEN} characters.`,
+    );
+  }
+  if (bodyText.length < 1 || bodyText.length > MAX_BODY_LEN) {
+    throw new HttpsError(
+      'invalid-argument',
+      `Message must be between 1 and ${MAX_BODY_LEN} characters.`,
+    );
+  }
+
+  let requesterEmail: string;
+  let requesterName: string;
+  let memberDocId: string | undefined;
+  let memberId: string | undefined;
+  let authorRole: SupportMessageAuthorRole;
+
+  if (caller) {
+    requesterEmail = normalizeEmail(caller.email);
+    const resolved = await resolveMemberByEmailOptional(db, requesterEmail);
+    memberDocId = caller.memberDocId || resolved?.memberDocId;
+    memberId = caller.memberId || resolved?.memberId;
+    requesterName = resolved?.name || caller.displayName || requesterEmail;
+    authorRole = SupportMessageAuthorRole.Member;
+  } else {
+    requesterEmail = normalizeEmail(req.guestEmail);
+    requesterName = (req.guestName || '').trim().slice(0, 120);
+    if (!requesterEmail || !EMAIL_PATTERN.test(requesterEmail)) {
+      throw new HttpsError('invalid-argument', 'Please provide a valid email address.');
+    }
+    if (!requesterName) {
+      requesterName = requesterEmail.split('@')[0];
+    }
+
+    // Rate-limit guest submissions per email (max 5/hour)
+    const oneHourAgoIso = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+    const recentSnap = await db
+      .collection(FirestoreCollection.SupportThreads)
+      .where('requesterEmail', '==', requesterEmail)
+      .where('lastMessageAt', '>=', oneHourAgoIso)
+      .get();
+    if (recentSnap.size >= GUEST_RATE_LIMIT_PER_HOUR) {
+      throw new HttpsError(
+        'resource-exhausted',
+        'Too many support requests submitted recently. Please wait before sending another.',
+      );
+    }
+
+    const resolved = await resolveMemberByEmailOptional(db, requesterEmail);
+    memberDocId = resolved?.memberDocId;
+    memberId = resolved?.memberId;
+    if (resolved?.name && requesterName === requesterEmail.split('@')[0]) {
+      requesterName = resolved.name;
+    }
+    authorRole = SupportMessageAuthorRole.Guest;
+  }
+
+  // Only authenticated users can attach pre-uploaded Storage files
+  const attachments = caller ? sanitizeAttachments(req.attachments) : [];
+  const category = validateCategory(req.category);
+  const nowIso = new Date().toISOString();
+
+  const threadRef = db.collection(FirestoreCollection.SupportThreads).doc();
+  const messageRef = threadRef.collection(FirestoreSubcollection.Messages).doc();
+
+  const threadData: Omit<SupportThread, 'docId'> = {
+    subject,
+    status: SupportThreadStatus.Open,
+    channel: SupportChannel.InApp,
+    category,
+    requesterEmail,
+    requesterName,
+    ...(memberDocId ? { memberDocId } : {}),
+    ...(memberId ? { memberId } : {}),
+    lastMessagePreview: makeSupportPreview(bodyText),
+    lastMessageAt: nowIso,
+    lastMessageRole: authorRole,
+    messageCount: 1,
+    internalNoteCount: 0,
+    hasAttachments: attachments.length > 0,
+    unreadByAdmin: true,
+    unreadByMember: false,
+    createdAt: nowIso,
+    lastUpdated: admin.firestore.FieldValue.serverTimestamp(),
+  };
+
+  const messageData: Omit<SupportMessage, 'docId'> = {
+    threadId: threadRef.id,
+    authorRole,
+    authorEmail: requesterEmail,
+    authorName: requesterName,
+    ...(memberDocId ? { authorMemberDocId: memberDocId } : {}),
+    channel: SupportChannel.InApp,
+    bodyText,
+    attachments,
+    createdAt: nowIso,
+  };
+
+  const batch = db.batch();
+  batch.set(threadRef, threadData);
+  batch.set(messageRef, messageData);
+  await batch.commit();
+
+  // Notify all admins of the new unassigned thread
+  const admins = await getActiveAdmins(db);
+  const adminMemberDocIds = admins.flatMap((a) => a.memberDocIds);
+  const memberBadge = memberId ? ` (${memberId})` : '';
+  await notifyMemberDocIds(db, adminMemberDocIds, {
+    kind: NotificationKind.SupportThreadNew,
+    audience: NotificationAudience.Admin,
+    markdown: `New support message from **${requesterName}${memberBadge}**: [${subject}](/admin/support/${threadRef.id})`,
+    createdAt: nowIso,
+    dismissed: false,
+    data: {
+      threadId: threadRef.id,
+      subject,
+      messageId: messageRef.id,
+      requesterName,
+    },
+  });
+
+  logger.info('Created support thread', {
+    threadId: threadRef.id,
+    requesterEmail,
+    authorRole,
+    category,
+  });
+
+  return {
+    success: true,
+    threadId: threadRef.id,
+    messageId: messageRef.id,
+    status: SupportThreadStatus.Open,
+  };
+}
+
+export async function replyToSupportThreadCore(
+  db: admin.firestore.Firestore,
+  caller: SupportCallerContext,
+  req: ReplyToSupportThreadRequest,
+): Promise<ReplyToSupportThreadResponse> {
+  const threadId = (req.threadId || '').trim();
+  const bodyText = (req.bodyText || '').trim();
+  if (!threadId) {
+    throw new HttpsError('invalid-argument', 'threadId is required.');
+  }
+  if (bodyText.length < 1 || bodyText.length > MAX_BODY_LEN) {
+    throw new HttpsError(
+      'invalid-argument',
+      `Reply must be between 1 and ${MAX_BODY_LEN} characters.`,
+    );
+  }
+
+  const threadRef = db.collection(FirestoreCollection.SupportThreads).doc(threadId);
+  const threadSnap = await threadRef.get();
+  if (!threadSnap.exists) {
+    throw new HttpsError('not-found', 'Support thread not found.');
+  }
+  const thread = { ...(threadSnap.data() as SupportThread), docId: threadSnap.id };
+
+  const callerEmail = normalizeEmail(caller.email);
+  const isRequester =
+    callerEmail === thread.requesterEmail ||
+    (Boolean(thread.memberDocId) && caller.memberDocIds.includes(thread.memberDocId!));
+
+  if (!caller.isAdmin && !isRequester) {
+    throw new HttpsError('permission-denied', 'You do not have access to this conversation.');
+  }
+
+  // Determine whether caller is acting as Admin or Member (if an admin opens
+  // their own test thread from the Admin view, admins act as Admin unless they
+  // are NOT admin; if caller is requester & not admin, they act as Member).
+  const actingAsAdmin = caller.isAdmin && !isRequester ? true : caller.isAdmin;
+  const attachments = sanitizeAttachments(req.attachments);
+  const nowIso = new Date().toISOString();
+  const messageRef = threadRef.collection(FirestoreSubcollection.Messages).doc();
+
+  if (actingAsAdmin) {
+    const adminName = caller.displayName || callerEmail;
+    let autoClaimed = false;
+    let nextStatus = SupportThreadStatus.WaitingOnMember;
+    const threadUpdate: Record<string, unknown> = {
+      status: nextStatus,
+      lastMessagePreview: makeSupportPreview(bodyText),
+      lastMessageAt: nowIso,
+      lastMessageRole: SupportMessageAuthorRole.Admin,
+      messageCount: admin.firestore.FieldValue.increment(1),
+      unreadByAdmin: false,
+      unreadByMember: true,
+      lastUpdated: admin.firestore.FieldValue.serverTimestamp(),
+    };
+    if (attachments.length > 0) {
+      threadUpdate['hasAttachments'] = true;
+    }
+
+    // Auto-claim unassigned threads when an admin sends the first reply
+    if (thread.status === SupportThreadStatus.Open && !thread.assigneeEmail) {
+      autoClaimed = true;
+      threadUpdate['assigneeEmail'] = callerEmail;
+      threadUpdate['assigneeName'] = adminName;
+      if (caller.memberDocId) {
+        threadUpdate['assigneeMemberDocId'] = caller.memberDocId;
+      }
+      threadUpdate['acceptedAt'] = nowIso;
+    }
+
+    // Queue outbound threaded email copy unless explicitly disabled
+    let mailQueueDocId: string | undefined;
+    if (req.sendEmail !== false) {
+      mailQueueDocId = await queueSupportReplyEmail(db, {
+        thread,
+        messageId: messageRef.id,
+        adminName,
+        bodyText,
+      });
+    }
+
+    const messageData: Omit<SupportMessage, 'docId'> = {
+      threadId,
+      authorRole: SupportMessageAuthorRole.Admin,
+      authorEmail: callerEmail,
+      authorName: adminName,
+      ...(caller.memberDocId ? { authorMemberDocId: caller.memberDocId } : {}),
+      channel: SupportChannel.InApp,
+      bodyText,
+      attachments,
+      ...(mailQueueDocId ? { mailQueueDocId } : {}),
+      createdAt: nowIso,
+    };
+
+    const batch = db.batch();
+    batch.set(messageRef, messageData);
+    batch.update(threadRef, threadUpdate);
+
+    if (autoClaimed) {
+      const noteRef = threadRef.collection(FirestoreSubcollection.InternalNotes).doc();
+      const note: Omit<SupportInternalNote, 'docId'> = {
+        threadId,
+        kind: SupportInternalNoteKind.StatusChange,
+        authorEmail: callerEmail,
+        authorName: adminName,
+        ...(caller.memberDocId ? { authorMemberDocId: caller.memberDocId } : {}),
+        bodyText: `${adminName} accepted this conversation by replying.`,
+        createdAt: nowIso,
+      };
+      batch.set(noteRef, note);
+      batch.update(threadRef, {
+        internalNoteCount: admin.firestore.FieldValue.increment(1),
+      });
+    }
+
+    await batch.commit();
+
+    if (autoClaimed) {
+      await dismissNewThreadNotificationsForOtherAdmins(db, threadId, caller.memberDocIds);
+    }
+
+    // Notify the member in-app (+ Web Push if opted in)
+    if (thread.memberDocId) {
+      await notifyMemberDocIds(db, [thread.memberDocId], {
+        kind: NotificationKind.SupportThreadAdminReplied,
+        audience: NotificationAudience.You,
+        markdown: `**${adminName}** replied to [${thread.subject}](/support/${threadId})`,
+        createdAt: nowIso,
+        dismissed: false,
+        data: {
+          threadId,
+          subject: thread.subject,
+          messageId: messageRef.id,
+          actorName: adminName,
+        },
+      });
+    }
+
+    return {
+      success: true,
+      threadId,
+      messageId: messageRef.id,
+      status: nextStatus,
+      ...(mailQueueDocId ? { mailQueueDocId } : {}),
+      autoClaimed,
+    };
+  }
+
+  // Member reply path (auto-reopens completed / waiting threads back to owner or queue)
+  const memberName = thread.requesterName || caller.displayName || callerEmail;
+  const wasCompleted = thread.status === SupportThreadStatus.Completed;
+  const ownerStillAdmin =
+    Boolean(thread.assigneeEmail) && (await isActiveAdminEmail(db, thread.assigneeEmail!));
+
+  const nextStatus = ownerStillAdmin ? SupportThreadStatus.Assigned : SupportThreadStatus.Open;
+  const threadUpdate: Record<string, unknown> = {
+    status: nextStatus,
+    lastMessagePreview: makeSupportPreview(bodyText),
+    lastMessageAt: nowIso,
+    lastMessageRole: SupportMessageAuthorRole.Member,
+    messageCount: admin.firestore.FieldValue.increment(1),
+    unreadByAdmin: true,
+    unreadByMember: false,
+    lastUpdated: admin.firestore.FieldValue.serverTimestamp(),
+  };
+  if (attachments.length > 0) {
+    threadUpdate['hasAttachments'] = true;
+  }
+  if (!ownerStillAdmin && thread.assigneeEmail) {
+    threadUpdate['assigneeEmail'] = admin.firestore.FieldValue.delete();
+    threadUpdate['assigneeMemberDocId'] = admin.firestore.FieldValue.delete();
+    threadUpdate['assigneeName'] = admin.firestore.FieldValue.delete();
+    threadUpdate['acceptedAt'] = admin.firestore.FieldValue.delete();
+  }
+  if (wasCompleted) {
+    threadUpdate['completedAt'] = admin.firestore.FieldValue.delete();
+    threadUpdate['completedByEmail'] = admin.firestore.FieldValue.delete();
+    threadUpdate['completedByName'] = admin.firestore.FieldValue.delete();
+  }
+
+  const messageData: Omit<SupportMessage, 'docId'> = {
+    threadId,
+    authorRole: SupportMessageAuthorRole.Member,
+    authorEmail: callerEmail,
+    authorName: memberName,
+    ...(caller.memberDocId ? { authorMemberDocId: caller.memberDocId } : {}),
+    channel: SupportChannel.InApp,
+    bodyText,
+    attachments,
+    createdAt: nowIso,
+  };
+
+  const batch = db.batch();
+  batch.set(messageRef, messageData);
+  batch.update(threadRef, threadUpdate);
+  if (wasCompleted) {
+    const noteRef = threadRef.collection(FirestoreSubcollection.InternalNotes).doc();
+    const note: Omit<SupportInternalNote, 'docId'> = {
+      threadId,
+      kind: SupportInternalNoteKind.StatusChange,
+      authorEmail: callerEmail,
+      authorName: memberName,
+      bodyText: `Conversation automatically reopened by a new reply from ${memberName}.`,
+      createdAt: nowIso,
+    };
+    batch.set(noteRef, note);
+    batch.update(threadRef, {
+      internalNoteCount: admin.firestore.FieldValue.increment(1),
+    });
+  }
+  await batch.commit();
+
+  // Notify assigned admin (or all admins if unassigned)
+  if (ownerStillAdmin && thread.assigneeMemberDocId) {
+    await notifyMemberDocIds(db, [thread.assigneeMemberDocId], {
+      kind: NotificationKind.SupportThreadMemberReplied,
+      audience: NotificationAudience.You,
+      markdown: `**${memberName}** replied in [${thread.subject}](/admin/support/${threadId})`,
+      createdAt: nowIso,
+      dismissed: false,
+      data: {
+        threadId,
+        subject: thread.subject,
+        messageId: messageRef.id,
+        requesterName: memberName,
+      },
+    });
+  } else {
+    const admins = await getActiveAdmins(db);
+    await notifyMemberDocIds(
+      db,
+      admins.flatMap((a) => a.memberDocIds),
+      {
+        kind: NotificationKind.SupportThreadMemberReplied,
+        audience: NotificationAudience.Admin,
+        markdown: `**${memberName}** replied in unassigned thread [${thread.subject}](/admin/support/${threadId})`,
+        createdAt: nowIso,
+        dismissed: false,
+        data: {
+          threadId,
+          subject: thread.subject,
+          messageId: messageRef.id,
+          requesterName: memberName,
+        },
+      },
+    );
+  }
+
+  return {
+    success: true,
+    threadId,
+    messageId: messageRef.id,
+    status: nextStatus,
+  };
+}
+
+export async function claimSupportThreadCore(
+  db: admin.firestore.Firestore,
+  adminCaller: SupportCallerContext,
+  req: ClaimSupportThreadRequest,
+): Promise<ClaimSupportThreadResponse> {
+  const threadId = (req.threadId || '').trim();
+  if (!threadId) {
+    throw new HttpsError('invalid-argument', 'threadId is required.');
+  }
+
+  const adminEmail = normalizeEmail(adminCaller.email);
+  const adminName = adminCaller.displayName || adminEmail;
+  const nowIso = new Date().toISOString();
+  const threadRef = db.collection(FirestoreCollection.SupportThreads).doc(threadId);
+
+  const result = await db.runTransaction(async (tx) => {
+    const snap = await tx.get(threadRef);
+    if (!snap.exists) {
+      throw new HttpsError('not-found', 'Support thread not found.');
+    }
+    const thread = snap.data() as SupportThread;
+
+    if (
+      thread.assigneeEmail &&
+      thread.assigneeEmail !== adminEmail &&
+      !req.force &&
+      thread.status !== SupportThreadStatus.Open
+    ) {
+      throw new HttpsError(
+        'failed-precondition',
+        `This conversation was already accepted by ${thread.assigneeName || thread.assigneeEmail}.`,
+      );
+    }
+
+    const nextStatus =
+      thread.status === SupportThreadStatus.WaitingOnMember
+        ? SupportThreadStatus.WaitingOnMember
+        : SupportThreadStatus.Assigned;
+
+    const noteRef = threadRef.collection(FirestoreSubcollection.InternalNotes).doc();
+    const note: Omit<SupportInternalNote, 'docId'> = {
+      threadId,
+      kind: SupportInternalNoteKind.StatusChange,
+      authorEmail: adminEmail,
+      authorName: adminName,
+      ...(adminCaller.memberDocId ? { authorMemberDocId: adminCaller.memberDocId } : {}),
+      bodyText: `${adminName} accepted responsibility for this conversation.`,
+      createdAt: nowIso,
+    };
+
+    tx.update(threadRef, {
+      status: nextStatus,
+      assigneeEmail: adminEmail,
+      assigneeName: adminName,
+      ...(adminCaller.memberDocId ? { assigneeMemberDocId: adminCaller.memberDocId } : {}),
+      acceptedAt: nowIso,
+      unreadByAdmin: false,
+      internalNoteCount: admin.firestore.FieldValue.increment(1),
+      lastUpdated: admin.firestore.FieldValue.serverTimestamp(),
+    });
+    tx.set(noteRef, note);
+
+    return { status: nextStatus };
+  });
+
+  await dismissNewThreadNotificationsForOtherAdmins(db, threadId, adminCaller.memberDocIds);
+
+  return {
+    success: true,
+    threadId,
+    assigneeEmail: adminEmail,
+    assigneeName: adminName,
+    status: result.status,
+  };
+}
+
+export async function handoffSupportThreadCore(
+  db: admin.firestore.Firestore,
+  adminCaller: SupportCallerContext,
+  req: HandoffSupportThreadRequest,
+): Promise<HandoffSupportThreadResponse> {
+  const threadId = (req.threadId || '').trim();
+  const targetEmail = normalizeEmail(req.targetAdminEmail);
+  if (!threadId || !targetEmail) {
+    throw new HttpsError('invalid-argument', 'threadId and targetAdminEmail are required.');
+  }
+
+  const targetAclSnap = await db.collection(FirestoreCollection.Acl).doc(targetEmail).get();
+  if (!targetAclSnap.exists || targetAclSnap.data()?.isAdmin !== true) {
+    throw new HttpsError(
+      'invalid-argument',
+      `${targetEmail} is not an active administrator.`,
+    );
+  }
+  const targetAcl = targetAclSnap.data() as ACL;
+  const targetMemberDocIds = targetAcl.memberDocIds || [];
+  let targetName = targetEmail;
+  if (targetMemberDocIds.length > 0) {
+    const mSnap = await db.collection(FirestoreCollection.Members).doc(targetMemberDocIds[0]).get();
+    if (mSnap.exists && (mSnap.data() as Member).name?.trim()) {
+      targetName = (mSnap.data() as Member).name.trim();
+    }
+  }
+
+  const adminEmail = normalizeEmail(adminCaller.email);
+  const adminName = adminCaller.displayName || adminEmail;
+  const nowIso = new Date().toISOString();
+  const handoffNoteText = (req.note || '').trim();
+
+  const threadRef = db.collection(FirestoreCollection.SupportThreads).doc(threadId);
+  const threadSnap = await threadRef.get();
+  if (!threadSnap.exists) {
+    throw new HttpsError('not-found', 'Support thread not found.');
+  }
+  const thread = { ...(threadSnap.data() as SupportThread), docId: threadSnap.id };
+
+  const noteRef = threadRef.collection(FirestoreSubcollection.InternalNotes).doc();
+  const note: Omit<SupportInternalNote, 'docId'> = {
+    threadId,
+    kind: SupportInternalNoteKind.Handoff,
+    authorEmail: adminEmail,
+    authorName: adminName,
+    ...(adminCaller.memberDocId ? { authorMemberDocId: adminCaller.memberDocId } : {}),
+    bodyText: handoffNoteText
+      ? `${adminName} handed this off to ${targetName}: ${handoffNoteText}`
+      : `${adminName} handed this off to ${targetName}.`,
+    targetAdminEmail: targetEmail,
+    targetAdminName: targetName,
+    createdAt: nowIso,
+  };
+
+  const batch = db.batch();
+  batch.update(threadRef, {
+    status: SupportThreadStatus.Assigned,
+    assigneeEmail: targetEmail,
+    assigneeName: targetName,
+    assigneeMemberDocId: targetMemberDocIds[0] || '',
+    acceptedAt: nowIso,
+    unreadByAdmin: true,
+    internalNoteCount: admin.firestore.FieldValue.increment(1),
+    lastUpdated: admin.firestore.FieldValue.serverTimestamp(),
+  });
+  batch.set(noteRef, note);
+  await batch.commit();
+
+  if (targetMemberDocIds.length > 0) {
+    const noteSuffix = handoffNoteText ? ` — "${makeSupportPreview(handoffNoteText, 120)}"` : '';
+    await notifyMemberDocIds(db, targetMemberDocIds, {
+      kind: NotificationKind.SupportThreadAssigned,
+      audience: NotificationAudience.You,
+      markdown: `**${adminName}** handed off [${thread.subject}](/admin/support/${threadId}) to you${noteSuffix}`,
+      createdAt: nowIso,
+      dismissed: false,
+      data: {
+        threadId,
+        subject: thread.subject,
+        requesterName: thread.requesterName,
+        actorName: adminName,
+      },
+    });
+  }
+
+  return {
+    success: true,
+    threadId,
+    assigneeEmail: targetEmail,
+    assigneeName: targetName,
+    status: SupportThreadStatus.Assigned,
+  };
+}
+
+export async function updateSupportThreadStatusCore(
+  db: admin.firestore.Firestore,
+  adminCaller: SupportCallerContext,
+  req: UpdateSupportThreadStatusRequest,
+): Promise<UpdateSupportThreadStatusResponse> {
+  const threadId = (req.threadId || '').trim();
+  if (!threadId) {
+    throw new HttpsError('invalid-argument', 'threadId is required.');
+  }
+
+  const threadRef = db.collection(FirestoreCollection.SupportThreads).doc(threadId);
+  const threadSnap = await threadRef.get();
+  if (!threadSnap.exists) {
+    throw new HttpsError('not-found', 'Support thread not found.');
+  }
+  const thread = threadSnap.data() as SupportThread;
+
+  const adminEmail = normalizeEmail(adminCaller.email);
+  const adminName = adminCaller.displayName || adminEmail;
+  const nowIso = new Date().toISOString();
+  const extraNote = (req.note || '').trim();
+
+  let nextStatus: SupportThreadStatus;
+  let logText: string;
+  const update: Record<string, unknown> = {
+    internalNoteCount: admin.firestore.FieldValue.increment(1),
+    lastUpdated: admin.firestore.FieldValue.serverTimestamp(),
+  };
+
+  switch (req.action) {
+    case 'complete':
+      nextStatus = SupportThreadStatus.Completed;
+      update['status'] = nextStatus;
+      update['completedAt'] = nowIso;
+      update['completedByEmail'] = adminEmail;
+      update['completedByName'] = adminName;
+      update['unreadByAdmin'] = false;
+      logText = `${adminName} marked this conversation as complete.${extraNote ? ` Note: ${extraNote}` : ''}`;
+      break;
+    case 'reopen':
+      nextStatus = thread.assigneeEmail
+        ? SupportThreadStatus.Assigned
+        : SupportThreadStatus.Open;
+      update['status'] = nextStatus;
+      update['completedAt'] = admin.firestore.FieldValue.delete();
+      update['completedByEmail'] = admin.firestore.FieldValue.delete();
+      update['completedByName'] = admin.firestore.FieldValue.delete();
+      logText = `${adminName} reopened this conversation.${extraNote ? ` Note: ${extraNote}` : ''}`;
+      break;
+    case 'release':
+      nextStatus = SupportThreadStatus.Open;
+      update['status'] = nextStatus;
+      update['assigneeEmail'] = admin.firestore.FieldValue.delete();
+      update['assigneeMemberDocId'] = admin.firestore.FieldValue.delete();
+      update['assigneeName'] = admin.firestore.FieldValue.delete();
+      update['acceptedAt'] = admin.firestore.FieldValue.delete();
+      update['unreadByAdmin'] = true;
+      logText = `${adminName} released this conversation back to the unassigned queue.${extraNote ? ` Note: ${extraNote}` : ''}`;
+      break;
+    case 'archive':
+      nextStatus = SupportThreadStatus.Archived;
+      update['status'] = nextStatus;
+      update['unreadByAdmin'] = false;
+      logText = `${adminName} archived this conversation.${extraNote ? ` Note: ${extraNote}` : ''}`;
+      break;
+    default:
+      throw new HttpsError('invalid-argument', `Unsupported status action: ${req.action}`);
+  }
+
+  const noteRef = threadRef.collection(FirestoreSubcollection.InternalNotes).doc();
+  const note: Omit<SupportInternalNote, 'docId'> = {
+    threadId,
+    kind: SupportInternalNoteKind.StatusChange,
+    authorEmail: adminEmail,
+    authorName: adminName,
+    ...(adminCaller.memberDocId ? { authorMemberDocId: adminCaller.memberDocId } : {}),
+    bodyText: logText,
+    createdAt: nowIso,
+  };
+
+  const batch = db.batch();
+  batch.update(threadRef, update);
+  batch.set(noteRef, note);
+  await batch.commit();
+
+  return {
+    success: true,
+    threadId,
+    status: nextStatus,
+  };
+}
+
+export async function addSupportInternalNoteCore(
+  db: admin.firestore.Firestore,
+  adminCaller: SupportCallerContext,
+  req: AddSupportInternalNoteRequest,
+): Promise<AddSupportInternalNoteResponse> {
+  const threadId = (req.threadId || '').trim();
+  const bodyText = (req.bodyText || '').trim();
+  if (!threadId) {
+    throw new HttpsError('invalid-argument', 'threadId is required.');
+  }
+  if (bodyText.length < 1 || bodyText.length > MAX_BODY_LEN) {
+    throw new HttpsError(
+      'invalid-argument',
+      `Internal note must be between 1 and ${MAX_BODY_LEN} characters.`,
+    );
+  }
+
+  const threadRef = db.collection(FirestoreCollection.SupportThreads).doc(threadId);
+  const threadSnap = await threadRef.get();
+  if (!threadSnap.exists) {
+    throw new HttpsError('not-found', 'Support thread not found.');
+  }
+
+  const adminEmail = normalizeEmail(adminCaller.email);
+  const adminName = adminCaller.displayName || adminEmail;
+  const nowIso = new Date().toISOString();
+  const noteRef = threadRef.collection(FirestoreSubcollection.InternalNotes).doc();
+
+  const note: Omit<SupportInternalNote, 'docId'> = {
+    threadId,
+    kind: SupportInternalNoteKind.Note,
+    authorEmail: adminEmail,
+    authorName: adminName,
+    ...(adminCaller.memberDocId ? { authorMemberDocId: adminCaller.memberDocId } : {}),
+    bodyText,
+    createdAt: nowIso,
+  };
+
+  const batch = db.batch();
+  batch.set(noteRef, note);
+  batch.update(threadRef, {
+    internalNoteCount: admin.firestore.FieldValue.increment(1),
+    lastUpdated: admin.firestore.FieldValue.serverTimestamp(),
+  });
+  await batch.commit();
+
+  return {
+    success: true,
+    threadId,
+    noteId: noteRef.id,
+  };
+}
+
+export async function linkSupportThreadMemberCore(
+  db: admin.firestore.Firestore,
+  adminCaller: SupportCallerContext,
+  req: LinkSupportThreadMemberRequest,
+): Promise<LinkSupportThreadMemberResponse> {
+  const threadId = (req.threadId || '').trim();
+  const memberDocId = (req.memberDocId || '').trim();
+  if (!threadId) {
+    throw new HttpsError('invalid-argument', 'threadId is required.');
+  }
+
+  const threadRef = db.collection(FirestoreCollection.SupportThreads).doc(threadId);
+  const threadSnap = await threadRef.get();
+  if (!threadSnap.exists) {
+    throw new HttpsError('not-found', 'Support thread not found.');
+  }
+
+  const adminEmail = normalizeEmail(adminCaller.email);
+  const adminName = adminCaller.displayName || adminEmail;
+  const nowIso = new Date().toISOString();
+
+  let memberId = '';
+  let memberName = '';
+  const update: Record<string, unknown> = {
+    internalNoteCount: admin.firestore.FieldValue.increment(1),
+    lastUpdated: admin.firestore.FieldValue.serverTimestamp(),
+  };
+
+  if (memberDocId) {
+    const mSnap = await db.collection(FirestoreCollection.Members).doc(memberDocId).get();
+    if (!mSnap.exists) {
+      throw new HttpsError('not-found', 'Selected member not found.');
+    }
+    const m = mSnap.data() as Member;
+    memberId = m.memberId || '';
+    memberName = (m.name || '').trim();
+    update['memberDocId'] = memberDocId;
+    update['memberId'] = memberId;
+  } else {
+    update['memberDocId'] = admin.firestore.FieldValue.delete();
+    update['memberId'] = admin.firestore.FieldValue.delete();
+  }
+
+  const noteRef = threadRef.collection(FirestoreSubcollection.InternalNotes).doc();
+  const note: Omit<SupportInternalNote, 'docId'> = {
+    threadId,
+    kind: SupportInternalNoteKind.StatusChange,
+    authorEmail: adminEmail,
+    authorName: adminName,
+    ...(adminCaller.memberDocId ? { authorMemberDocId: adminCaller.memberDocId } : {}),
+    bodyText: memberDocId
+      ? `${adminName} linked this thread to member ${memberName || memberDocId}${memberId ? ` (${memberId})` : ''}.`
+      : `${adminName} unlinked the member profile from this thread.`,
+    createdAt: nowIso,
+  };
+
+  const batch = db.batch();
+  batch.update(threadRef, update);
+  batch.set(noteRef, note);
+  await batch.commit();
+
+  return {
+    success: true,
+    threadId,
+    memberDocId,
+    memberId,
+    memberName,
+  };
+}
+
+export async function markSupportThreadReadCore(
+  db: admin.firestore.Firestore,
+  caller: SupportCallerContext,
+  req: MarkSupportThreadReadRequest,
+): Promise<MarkSupportThreadReadResponse> {
+  const threadId = (req.threadId || '').trim();
+  if (!threadId) {
+    throw new HttpsError('invalid-argument', 'threadId is required.');
+  }
+  const threadRef = db.collection(FirestoreCollection.SupportThreads).doc(threadId);
+  const snap = await threadRef.get();
+  if (!snap.exists) {
+    throw new HttpsError('not-found', 'Support thread not found.');
+  }
+  const thread = snap.data() as SupportThread;
+  const callerEmail = normalizeEmail(caller.email);
+  const isRequester =
+    callerEmail === thread.requesterEmail ||
+    (Boolean(thread.memberDocId) && caller.memberDocIds.includes(thread.memberDocId!));
+
+  if (!caller.isAdmin && !isRequester) {
+    throw new HttpsError('permission-denied', 'You do not have access to this conversation.');
+  }
+
+  const update: Record<string, unknown> = {};
+  if (caller.isAdmin && thread.unreadByAdmin) {
+    update['unreadByAdmin'] = false;
+  }
+  if (isRequester && thread.unreadByMember) {
+    update['unreadByMember'] = false;
+  }
+  if (Object.keys(update).length > 0) {
+    await threadRef.update(update);
+  }
+  return { success: true };
+}
+
+// ---------------------------------------------------------------------------
+// Callable Request Context Helpers & Exported Cloud Functions
+// ---------------------------------------------------------------------------
+
+async function buildAuthenticatedCaller(
+  db: admin.firestore.Firestore,
+  request: CallableRequest<unknown>,
+): Promise<SupportCallerContext | null> {
+  const email = verifiedAuthEmail(request);
+  if (!email) return null;
+
+  const isAdmin = await isActiveAdminEmail(db, email);
+  const memberDocIds = await getUserMemberDocIds(email, db);
+  const resolved = await resolveMemberByEmailOptional(db, email);
+
+  return {
+    email,
+    isAdmin,
+    memberDocIds,
+    memberDocId: resolved?.memberDocId || memberDocIds[0],
+    memberId: resolved?.memberId,
+    displayName: resolved?.name || (request.auth?.token?.name as string | undefined) || email,
+  };
+}
+
+async function buildAdminCaller(
+  db: admin.firestore.Firestore,
+  request: CallableRequest<unknown>,
+): Promise<SupportCallerContext> {
+  const member = await assertAdmin(request);
+  const email = verifiedAuthEmail(request);
+  const memberDocIds = await getUserMemberDocIds(email, db);
+  return {
+    email,
+    isAdmin: true,
+    memberDocIds: memberDocIds.length > 0 ? memberDocIds : [member.docId],
+    memberDocId: member.docId,
+    memberId: member.memberId,
+    displayName: (member.name || '').trim() || email,
+  };
+}
+
+export const createSupportThread = onCall<
+  CreateSupportThreadRequest,
+  Promise<CreateSupportThreadResponse>
+>({ cors: allowedOrigins }, async (request) => {
+  const db = admin.firestore();
+  const caller = await buildAuthenticatedCaller(db, request);
+  return createSupportThreadCore(db, caller, request.data || ({} as CreateSupportThreadRequest));
+});
+
+export const replyToSupportThread = onCall<
+  ReplyToSupportThreadRequest,
+  Promise<ReplyToSupportThreadResponse>
+>({ cors: allowedOrigins }, async (request) => {
+  const db = admin.firestore();
+  const caller = await buildAuthenticatedCaller(db, request);
+  if (!caller) {
+    throw new HttpsError(
+      'unauthenticated',
+      'You must be signed in with a verified email to reply.',
+    );
+  }
+  return replyToSupportThreadCore(db, caller, request.data || ({} as ReplyToSupportThreadRequest));
+});
+
+export const claimSupportThread = onCall<
+  ClaimSupportThreadRequest,
+  Promise<ClaimSupportThreadResponse>
+>({ cors: allowedOrigins }, async (request) => {
+  const db = admin.firestore();
+  const adminCaller = await buildAdminCaller(db, request);
+  return claimSupportThreadCore(db, adminCaller, request.data || ({} as ClaimSupportThreadRequest));
+});
+
+export const handoffSupportThread = onCall<
+  HandoffSupportThreadRequest,
+  Promise<HandoffSupportThreadResponse>
+>({ cors: allowedOrigins }, async (request) => {
+  const db = admin.firestore();
+  const adminCaller = await buildAdminCaller(db, request);
+  return handoffSupportThreadCore(
+    db,
+    adminCaller,
+    request.data || ({} as HandoffSupportThreadRequest),
+  );
+});
+
+export const updateSupportThreadStatus = onCall<
+  UpdateSupportThreadStatusRequest,
+  Promise<UpdateSupportThreadStatusResponse>
+>({ cors: allowedOrigins }, async (request) => {
+  const db = admin.firestore();
+  const adminCaller = await buildAdminCaller(db, request);
+  return updateSupportThreadStatusCore(
+    db,
+    adminCaller,
+    request.data || ({} as UpdateSupportThreadStatusRequest),
+  );
+});
+
+export const addSupportInternalNote = onCall<
+  AddSupportInternalNoteRequest,
+  Promise<AddSupportInternalNoteResponse>
+>({ cors: allowedOrigins }, async (request) => {
+  const db = admin.firestore();
+  const adminCaller = await buildAdminCaller(db, request);
+  return addSupportInternalNoteCore(
+    db,
+    adminCaller,
+    request.data || ({} as AddSupportInternalNoteRequest),
+  );
+});
+
+export const linkSupportThreadMember = onCall<
+  LinkSupportThreadMemberRequest,
+  Promise<LinkSupportThreadMemberResponse>
+>({ cors: allowedOrigins }, async (request) => {
+  const db = admin.firestore();
+  const adminCaller = await buildAdminCaller(db, request);
+  return linkSupportThreadMemberCore(
+    db,
+    adminCaller,
+    request.data || ({} as LinkSupportThreadMemberRequest),
+  );
+});
+
+export const markSupportThreadRead = onCall<
+  MarkSupportThreadReadRequest,
+  Promise<MarkSupportThreadReadResponse>
+>({ cors: allowedOrigins }, async (request) => {
+  const db = admin.firestore();
+  const caller = await buildAuthenticatedCaller(db, request);
+  if (!caller) {
+    throw new HttpsError('unauthenticated', 'Authentication required.');
+  }
+  return markSupportThreadReadCore(
+    db,
+    caller,
+    request.data || ({} as MarkSupportThreadReadRequest),
+  );
+});

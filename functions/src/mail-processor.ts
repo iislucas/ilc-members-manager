@@ -51,7 +51,7 @@ export async function sendSmtpEmail(
   if (!fromAddress) {
     throw new Error('No sender "from" address specified in mail document or environment.email.from');
   }
-  const fromName = environment.email?.fromName || defaultFromName;
+  const fromName = doc.fromName || environment.email?.fromName || defaultFromName;
   const replyTo = doc.replyTo || environment.email?.contact || fromAddress;
   const subject = doc.message?.subject || doc.subject || '(No Subject)';
   const text = doc.message?.text || doc.text || '';

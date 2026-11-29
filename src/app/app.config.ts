@@ -120,12 +120,17 @@ export enum Views {
   AppNotificationSettings = 'appNotificationSettings',
   OfflineActionQueue = 'offlineActionQueue',
   AuthComplete = 'authComplete',
+  MySupport = 'mySupport',
+  MySupportThread = 'mySupportThread',
+  AdminSupportInbox = 'adminSupportInbox',
+  AdminSupportThread = 'adminSupportThread',
 }
 
 // Views that are accessible without login.
 export const PUBLIC_VIEWS: ReadonlySet<Views> = new Set([
   Views.AuthComplete,
   Views.OfflineActionQueue,
+  Views.MySupport,
   Views.FindAnInstructor,
   Views.InstructorView,
   Views.FindSchool,
@@ -357,6 +362,10 @@ export const initPathPatterns = {
   [Views.EventRegistrations]: addUrlParams(pathPattern`events/${pv('eventId')}/registrations`, ['q', 'filter']),
   [Views.EventRegistrationView]: pathPattern`events/${pv('eventId')}/registrations/${pv('registrationId')}`,
   [Views.OfflineActionQueue]: pathPattern`offline-queue`,
+  [Views.MySupport]: pathPattern`support`,
+  [Views.MySupportThread]: pathPattern`support/${pv('threadId')}`,
+  [Views.AdminSupportInbox]: addUrlParams(pathPattern`admin/support`, ['tab', 'q']),
+  [Views.AdminSupportThread]: pathPattern`admin/support/${pv('threadId')}`,
 };
 
 // Santiy check for type correctness...

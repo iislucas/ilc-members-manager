@@ -1,0 +1,471 @@
+/* support.ts
+ *
+ * Domain models for the unified Support Inbox & In-App Admin Chat platform.
+ * Bridges in-app member/guest conversations and inbound/outbound
+ * `web-helper-team@iliqchuan.com` email correspondence into a single
+ * Firestore collection (`support_threads`) with strictly separated public
+ * `messages` and admin-only `internal_notes` subcollections.
+ */
+
+import { GenericFsDoc } from './base';
+
+export enum SupportThreadStatus {
+  // Newly arrived (in-app or email), unassigned, awaiting an admin to Accept.
+  Open = 'open',
+  // Accepted by an admin and awaiting admin action / reply.
+  Assigned = 'assigned',
+  // Admin sent a public reply; waiting for the requester to respond.
+  WaitingOnMember = 'waiting_on_member',
+  // Marked resolved / complete by an admin.
+  Completed = 'completed',
+  // Spam, bounce, newsletter, or non-actionable noise archived by an admin.
+  Archived = 'archived',
+}
+
+export enum SupportChannel {
+  InApp = 'in_app',
+  Email = 'email',
+}
+
+export enum SupportCategory {
+  Videos = 'videos',
+  Membership = 'membership',
+  Events = 'events',
+  Gradings = 'gradings',
+  Login = 'login',
+  Other = 'other',
+}
+
+export enum SupportMessageAuthorRole {
+  Member = 'member',
+  Guest = 'guest',
+  Admin = 'admin',
+  System = 'system',
+}
+
+export enum SupportInternalNoteKind {
+  Note = 'note',
+  Handoff = 'handoff',
+  StatusChange = 'status_change',
+}
+
+export interface SupportAttachment {
+  id: string;
+  fileName: string;
+  contentType: string;
+  sizeBytes: number;
+  storagePath: string; // support/{threadId}/attachments/{id}_{safeName}
+}
+
+export interface SupportThread {
+  docId: string;
+  subject: string;
+  status: SupportThreadStatus;
+  channel: SupportChannel;
+  category: SupportCategory;
+
+  // Requester identity (always trimmed lowercase email)
+  requesterEmail: string;
+  requesterName: string;
+  memberDocId?: string;
+  memberId?: string;
+
+  // Ownership (set on Accept / Handoff)
+  assigneeEmail?: string;
+  assigneeMemberDocId?: string;
+  assigneeName?: string;
+  acceptedAt?: string;
+
+  // Completion metadata
+  completedAt?: string;
+  completedByEmail?: string;
+  completedByName?: string;
+
+  // Summary metadata for fast inbox list rendering
+  lastMessagePreview: string;
+  lastMessageAt: string; // ISO string
+  lastMessageRole: SupportMessageAuthorRole;
+  messageCount: number;
+  internalNoteCount: number;
+  hasAttachments: boolean;
+  unreadByAdmin: boolean;
+  unreadByMember: boolean;
+
+  // Email threading metadata (used by outbound /mail + inbound Gmail API sync)
+  emailThreadId?: string;
+  lastEmailMessageId?: string;
+  emailReferences?: string[];
+  emailCc?: string[];
+
+  createdAt: string; // ISO string
+  lastUpdated?: unknown; // Firestore serverTimestamp
+}
+
+export interface SupportMessage {
+  docId: string;
+  threadId: string;
+  authorRole: SupportMessageAuthorRole;
+  authorEmail: string;
+  authorName: string;
+  authorMemberDocId?: string;
+  channel: SupportChannel;
+  bodyText: string;
+  bodyHtmlSanitized?: string;
+  attachments: SupportAttachment[];
+  externalMessageId?: string; // RFC 5322 Message-ID for dedupe / loop prevention
+  mailQueueDocId?: string;
+  createdAt: string; // ISO string
+}
+
+/**
+ * Stored in a SEPARATE Firestore subcollection `support_threads/{threadId}/internal_notes/{noteId}`
+ * so Firestore Security Rules hard-block non-admins from ever reading private notes.
+ */
+export interface SupportInternalNote {
+  docId: string;
+  threadId: string;
+  kind: SupportInternalNoteKind;
+  authorEmail: string;
+  authorName: string;
+  authorMemberDocId?: string;
+  bodyText: string;
+  targetAdminEmail?: string;
+  targetAdminName?: string;
+  createdAt: string; // ISO string
+}
+
+export interface SupportEmailSyncState {
+  mailboxEmail: string;
+  lastHistoryId?: string;
+  lastSyncAt?: string;
+  lastSyncedCount?: number;
+  lastError?: string | null;
+  watchExpiration?: string;
+}
+
+// ---------------------------------------------------------------------------
+// Callable Request & Response Contracts
+// ---------------------------------------------------------------------------
+
+export interface CreateSupportThreadRequest {
+  subject: string;
+  bodyText: string;
+  category?: SupportCategory;
+  // Required only for signed-out guests; ignored when caller is authenticated.
+  guestName?: string;
+  guestEmail?: string;
+  // Optional honeypot field (must be empty; non-empty silently rejected).
+  website?: string;
+  attachments?: SupportAttachment[];
+}
+
+export interface CreateSupportThreadResponse {
+  success: boolean;
+  threadId: string;
+  messageId: string;
+  status: SupportThreadStatus;
+}
+
+export interface ReplyToSupportThreadRequest {
+  threadId: string;
+  bodyText: string;
+  attachments?: SupportAttachment[];
+  // When true (default for admins), sends an email copy to the requester.
+  sendEmail?: boolean;
+}
+
+export interface ReplyToSupportThreadResponse {
+  success: boolean;
+  threadId: string;
+  messageId: string;
+  status: SupportThreadStatus;
+  mailQueueDocId?: string;
+  autoClaimed?: boolean;
+}
+
+export interface ClaimSupportThreadRequest {
+  threadId: string;
+  force?: boolean;
+}
+
+export interface ClaimSupportThreadResponse {
+  success: boolean;
+  threadId: string;
+  assigneeEmail: string;
+  assigneeName: string;
+  status: SupportThreadStatus;
+}
+
+export interface HandoffSupportThreadRequest {
+  threadId: string;
+  targetAdminEmail: string;
+  note?: string;
+}
+
+export interface HandoffSupportThreadResponse {
+  success: boolean;
+  threadId: string;
+  assigneeEmail: string;
+  assigneeName: string;
+  status: SupportThreadStatus;
+}
+
+export type SupportStatusAction = 'complete' | 'reopen' | 'release' | 'archive';
+
+export interface UpdateSupportThreadStatusRequest {
+  threadId: string;
+  action: SupportStatusAction;
+  note?: string;
+}
+
+export interface UpdateSupportThreadStatusResponse {
+  success: boolean;
+  threadId: string;
+  status: SupportThreadStatus;
+}
+
+export interface AddSupportInternalNoteRequest {
+  threadId: string;
+  bodyText: string;
+}
+
+export interface AddSupportInternalNoteResponse {
+  success: boolean;
+  threadId: string;
+  noteId: string;
+}
+
+export interface LinkSupportThreadMemberRequest {
+  threadId: string;
+  memberDocId: string; // Pass '' to unlink
+}
+
+export interface LinkSupportThreadMemberResponse {
+  success: boolean;
+  threadId: string;
+  memberDocId: string;
+  memberId: string;
+  memberName: string;
+}
+
+export interface MarkSupportThreadReadRequest {
+  threadId: string;
+}
+
+export interface MarkSupportThreadReadResponse {
+  success: boolean;
+}
+
+export interface SyncInboundSupportEmailsResponse {
+  success: boolean;
+  configured: boolean;
+  processedCount: number;
+  skippedCount: number;
+  errorCount: number;
+  message?: string;
+}
+
+// ---------------------------------------------------------------------------
+// Pure Helpers & Parsers
+// ---------------------------------------------------------------------------
+
+export function initSupportThread(): SupportThread {
+  const now = new Date().toISOString();
+  return {
+    docId: '',
+    subject: '',
+    status: SupportThreadStatus.Open,
+    channel: SupportChannel.InApp,
+    category: SupportCategory.Other,
+    requesterEmail: '',
+    requesterName: '',
+    lastMessagePreview: '',
+    lastMessageAt: now,
+    lastMessageRole: SupportMessageAuthorRole.Member,
+    messageCount: 0,
+    internalNoteCount: 0,
+    hasAttachments: false,
+    unreadByAdmin: true,
+    unreadByMember: false,
+    createdAt: now,
+  };
+}
+
+export function firestoreDocToSupportThread(doc: GenericFsDoc): SupportThread {
+  const data = (doc.data() || {}) as Partial<SupportThread>;
+  return {
+    ...initSupportThread(),
+    ...data,
+    docId: doc.id,
+  };
+}
+
+export function firestoreDocToSupportMessage(doc: GenericFsDoc): SupportMessage {
+  const data = (doc.data() || {}) as Partial<SupportMessage>;
+  return {
+    docId: doc.id,
+    threadId: data.threadId || '',
+    authorRole: data.authorRole || SupportMessageAuthorRole.Member,
+    authorEmail: data.authorEmail || '',
+    authorName: data.authorName || '',
+    authorMemberDocId: data.authorMemberDocId,
+    channel: data.channel || SupportChannel.InApp,
+    bodyText: data.bodyText || '',
+    bodyHtmlSanitized: data.bodyHtmlSanitized,
+    attachments: Array.isArray(data.attachments) ? data.attachments : [],
+    externalMessageId: data.externalMessageId,
+    mailQueueDocId: data.mailQueueDocId,
+    createdAt: data.createdAt || '',
+  };
+}
+
+export function firestoreDocToSupportInternalNote(doc: GenericFsDoc): SupportInternalNote {
+  const data = (doc.data() || {}) as Partial<SupportInternalNote>;
+  return {
+    docId: doc.id,
+    threadId: data.threadId || '',
+    kind: data.kind || SupportInternalNoteKind.Note,
+    authorEmail: data.authorEmail || '',
+    authorName: data.authorName || '',
+    authorMemberDocId: data.authorMemberDocId,
+    bodyText: data.bodyText || '',
+    targetAdminEmail: data.targetAdminEmail,
+    targetAdminName: data.targetAdminName,
+    createdAt: data.createdAt || '',
+  };
+}
+
+/**
+ * Formats the subtle thread reference token embedded in outbound support emails
+ * so email replies can be matched even if a client strips In-Reply-To headers.
+ */
+export function formatSupportThreadRef(threadId: string): string {
+  return `[Ref: #${threadId}]`;
+}
+
+/**
+ * Extracts a support thread ID from a `[Ref: #<threadId>]` token in subject or body.
+ */
+export function extractSupportThreadRef(text: string): string | null {
+  if (!text) return null;
+  const match = text.match(/\[Ref:\s*#([A-Za-z0-9_-]{6,64})\]/i);
+  return match ? match[1] : null;
+}
+
+/**
+ * Builds a clean single-line preview snippet for inbox list cards.
+ */
+export function makeSupportPreview(text: string, maxLen = 160): string {
+  const cleaned = (text || '')
+    .replace(/\r\n/g, '\n')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (cleaned.length <= maxLen) return cleaned;
+  return `${cleaned.slice(0, maxLen - 1).trimEnd()}…`;
+}
+
+/**
+ * Strips common quoted email reply tails (`On ... wrote:`, `-----Original Message-----`,
+ * Google Groups footers, and trailing `>` quoted blocks) so chat bubbles stay readable.
+ * Falls back to the trimmed original text if stripping would leave an empty string.
+ */
+export function stripQuotedEmailReply(rawText: string): string {
+  if (!rawText) return '';
+  const normalized = rawText.replace(/\r\n/g, '\n').trim();
+  if (!normalized) return '';
+
+  const lines = normalized.split('\n');
+  const kept: string[] = [];
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const trimmed = line.trim();
+
+    // Google Groups footer
+    if (
+      trimmed === '--' &&
+      lines
+        .slice(i + 1, i + 4)
+        .join(' ')
+        .toLowerCase()
+        .includes('you received this message because you are subscribed to the google groups')
+    ) {
+      break;
+    }
+
+    // Standard English / German / French reply quote headers
+    if (
+      /^On .+ wrote:\s*$/i.test(trimmed) ||
+      /^Am .+ schrieb .+:\s*$/i.test(trimmed) ||
+      /^Le .+ a écrit\s*:\s*$/i.test(trimmed) ||
+      /^-{2,}\s*(Original Message|Forwarded message)\s*-{2,}$/i.test(trimmed) ||
+      /^From:\s+.+@.+$/i.test(trimmed) && i > 0 && /^Sent:\s+/i.test((lines[i + 1] || '').trim()) ||
+      /^Von:\s+.+@.+$/i.test(trimmed) && i > 0 && /^Gesendet:\s+/i.test((lines[i + 1] || '').trim())
+    ) {
+      break;
+    }
+
+    kept.push(line);
+  }
+
+  // Trim trailing quoted `>` lines and blank lines
+  while (kept.length > 0 && (kept[kept.length - 1].trim() === '' || kept[kept.length - 1].trim().startsWith('>'))) {
+    kept.pop();
+  }
+
+  const result = kept.join('\n').trim();
+  return result || normalized;
+}
+
+/**
+ * Detects automated bounces, out-of-office responders, and mailer-daemon messages
+ * so inbound email sync does not pollute the active admin support queue.
+ */
+export function isAutoReplyOrBounce(
+  headers: Record<string, string>,
+  fromEmail: string,
+): boolean {
+  const lowerFrom = (fromEmail || '').trim().toLowerCase();
+  if (
+    lowerFrom.startsWith('mailer-daemon@') ||
+    lowerFrom.startsWith('postmaster@') ||
+    lowerFrom.includes('noreply-spamdigest@')
+  ) {
+    return true;
+  }
+
+  const lowerHeaders: Record<string, string> = {};
+  for (const [k, v] of Object.entries(headers || {})) {
+    lowerHeaders[k.toLowerCase()] = (v || '').toLowerCase();
+  }
+
+  const autoSubmitted = lowerHeaders['auto-submitted'] || '';
+  if (autoSubmitted && autoSubmitted !== 'no') {
+    return true;
+  }
+
+  const xAutoResponse = lowerHeaders['x-auto-response-suppress'] || '';
+  if (xAutoResponse.includes('oof') || xAutoResponse.includes('auto')) {
+    return true;
+  }
+
+  const precedence = lowerHeaders['precedence'] || '';
+  if (precedence === 'auto_reply' || precedence === 'junk') {
+    return true;
+  }
+
+  if (lowerHeaders['x-failed-recipients']) {
+    return true;
+  }
+
+  return false;
+}
+
+export const SUPPORT_CATEGORY_LABELS: Record<SupportCategory, string> = {
+  [SupportCategory.Videos]: 'Videos on Demand',
+  [SupportCategory.Membership]: 'Membership & Billing',
+  [SupportCategory.Events]: 'Events & Workshops',
+  [SupportCategory.Gradings]: 'Gradings',
+  [SupportCategory.Login]: 'Login & Account',
+  [SupportCategory.Other]: 'General Question',
+};

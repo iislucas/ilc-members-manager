@@ -553,5 +553,39 @@ service cloud.firestore {
       );
       allow write: if isAdmin();
     }
+
+    // Unified Support Inbox & In-App Admin Chat.
+    // All state mutations go through validated Callable Cloud Functions
+    // (support-actions.ts / inbound-email-sync.ts).
+    // Public messages are readable by admins and the thread requester;
+    // internal_notes are strictly admin-only so members can never read them.
+    match /support_threads/{threadId} {
+      function isThreadRequester() {
+        return hasAuthEmail() && (
+          authEmailLower() == resource.data.requesterEmail ||
+          (resource.data.get('memberDocId', '') != '' &&
+           resource.data.memberDocId in getUserMemberDocIds())
+        );
+      }
+      allow read: if isAdmin() || isThreadRequester();
+      allow write: if false;
+
+      match /messages/{messageId} {
+        function isParentThreadRequester() {
+          let t = get(/databases/$(database)/documents/support_threads/$(threadId)).data;
+          return hasAuthEmail() && (
+            authEmailLower() == t.requesterEmail ||
+            (t.get('memberDocId', '') != '' && t.memberDocId in getUserMemberDocIds())
+          );
+        }
+        allow read: if isAdmin() || isParentThreadRequester();
+        allow write: if false;
+      }
+
+      match /internal_notes/{noteId} {
+        allow read: if isAdmin();
+        allow write: if false;
+      }
+    }
   }
 }

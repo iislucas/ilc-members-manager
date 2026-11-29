@@ -254,6 +254,15 @@
             <div></div>
           }
         }
+        @case (Views.MySupport) {
+          @defer (prefetch on idle) {
+            <app-member-support></app-member-support>
+          } @loading (minimum 150ms) {
+            <app-spinner class="view-loading">Loading support...</app-spinner>
+          } @placeholder {
+            <div></div>
+          }
+        }
       }
     } @else if (!user) {
       <!-- Restricted page, not logged in: show initialisation or login -->
@@ -306,6 +315,13 @@
                 <div class="service-link-text">
                   <div class="service-link-title">Find an Instructor</div>
                   <div class="service-link-sub">Search for licensed instructors worldwide.</div>
+                </div>
+              </a>
+              <a class="service-link-card" [href]="routingService.hrefForView(Views.MySupport)">
+                <app-icon name="mail" width="32px" height="32px"></app-icon>
+                <div class="service-link-text">
+                  <div class="service-link-title">Contact Support</div>
+                  <div class="service-link-sub">Need help signing in, with videos, or membership? Message our admin team.</div>
                 </div>
               </a>
               <a class="service-link-card" [href]="routingService.hrefForView(Views.Articles)">
@@ -1181,6 +1197,47 @@
             <app-spinner class="view-loading">Loading subscription...</app-spinner>
           } @placeholder {
             <div></div>
+          }
+        }
+        @case (Views.MySupportThread) {
+          @defer (prefetch on idle) {
+            <app-member-support
+              [threadId]="routingService.signals[Views.MySupportThread].pathVars.threadId()"
+              (titleLoaded)="onSupportTitleLoaded($event)"
+            ></app-member-support>
+          } @loading (minimum 150ms) {
+            <app-spinner class="view-loading">Loading conversation...</app-spinner>
+          } @placeholder {
+            <div></div>
+          }
+        }
+        @case (Views.AdminSupportInbox) {
+          @if (user.isAdmin) {
+            @defer {
+              <app-admin-support-inbox></app-admin-support-inbox>
+            } @loading (minimum 150ms) {
+              <app-spinner class="view-loading">Loading support inbox...</app-spinner>
+            } @placeholder {
+              <div></div>
+            }
+          } @else {
+            <app-not-found></app-not-found>
+          }
+        }
+        @case (Views.AdminSupportThread) {
+          @if (user.isAdmin) {
+            @defer {
+              <app-admin-support-thread
+                [threadId]="routingService.signals[Views.AdminSupportThread].pathVars.threadId()"
+                (titleLoaded)="onSupportTitleLoaded($event)"
+              ></app-admin-support-thread>
+            } @loading (minimum 150ms) {
+              <app-spinner class="view-loading">Loading support conversation...</app-spinner>
+            } @placeholder {
+              <div></div>
+            }
+          } @else {
+            <app-not-found></app-not-found>
           }
         }
         @default {

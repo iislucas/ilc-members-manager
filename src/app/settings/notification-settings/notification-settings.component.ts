@@ -451,6 +451,14 @@ export class NotificationSettingsComponent implements OnInit {
         return 'New Student Joined Your School';
       case NotificationKind.StudentMembershipActivated:
         return 'Student Membership Activated';
+      case NotificationKind.SupportThreadNew:
+        return 'New Support Message (Admins)';
+      case NotificationKind.SupportThreadAssigned:
+        return 'Support Conversation Handed Off to You (Admins)';
+      case NotificationKind.SupportThreadMemberReplied:
+        return 'Member Replied to Support Thread (Admins)';
+      case NotificationKind.SupportThreadAdminReplied:
+        return 'Reply from ILC Support Team';
       default:
         return kind;
     }

@@ -1,0 +1,428 @@
+<div class="support-thread-page">
+  <div class="top-nav-row">
+    <a class="back-link" [href]="backHref()">
+      <app-icon name="arrow_back" width="18px" height="18px"></app-icon>
+      <span>Back to Support Inbox</span>
+    </a>
+  </div>
+
+  @if (isLoading()) {
+    <div class="loading-box">
+      <app-spinner>Loading conversation...</app-spinner>
+    </div>
+  } @else if (!thread()) {
+    <div class="not-found-box">
+      <h2>Conversation not found</h2>
+      <p>This support conversation may have been deleted or the ID is invalid.</p>
+      <a class="btn-primary" [href]="backHref()">Return to Support Inbox</a>
+    </div>
+  } @else {
+    @let t = thread()!;
+
+    @if (errorMessage()) {
+      <div class="banner banner-error" role="alert">
+        <app-icon name="error" width="18px" height="18px"></app-icon>
+        <span>{{ errorMessage() }}</span>
+      </div>
+    }
+    @if (statusMessage()) {
+      <div class="banner banner-info" role="status">
+        <app-icon name="check_circle" width="18px" height="18px"></app-icon>
+        <span>{{ statusMessage() }}</span>
+      </div>
+    }
+
+    <!-- Sticky Action Header -->
+    <div class="thread-header-card">
+      <div class="header-main">
+        <div class="title-line">
+          <h1>{{ t.subject }}</h1>
+          <span class="status-pill status-{{ t.status }}">
+            @switch (t.status) {
+              @case (SupportThreadStatus.Open) { Unassigned }
+              @case (SupportThreadStatus.Assigned) { Accepted }
+              @case (SupportThreadStatus.WaitingOnMember) { Waiting on Member }
+              @case (SupportThreadStatus.Completed) { Completed }
+              @case (SupportThreadStatus.Archived) { Archived }
+            }
+          </span>
+        </div>
+        <div class="meta-line">
+          <span><strong>{{ t.requesterName }}</strong> &lt;{{ t.requesterEmail }}&gt;</span>
+          <span>·</span>
+          <span>{{ t.channel === SupportChannel.Email ? 'Via Email (web-helper-team)' : 'Via Portal Chat' }}</span>
+          <span>·</span>
+          <span>{{ categoryLabels[t.category] || 'General' }}</span>
+          @if (t.assigneeName) {
+            <span>·</span>
+            <span class="owner-tag">Owner: <strong>{{ t.assigneeName }}</strong></span>
+          }
+        </div>
+      </div>
+
+      <div class="action-buttons">
+        @if (t.status === SupportThreadStatus.Open) {
+          <button
+            type="button"
+            class="btn-primary"
+            [disabled]="isBusy()"
+            (click)="acceptThread(false)"
+          >
+            <app-icon name="check" width="16px" height="16px"></app-icon>
+            <span>Accept</span>
+          </button>
+        } @else if (t.assigneeEmail && t.assigneeEmail !== currentAdminEmail() && t.status !== SupportThreadStatus.Completed && t.status !== SupportThreadStatus.Archived) {
+          <button
+            type="button"
+            class="btn-secondary"
+            [disabled]="isBusy()"
+            (click)="acceptThread(true)"
+          >
+            Take Over
+          </button>
+        }
+
+        @if (t.status !== SupportThreadStatus.Archived) {
+          <button
+            type="button"
+            class="btn-secondary"
+            [disabled]="isBusy() || otherAdmins().length === 0"
+            (click)="toggleHandoffPanel()"
+          >
+            <app-icon name="arrow_forward" width="16px" height="16px"></app-icon>
+            <span>Hand Off</span>
+          </button>
+        }
+
+        @if (t.status !== SupportThreadStatus.Completed && t.status !== SupportThreadStatus.Archived) {
+          <button
+            type="button"
+            class="btn-success"
+            [disabled]="isBusy()"
+            (click)="runStatusAction('complete')"
+          >
+            <app-icon name="check_circle" width="16px" height="16px"></app-icon>
+            <span>Mark Complete</span>
+          </button>
+        } @else {
+          <button
+            type="button"
+            class="btn-primary"
+            [disabled]="isBusy()"
+            (click)="runStatusAction('reopen')"
+          >
+            Reopen
+          </button>
+        }
+
+        @if (t.assigneeEmail && t.status !== SupportThreadStatus.Open && t.status !== SupportThreadStatus.Completed) {
+          <button
+            type="button"
+            class="btn-ghost"
+            [disabled]="isBusy()"
+            (click)="runStatusAction('release')"
+          >
+            Release to Queue
+          </button>
+        }
+
+        @if (t.status !== SupportThreadStatus.Archived) {
+          <button
+            type="button"
+            class="btn-ghost"
+            [disabled]="isBusy()"
+            (click)="runStatusAction('archive')"
+          >
+            Archive / Spam
+          </button>
+        }
+      </div>
+
+      @if (showHandoffPanel()) {
+        <div class="handoff-panel">
+          <h3>Hand Off to Another Admin</h3>
+          <div class="handoff-fields">
+            <label>
+              <span>Assign to</span>
+              <select
+                [ngModel]="handoffTargetEmail()"
+                (ngModelChange)="handoffTargetEmail.set($event)"
+              >
+                @for (adm of otherAdmins(); track adm.email) {
+                  <option [value]="adm.email">{{ adm.name }} ({{ adm.email }})</option>
+                }
+              </select>
+            </label>
+            <label>
+              <span>Private handoff note (admins only, optional)</span>
+              <input
+                type="text"
+                placeholder="e.g., Could you check if we have the DVD master?"
+                [ngModel]="handoffNote()"
+                (ngModelChange)="handoffNote.set($event)"
+              />
+            </label>
+          </div>
+          <div class="handoff-actions">
+            <button type="button" class="btn-secondary" (click)="showHandoffPanel.set(false)">
+              Cancel
+            </button>
+            <button
+              type="button"
+              class="btn-primary"
+              [disabled]="isBusy() || !handoffTargetEmail()"
+              (click)="submitHandoff()"
+            >
+              Confirm Hand Off
+            </button>
+          </div>
+        </div>
+      }
+    </div>
+
+    <div class="workspace-grid">
+      <!-- Left: Conversation Timeline + Composer -->
+      <div class="conversation-column">
+        <div class="timeline">
+          @for (item of timeline(); track item.id) {
+            @if (item.kind === 'internal_note') {
+              @if (item.note.kind === SupportInternalNoteKind.StatusChange) {
+                <div class="system-event">
+                  <span>{{ item.note.bodyText }}</span>
+                  <time>{{ item.note.createdAt | date: 'short' }}</time>
+                </div>
+              } @else {
+                <div class="note-card">
+                  <div class="bubble-header">
+                    <span class="internal-badge">
+                      <app-icon name="lock" width="13px" height="13px"></app-icon>
+                      {{ item.note.kind === SupportInternalNoteKind.Handoff ? 'Handoff Note (Admins Only)' : 'Internal Note (Admins Only)' }}
+                    </span>
+                    <span class="author-name">{{ item.note.authorName }}</span>
+                    <time>{{ item.note.createdAt | date: 'short' }}</time>
+                  </div>
+                  <div class="bubble-body">{{ item.note.bodyText }}</div>
+                </div>
+              }
+            } @else {
+              @let msg = item.message;
+              <div
+                class="message-bubble"
+                [class.from-admin]="msg.authorRole === SupportMessageAuthorRole.Admin"
+                [class.from-member]="msg.authorRole !== SupportMessageAuthorRole.Admin"
+              >
+                <div class="bubble-header">
+                  <span class="author-name">
+                    {{ msg.authorName }}
+                    @if (msg.authorRole === SupportMessageAuthorRole.Admin) {
+                      <span class="role-tag">Admin</span>
+                    } @else if (msg.authorRole === SupportMessageAuthorRole.Guest) {
+                      <span class="role-tag guest">Guest</span>
+                    }
+                  </span>
+                  <span class="msg-meta">
+                    {{ msg.channel === SupportChannel.Email ? 'Email' : 'Portal' }} ·
+                    {{ msg.createdAt | date: 'short' }}
+                  </span>
+                </div>
+                <div class="bubble-body">{{ msg.bodyText }}</div>
+
+                @if (msg.attachments.length > 0) {
+                  <div class="attachments-grid">
+                    @for (att of msg.attachments; track att.id) {
+                      @let url = attachmentUrls()[att.storagePath];
+                      @if (isImageAttachment(att) && url) {
+                        <a class="attachment-image-card" [href]="url" target="_blank" rel="noopener noreferrer">
+                          <img [src]="url" [alt]="att.fileName" loading="lazy" />
+                          <span>{{ att.fileName }}</span>
+                        </a>
+                      } @else {
+                        <a
+                          class="attachment-file-chip"
+                          [href]="url || '#'"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          <app-icon name="download" width="16px" height="16px"></app-icon>
+                          <span>{{ att.fileName }}</span>
+                        </a>
+                      }
+                    }
+                  </div>
+                }
+
+                @if (msg.mailQueueDocId) {
+                  <div class="delivery-foot">
+                    <app-icon name="mail" width="13px" height="13px"></app-icon>
+                    <span>Email copy queued to {{ t.requesterEmail }}</span>
+                  </div>
+                }
+              </div>
+            }
+          }
+        </div>
+
+        <!-- Dual-mode Composer -->
+        <div class="composer-card" [class.mode-note]="composerMode() === 'note'">
+          <div class="composer-tabs">
+            <button
+              type="button"
+              class="composer-tab"
+              [class.active]="composerMode() === 'reply'"
+              (click)="composerMode.set('reply')"
+            >
+              <app-icon name="mail" width="16px" height="16px"></app-icon>
+              <span>Reply to {{ t.requesterName }}</span>
+            </button>
+            <button
+              type="button"
+              class="composer-tab tab-note"
+              [class.active]="composerMode() === 'note'"
+              (click)="composerMode.set('note')"
+            >
+              <app-icon name="lock" width="16px" height="16px"></app-icon>
+              <span>Internal Note (Admins Only)</span>
+            </button>
+          </div>
+
+          @if (composerMode() === 'note') {
+            <div class="note-warning">
+              Private admin note — visible only to administrators and never emailed to the member.
+            </div>
+          }
+
+          <textarea
+            rows="4"
+            [placeholder]="
+              composerMode() === 'note'
+                ? 'Add a private note for other admins...'
+                : 'Write your reply to ' + t.requesterName + '...'
+            "
+            [ngModel]="draftText()"
+            (ngModelChange)="draftText.set($event)"
+          ></textarea>
+
+          @if (composerMode() === 'reply' && pendingAttachments().length > 0) {
+            <div class="pending-attachments">
+              @for (att of pendingAttachments(); track att.id) {
+                <span class="pending-chip">
+                  {{ att.fileName }}
+                  <button type="button" (click)="removePendingAttachment(att.id)" aria-label="Remove attachment">×</button>
+                </span>
+              }
+            </div>
+          }
+
+          <div class="composer-footer">
+            @if (composerMode() === 'reply') {
+              <div class="composer-options">
+                <label class="attach-btn">
+                  <app-icon name="upload_file" width="16px" height="16px"></app-icon>
+                  <span>{{ isUploading() ? 'Uploading...' : 'Attach Image/PDF' }}</span>
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/gif,application/pdf"
+                    multiple
+                    [disabled]="isUploading()"
+                    (change)="onFileSelected($event)"
+                  />
+                </label>
+                <label class="email-toggle">
+                  <input
+                    type="checkbox"
+                    [ngModel]="sendEmailCopy()"
+                    (ngModelChange)="sendEmailCopy.set($event)"
+                  />
+                  <span>Also email {{ t.requesterEmail }}</span>
+                </label>
+              </div>
+            } @else {
+              <div></div>
+            }
+
+            <button
+              type="button"
+              [class]="composerMode() === 'note' ? 'btn-note-submit' : 'btn-primary'"
+              [disabled]="isBusy() || isUploading() || !draftText().trim()"
+              (click)="submitComposer()"
+            >
+              {{ composerMode() === 'note' ? 'Add Internal Note' : 'Send Reply' }}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right: Member Context Sidebar -->
+      <aside class="context-sidebar">
+        <div class="sidebar-card">
+          <h2>Member Context</h2>
+          @if (linkedMember(); as m) {
+            <div class="member-summary">
+              <div class="member-name">{{ m.name || 'Unnamed Member' }}</div>
+              <div class="member-badges">
+                @if (m.memberId) {
+                  <span class="member-id-chip">{{ m.memberId }}</span>
+                }
+                <span class="tier-chip">{{ m.membershipType }}</span>
+              </div>
+              <dl class="member-kv">
+                @if (m.currentMembershipExpires) {
+                  <dt>Membership Expires</dt>
+                  <dd>{{ m.currentMembershipExpires }}</dd>
+                }
+                @if (m.studentLevel) {
+                  <dt>Student Level</dt>
+                  <dd>{{ m.studentLevel }}</dd>
+                }
+                @if (m.applicationLevel) {
+                  <dt>Application Level</dt>
+                  <dd>{{ m.applicationLevel }}</dd>
+                }
+                @if (m.instructorId) {
+                  <dt>Instructor ID</dt>
+                  <dd>{{ m.instructorId }}</dd>
+                }
+                <dt>Emails</dt>
+                <dd>{{ m.emails.join(', ') }}</dd>
+              </dl>
+
+              <div class="quick-links">
+                <a class="quick-link" [href]="memberProfileHref(m)">
+                  <app-icon name="person" width="16px" height="16px"></app-icon>
+                  <span>View Member Profile</span>
+                </a>
+                <a class="quick-link" [href]="memberOrdersHref(t.requesterEmail)">
+                  <app-icon name="receipt_long" width="16px" height="16px"></app-icon>
+                  <span>View Orders</span>
+                </a>
+                <a class="quick-link" [href]="memberGradingsHref(m.docId)">
+                  <app-icon name="mountain" width="16px" height="16px"></app-icon>
+                  <span>View Gradings</span>
+                </a>
+                <a class="quick-link" [href]="manageVodHref()">
+                  <app-icon name="live_tv" width="16px" height="16px"></app-icon>
+                  <span>Manage VOD &amp; Grants</span>
+                </a>
+              </div>
+
+              <button type="button" class="btn-unlink" [disabled]="isBusy()" (click)="unlinkMember()">
+                Unlink Member
+              </button>
+            </div>
+          } @else {
+            <p class="unlinked-hint">
+              No member record matched <strong>{{ t.requesterEmail }}</strong>. If they emailed from a different address (e.g., their Vimeo email), link them below:
+            </p>
+            <app-member-selector
+              [value]="linkMemberQuery()"
+              (valueChange)="linkMemberQuery.set($event)"
+              (memberSelected)="onLinkMemberSelected($event)"
+              placeholder="Search member to link..."
+              [disabled]="isBusy()"
+            ></app-member-selector>
+          }
+        </div>
+      </aside>
+    </div>
+  }
+</div>

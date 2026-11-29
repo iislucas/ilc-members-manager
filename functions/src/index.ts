@@ -219,6 +219,22 @@ lazy(() => require('./unsubscribe-handler') as typeof import('./unsubscribe-hand
 lazy(() => require('./manage-admin') as typeof import('./manage-admin'), 'setAdminPrivilege');
 lazy(() => require('./merge-members') as typeof import('./merge-members'), 'mergeMembers');
 
+lazyAll(() => require('./support/support-actions') as typeof import('./support/support-actions'), [
+  'createSupportThread',
+  'replyToSupportThread',
+  'claimSupportThread',
+  'handoffSupportThread',
+  'updateSupportThreadStatus',
+  'addSupportInternalNote',
+  'linkSupportThreadMember',
+  'markSupportThreadRead',
+]);
+
+lazyAll(
+  () => require('./support/inbound-email-sync') as typeof import('./support/inbound-email-sync'),
+  ['syncInboundSupportEmails', 'manualSyncSupportEmails'],
+);
+
 Object.defineProperty(exports, 'actions', {
   enumerable: true,
   configurable: true,

@@ -235,9 +235,11 @@
                           <span class="status-badge" [class.badge-active]="st === MailSendingStatus.Active" [class.badge-paused]="st === MailSendingStatus.Paused" [class.badge-off]="st === MailSendingStatus.Off">
                             {{ st === MailSendingStatus.Active ? 'Active' : st === MailSendingStatus.Paused ? 'Paused' : 'Off' }}
                           </span>
-                          <button type="button" class="template-jump-btn" (click)="navigateToTemplate(item)">
-                            Edit Template
-                          </button>
+                          @if (item.hasTemplate !== false) {
+                            <button type="button" class="template-jump-btn" (click)="navigateToTemplate(item)">
+                              Edit Template
+                            </button>
+                          }
                         </div>
                         <p class="item-desc">{{ item.description }}</p>
                       </div>

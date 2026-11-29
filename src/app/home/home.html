@@ -496,11 +496,34 @@
             </div>
           </a>
 
+          <!-- Help & Support -->
+          <a class="card" [href]="routingService.hrefForView(Views.MySupport)">
+            <div class="icon-container">
+              <app-icon name="mail" width="48px" height="48px"></app-icon>
+            </div>
+            <div class="content">
+              <h2>Help &amp; Support</h2>
+              <p>Message the ILC admin team and track your conversations</p>
+            </div>
+          </a>
+
         </div>
       }
 
       @case ('admin') {
         <div class="cards-grid">
+          <a
+            class="card"
+            [href]="routingService.hrefForView(Views.AdminSupportInbox)"
+          >
+            <div class="icon-container">
+              <app-icon name="mail" width="48px" height="48px"></app-icon>
+            </div>
+            <div class="content">
+              <h2>Support Inbox</h2>
+              <p>Accept, hand off, and reply to member chat &amp; web-helper-team emails</p>
+            </div>
+          </a>
           <a
             class="card"
             [href]="routingService.hrefForView(Views.ManageMembers)"
