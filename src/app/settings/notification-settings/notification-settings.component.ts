@@ -187,6 +187,9 @@ export class NotificationSettingsComponent implements OnInit {
 
       case TransactionalEmailKey.MembershipActivated:
       case TransactionalEmailKey.InstructorLicenseActivated:
+      case TransactionalEmailKey.StudentSelectedInstructor:
+      case TransactionalEmailKey.StudentSelectedSchool:
+      case TransactionalEmailKey.StudentMembershipActivated:
       default:
         return EmailCategory.Account;
     }
@@ -442,6 +445,12 @@ export class NotificationSettingsComponent implements OnInit {
         return 'Event Video Recording Available';
       case NotificationKind.VideoAccessGranted:
         return 'Video Access Granted';
+      case NotificationKind.StudentSelectedInstructor:
+        return 'New Student Selected You as Instructor';
+      case NotificationKind.StudentSelectedSchool:
+        return 'New Student Joined Your School';
+      case NotificationKind.StudentMembershipActivated:
+        return 'Student Membership Activated';
       default:
         return kind;
     }

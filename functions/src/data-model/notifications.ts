@@ -91,6 +91,12 @@ export enum NotificationKind {
   VideoAccessGranted = 'VideoAccessGranted',
   // Sent to a member when a video or series is gifted to them by another user.
   VideoGiftReceived = 'VideoGiftReceived',
+  // Sent to an instructor when a student selects them as their primary instructor.
+  StudentSelectedInstructor = 'StudentSelectedInstructor',
+  // Sent to a school's owner and managers when a student selects their school.
+  StudentSelectedSchool = 'StudentSelectedSchool',
+  // Sent to a student's primary instructor and school owner/managers when the student's membership activates.
+  StudentMembershipActivated = 'StudentMembershipActivated',
 }
 
 // Two presentation styles for notifications: an 'action' has an expectation/TODO
@@ -343,6 +349,16 @@ export interface NotificationEventVideoAvailableData {
   videoUrl?: string;
 }
 
+export interface NotificationStudentAffiliationData {
+  studentMemberDocId: string;
+  studentName: string;
+  studentMemberId?: string;
+  membershipStatus?: string;
+  schoolDocId?: string;
+  schoolId?: string;
+  schoolName?: string;
+}
+
 export interface NotificationVideoGrantData {
   videoId?: string;
   seriesId?: string;
@@ -493,6 +509,18 @@ export type MemberNotification = MemberNotificationCommon & (
   | {
     kind: NotificationKind.VideoGiftReceived;
     data: NotificationVideoGrantData;
+  }
+  | {
+    kind: NotificationKind.StudentSelectedInstructor;
+    data: NotificationStudentAffiliationData;
+  }
+  | {
+    kind: NotificationKind.StudentSelectedSchool;
+    data: NotificationStudentAffiliationData;
+  }
+  | {
+    kind: NotificationKind.StudentMembershipActivated;
+    data: NotificationStudentAffiliationData;
   }
 );
 

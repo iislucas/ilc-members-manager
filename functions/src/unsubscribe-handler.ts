@@ -43,6 +43,12 @@ export function getCategoryLabel(kindOrCategory: string): string {
       return 'Membership Activation Notifications';
     case TransactionalEmailKey.InstructorLicenseActivated:
       return 'Instructor License Notifications';
+    case TransactionalEmailKey.StudentSelectedInstructor:
+      return 'New Student Selected You as Instructor';
+    case TransactionalEmailKey.StudentSelectedSchool:
+      return 'New Student Joined Your School';
+    case TransactionalEmailKey.StudentMembershipActivated:
+      return 'Student Membership Activated Notifications';
     case EmailCategory.Purchases:
       return 'All Purchases & Orders';
     case EmailCategory.Gradings:

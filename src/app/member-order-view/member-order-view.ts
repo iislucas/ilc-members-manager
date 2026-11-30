@@ -431,6 +431,12 @@ export class MemberOrderViewComponent {
     }
   }
 
+  printReceipt() {
+    if (typeof window !== 'undefined' && typeof window.print === 'function') {
+      window.print();
+    }
+  }
+
   async onOpenCustomerPortal() {
     this.actionError.set(null);
     this.portalLoading.set(true);

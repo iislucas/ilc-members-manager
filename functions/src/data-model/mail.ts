@@ -65,6 +65,10 @@ export enum TransactionalEmailKey {
   GradingRequestDeclined = 'gradingRequestDeclined',
   GradingPassed = 'gradingPassed',
   GradingNotPassed = 'gradingNotPassed',
+  // Instructor & school roster notifications
+  StudentSelectedInstructor = 'studentSelectedInstructor',
+  StudentSelectedSchool = 'studentSelectedSchool',
+  StudentMembershipActivated = 'studentMembershipActivated',
 }
 
 export interface MailQueueDoc {
@@ -123,6 +127,9 @@ export const ALL_TRANSACTIONAL_EMAIL_KEYS: TransactionalEmailKey[] = [
   TransactionalEmailKey.GradingRequestDeclined,
   TransactionalEmailKey.GradingPassed,
   TransactionalEmailKey.GradingNotPassed,
+  TransactionalEmailKey.StudentSelectedInstructor,
+  TransactionalEmailKey.StudentSelectedSchool,
+  TransactionalEmailKey.StudentMembershipActivated,
 ];
 
 export enum MailSendingStatus {

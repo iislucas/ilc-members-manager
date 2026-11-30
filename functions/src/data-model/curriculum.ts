@@ -359,17 +359,36 @@ export const levelToCanAssessGrading: Partial<Record<GradingLevel, StudentLevel>
   [GradingLevel.Application6]: StudentLevel.Level8,
 };
 
-// Whether an instructor with the given student level is qualified to assess a
-// grading at `gradingLevel`. Only Application gradings have a minimum assessor
-// level (see `levelToCanAssessGrading`); for all other levels any instructor is
-// considered qualified. Accepts any spelling of either level.
+// Tags that grant unrestricted grading assessment authority regardless of whether
+// a legacy `studentLevel` is recorded on the instructor's profile (e.g., GM Sam Chin,
+// Master Yen Lee Chin).
+const SENIOR_ASSESSOR_TAGS = new Set(['master', 'grandmaster', 'founder', 'gatekeeper']);
+
+export interface InstructorQualificationContext {
+  mastersLevels?: readonly string[] | null;
+  tags?: readonly string[] | null;
+}
+
+// Whether an instructor with the given student level (and optional master
+// levels / seniority tags) is qualified to assess a grading at `gradingLevel`.
+// Only Application gradings have a minimum assessor level (see
+// `levelToCanAssessGrading`); Masters, Grandmasters, Founders, and Gatekeepers
+// are qualified to assess every level. Accepts any spelling of either level.
 export function instructorCanAssessLevel(
   instructorStudentLevel: string,
   gradingLevel: string,
+  context?: InstructorQualificationContext,
 ): boolean {
   const level = toGradingLevel(gradingLevel);
   const required = level ? levelToCanAssessGrading[level] : undefined;
   if (!required) return true;
+  if (highestMasterLevel(context?.mastersLevels)) return true;
+  if (
+    Array.isArray(context?.tags) &&
+    context.tags.some((t) => SENIOR_ASSESSOR_TAGS.has((t || '').trim().toLowerCase()))
+  ) {
+    return true;
+  }
   return studentLevelRank(instructorStudentLevel) >= studentLevelRank(required);
 }
 

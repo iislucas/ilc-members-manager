@@ -63,7 +63,7 @@ function unixSecondsToIso(seconds: number | null | undefined): string {
 }
 
 function getObjectId(
-  value: string | { id: string } | null | undefined,
+  value: string | { id?: string } | null | undefined,
 ): string | undefined {
   if (!value) {
     return undefined;
@@ -137,6 +137,24 @@ function mapSubscriptionLineItems(
 }
 
 /** Builds a 'checkout' order from a completed Checkout Session. */
+function extractSessionReceiptUrl(
+  session: Stripe.Checkout.Session,
+): string | undefined {
+  if (session.invoice && typeof session.invoice === 'object') {
+    const inv = session.invoice as Stripe.Invoice;
+    if (inv.hosted_invoice_url) return inv.hosted_invoice_url;
+    if (inv.invoice_pdf) return inv.invoice_pdf;
+  }
+  if (session.payment_intent && typeof session.payment_intent === 'object') {
+    const pi = session.payment_intent as Stripe.PaymentIntent;
+    if (pi.latest_charge && typeof pi.latest_charge === 'object') {
+      const charge = pi.latest_charge as Stripe.Charge;
+      if (charge.receipt_url) return charge.receipt_url;
+    }
+  }
+  return undefined;
+}
+
 // Builds an order from a Checkout Session. `lineItems` should be the complete
 // list (see listAllSessionLineItems); it defaults to whatever is expanded on the
 // session, which Stripe caps at the first page.
@@ -153,9 +171,11 @@ export function sessionToStripeOrder(
     stripeOrderType: StripeOrderType.Checkout,
     stripeObjectId: session.id,
     checkoutSessionId: session.id,
+    invoiceId: getObjectId(session.invoice),
     paymentIntentId: getObjectId(session.payment_intent),
     subscriptionId: getObjectId(session.subscription),
     stripeCustomerId: getObjectId(session.customer),
+    receiptUrl: extractSessionReceiptUrl(session),
     mode: session.mode === 'subscription' ? StripeCheckoutMode.Subscription : StripeCheckoutMode.Payment,
     status: session.status ?? undefined,
     paymentStatus: (session.payment_status as StripePaymentStatus) ?? null,
@@ -199,6 +219,7 @@ export function invoiceToStripeOrder(invoice: Stripe.Invoice): StripeOrder {
     ),
     subscriptionId,
     stripeCustomerId: getObjectId(invoice.customer),
+    receiptUrl: invoice.hosted_invoice_url || invoice.invoice_pdf || undefined,
     mode: StripeCheckoutMode.Subscription,
     status: invoice.status ?? undefined,
     paymentStatus: invoice.status === 'paid' ? StripePaymentStatus.Paid : StripePaymentStatus.Unpaid,
@@ -442,7 +463,9 @@ export async function handleCheckoutSession(
   // items are paged so an order with many items (e.g. several grading levels)
   // is never truncated.
   const [full, lineItems] = await Promise.all([
-    stripe.checkout.sessions.retrieve(session.id),
+    stripe.checkout.sessions.retrieve(session.id, {
+      expand: ['payment_intent.latest_charge', 'invoice'],
+    }),
     listAllSessionLineItems(stripe, session.id),
   ]);
   const order = sessionToStripeOrder(full, lineItems);

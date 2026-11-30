@@ -147,6 +147,37 @@ describe('grading progression helpers', () => {
       expect(instructorCanAssessLevel('Entry', 'Application 1')).toBe(false);
       expect(instructorCanAssessLevel('', 'Application 1')).toBe(false);
     });
+
+    it('qualifies Masters, Grandmasters, Founders, and Gatekeepers for any level even when studentLevel is empty', () => {
+      // GM Sam Chin: empty studentLevel, 4 master levels, Grandmaster/Founder/Gatekeeper tags
+      expect(
+        instructorCanAssessLevel('', 'Application 6', {
+          mastersLevels: ['Compassion Hands', 'Good Hands', 'Mystery Hands', 'Wonder Hands'],
+          tags: ['Grandmaster', 'Founder', 'Gatekeeper'],
+        }),
+      ).toBe(true);
+      // Master Yen Lee Chin: empty studentLevel, Master tag only
+      expect(
+        instructorCanAssessLevel('', 'Application 3', {
+          mastersLevels: [],
+          tags: ['Master'],
+        }),
+      ).toBe(true);
+      // Any valid MasterLevel alone also qualifies
+      expect(
+        instructorCanAssessLevel('', 'Application 6', {
+          mastersLevels: ['Good Hands'],
+          tags: [],
+        }),
+      ).toBe(true);
+      // Unrelated tags do not bypass the student-level check
+      expect(
+        instructorCanAssessLevel('4', 'Application 3', {
+          mastersLevels: [],
+          tags: ['Instructor', 'Regional Representative'],
+        }),
+      ).toBe(false);
+    });
   });
 
   describe('level normalisation', () => {

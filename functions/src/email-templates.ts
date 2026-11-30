@@ -132,6 +132,17 @@ export interface EventDigestItemParams {
   eventSummary?: string;
 }
 
+export interface StudentAffiliationEmailParams extends BaseEmailParams {
+  studentName?: string;
+  studentMemberId?: string;
+  studentEmail?: string;
+  membershipStatus?: string;
+  studentUrl?: string;
+  schoolName?: string;
+  schoolUrl?: string;
+  affiliationContext?: string;
+}
+
 /**
  * Standardized email footer helper providing context, clear 3-tier unsubscribe links
  * (specific alert, entire class/category, and all member portal emails),
@@ -738,4 +749,126 @@ A complimentary follow-up grading has been opened in your account so you can pre
 
 ${footer}`;
 }
+
+// Subject when a student selects an instructor as their primary instructor.
+export function studentSelectedInstructorSubject(params?: StudentAffiliationEmailParams): string {
+  const studentName = params?.studentName || '{studentName}';
+  return `New Student Selected You as Primary Instructor: ${studentName}`;
+}
+
+// Body when a student selects an instructor as their primary instructor.
+export function studentSelectedInstructorBody(params?: StudentAffiliationEmailParams): string {
+  const name = params?.name || '{name}';
+  const studentName = params?.studentName || '{studentName}';
+  const studentMemberId = params?.studentMemberId || '{studentMemberId}';
+  const studentEmail = params?.studentEmail || '{studentEmail}';
+  const membershipStatus = params?.membershipStatus || '{membershipStatus}';
+  const studentUrl = params?.studentUrl || '{studentUrl}';
+  const appBase = params?.appBase || '{appBase}';
+  const footer = renderEmailFooter({
+    reason: 'You received this email because a student listed you as their primary instructor on I Liq Chuan.',
+    unsubscribeUrl: params?.unsubscribeUrl,
+    unsubscribeKindName: params?.unsubscribeKindName,
+    unsubscribeCategoryUrl: params?.unsubscribeCategoryUrl,
+    unsubscribeCategoryName: params?.unsubscribeCategoryName,
+    unsubscribeAllUrl: params?.unsubscribeAllUrl,
+    preferencesUrl: params?.preferencesUrl,
+    appBase,
+  });
+
+  return `Hi ${name},
+
+**[${studentName}](${studentUrl})** has selected you as their primary instructor in the I Liq Chuan portal.
+
+**Member ID:** ${studentMemberId}
+**Membership Status:** ${membershipStatus}
+**Email:** ${studentEmail}
+
+You can view their profile on their [Student Profile](${studentUrl}) or review all of your students under [My Students](${appBase}/my-students).
+
+${footer}`;
+}
+
+// Subject when a student selects a school as their primary school.
+export function studentSelectedSchoolSubject(params?: StudentAffiliationEmailParams): string {
+  const studentName = params?.studentName || '{studentName}';
+  const schoolName = params?.schoolName || '{schoolName}';
+  return `New Student Joined ${schoolName}: ${studentName}`;
+}
+
+// Body when a student selects a school as their primary school.
+export function studentSelectedSchoolBody(params?: StudentAffiliationEmailParams): string {
+  const name = params?.name || '{name}';
+  const studentName = params?.studentName || '{studentName}';
+  const studentMemberId = params?.studentMemberId || '{studentMemberId}';
+  const studentEmail = params?.studentEmail || '{studentEmail}';
+  const membershipStatus = params?.membershipStatus || '{membershipStatus}';
+  const studentUrl = params?.studentUrl || '{studentUrl}';
+  const schoolName = params?.schoolName || '{schoolName}';
+  const schoolUrl = params?.schoolUrl || '{schoolUrl}';
+  const appBase = params?.appBase || '{appBase}';
+  const footer = renderEmailFooter({
+    reason: 'You received this email because you own or manage an I Liq Chuan school and a student selected your school.',
+    unsubscribeUrl: params?.unsubscribeUrl,
+    unsubscribeKindName: params?.unsubscribeKindName,
+    unsubscribeCategoryUrl: params?.unsubscribeCategoryUrl,
+    unsubscribeCategoryName: params?.unsubscribeCategoryName,
+    unsubscribeAllUrl: params?.unsubscribeAllUrl,
+    preferencesUrl: params?.preferencesUrl,
+    appBase,
+  });
+
+  return `Hi ${name},
+
+**[${studentName}](${studentUrl})** has selected **[${schoolName}](${schoolUrl})** as their primary school in the I Liq Chuan portal.
+
+**Member ID:** ${studentMemberId}
+**Membership Status:** ${membershipStatus}
+**Email:** ${studentEmail}
+
+You can view their profile on their [Student Profile](${studentUrl}) or manage your school roster on the [${schoolName} School Page](${schoolUrl}).
+
+${footer}`;
+}
+
+// Subject when an existing student linked to an instructor or school activates membership.
+export function studentMembershipActivatedSubject(params?: StudentAffiliationEmailParams): string {
+  const studentName = params?.studentName || '{studentName}';
+  return `Student Membership Activated: ${studentName}`;
+}
+
+// Body when an existing student linked to an instructor or school activates membership.
+export function studentMembershipActivatedBody(params?: StudentAffiliationEmailParams): string {
+  const name = params?.name || '{name}';
+  const studentName = params?.studentName || '{studentName}';
+  const studentMemberId = params?.studentMemberId || '{studentMemberId}';
+  const studentEmail = params?.studentEmail || '{studentEmail}';
+  const membershipStatus = params?.membershipStatus || '{membershipStatus}';
+  const studentUrl = params?.studentUrl || '{studentUrl}';
+  const affiliationContext = params?.affiliationContext || '{affiliationContext}';
+  const appBase = params?.appBase || '{appBase}';
+  const footer = renderEmailFooter({
+    reason: 'You received this email because one of your listed students activated their I Liq Chuan membership.',
+    unsubscribeUrl: params?.unsubscribeUrl,
+    unsubscribeKindName: params?.unsubscribeKindName,
+    unsubscribeCategoryUrl: params?.unsubscribeCategoryUrl,
+    unsubscribeCategoryName: params?.unsubscribeCategoryName,
+    unsubscribeAllUrl: params?.unsubscribeAllUrl,
+    preferencesUrl: params?.preferencesUrl,
+    appBase,
+  });
+
+  return `Hi ${name},
+
+Your student **[${studentName}](${studentUrl})** (${affiliationContext}) now has an active I Liq Chuan membership!
+
+**Member ID:** ${studentMemberId}
+**Membership Status:** ${membershipStatus}
+**Email:** ${studentEmail}
+
+You can view their details on their [Student Profile](${studentUrl}) or view your roster in [My Students](${appBase}/my-students).
+
+${footer}`;
+}
+
 

@@ -307,6 +307,7 @@ main {
 }
 
 @media print {
+  app-header,
   .share-page-link,
   .version-badge {
     display: none !important;

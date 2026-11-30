@@ -140,6 +140,24 @@ export const NOTIFICATION_CONTROL_GROUPS: NotificationControlGroup[] = [
         description: 'Sent when an instructor license is issued or renewed with SOP guidelines.',
         category: 'onboarding',
       },
+      {
+        key: TransactionalEmailKey.StudentSelectedInstructor,
+        label: 'Student Selected Instructor',
+        description: 'Sent to an instructor when a student selects them as primary instructor.',
+        category: 'onboarding',
+      },
+      {
+        key: TransactionalEmailKey.StudentSelectedSchool,
+        label: 'Student Joined School',
+        description: 'Sent to school owners and managers when a student selects their school.',
+        category: 'onboarding',
+      },
+      {
+        key: TransactionalEmailKey.StudentMembershipActivated,
+        label: 'Student Membership Activated',
+        description: 'Sent to a student’s primary instructor and school leaders when membership activates.',
+        category: 'onboarding',
+      },
     ],
   },
   {
