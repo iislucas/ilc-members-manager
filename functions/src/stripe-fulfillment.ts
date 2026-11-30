@@ -570,6 +570,7 @@ async function sendGradingConfirmationEmail(
   fulfilled: GradingFulfillment[],
   orderDocId?: string,
   orderNumber?: string,
+  orderDate?: string,
 ): Promise<void> {
   const recipientEmail = member.emails?.[0];
   if (!recipientEmail || fulfilled.length === 0) return;
@@ -581,6 +582,9 @@ async function sendGradingConfirmationEmail(
         ? `${appBase}/my-gradings?orderId=${encodeURIComponent(orderDocId)}`
         : `${appBase}/my-gradings`;
   const orderUrl = orderDocId ? `${appBase}/my-orders/${orderDocId}` : `${appBase}/my-orders`;
+  const paymentDate = orderDate || new Date().toISOString().split('T')[0];
+  const displayOrderNumber =
+    orderNumber || (orderDocId ? orderDisplayNumber(paymentDate, orderDocId) : '');
   try {
     await sendTransactionalEmail(db, {
       to: recipientEmail,
@@ -591,10 +595,10 @@ async function sendGradingConfirmationEmail(
         memberId: member.memberId || '',
         gradingLevel: fulfilled.map((f) => f.level).join(', '),
         gradingEventName: 'Official ILC Grading',
-        gradingDate: new Date().toISOString().split('T')[0],
+        gradingDate: paymentDate,
         amount: formatTotalAmount(fulfilled.map((f) => f.lineItem)),
         gradingUrl,
-        orderNumber: orderNumber || orderDocId || '',
+        orderNumber: displayOrderNumber,
         orderUrl,
         appBase,
       },
@@ -1595,6 +1599,9 @@ export async function fulfillEventRegistration(
                 order.invoiceId || order.stripeObjectId || orderDocId,
               ) || orderDocId;
             const orderUrl = memberDocId ? `${appBase}/my-orders/${orderDocId}` : eventUrl;
+            const paymentDate = order.created
+              ? order.created.split('T')[0]
+              : new Date().toISOString().split('T')[0];
             await sendTransactionalEmail(db, {
               to: email,
               memberDocId: memberDocId || undefined,
@@ -1603,6 +1610,7 @@ export async function fulfillEventRegistration(
                 name: name || (memberDocId ? 'ILC Member' : 'ILC Attendee'),
                 eventTitle: eventTitle || 'ILC Workshop',
                 eventUrl,
+                orderDate: paymentDate,
                 orderNumber: displayOrderNumber,
                 orderUrl,
                 eventDates: dates,
@@ -1610,7 +1618,7 @@ export async function fulfillEventRegistration(
                 attendanceType: isUpgrade ? `${packageSummary} (Upgraded)` : packageSummary,
                 onlineJoiningLink: onlineJoiningLink || `[View on event page](${eventUrl})`,
                 specialInstructions,
-                amount: ((amountPaidCents || finalReg.amountPaidCents || 0) / 100).toFixed(2),
+                amount: `${((amountPaidCents || finalReg.amountPaidCents || 0) / 100).toFixed(2)} ${currency.toUpperCase()}`,
                 receiptUrl: '',
                 appBase,
               },
@@ -2393,6 +2401,7 @@ export async function fulfillStripeOrder(
     gradingResults.filter((r) => r.created && !r.problem),
     orderDocId,
     displayOrderNumber,
+    orderDate,
   );
 
   await memberRef.update(memberUpdates);
@@ -2489,6 +2498,7 @@ export async function fulfillStripeOrder(
             name: member.name || order.customerName || 'ILC Member',
             videoTitle: displayTitle,
             videoUrl: videoId ? `${appBase}/videos/${videoId}` : `${appBase}/videos?tab=my-videos`,
+            orderDate: orderDate || new Date().toISOString().split('T')[0],
             orderNumber: displayOrderNumber,
             orderUrl,
             amount: `${totalAmount} ${currency}`,

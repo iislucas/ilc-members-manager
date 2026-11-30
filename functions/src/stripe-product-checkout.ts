@@ -82,6 +82,7 @@ import { NotificationKind } from './data-model/notifications';
 import { VideoGrant, VideoGrantKind } from './data-model/vod';
 import { createMemberNotification } from './notifications';
 import { sendTransactionalEmail, TransactionalEmailKey } from './email-dispatcher';
+import { orderDisplayNumber } from './data-model/gradings';
 import { resolveEventVideoGrantTargets } from './proposed-events';
 
 function requireAllowedOrigin(origin: unknown): string {
@@ -1667,14 +1668,15 @@ export const registerEventInPerson = onCall<
           name: name || 'ILC Attendee',
           eventTitle,
           eventUrl,
-          orderNumber: registrationId,
+          orderDate: nowIso.split('T')[0],
+          orderNumber: orderDisplayNumber(nowIso, registrationId) || registrationId,
           orderUrl: eventUrl,
           eventDates: dates,
           eventLocation: linkedEvent?.location || (hasOnline ? 'Online' : 'TBD'),
           attendanceType: `${packageSummary} (Pay at Door)`,
           onlineJoiningLink: onlineJoiningLink || `[View on event page](${eventUrl})`,
           specialInstructions: `${dueNote}\n\n${baseInstructions}`,
-          amount: '0.00',
+          amount: `0.00 ${curr} (Pay at Door)`,
           receiptUrl: '',
           appBase,
         },

@@ -44,6 +44,7 @@ export interface OrderEmailParams extends BaseEmailParams {
 export interface EventRegistrationEmailParams extends BaseEmailParams {
   eventTitle?: string;
   eventUrl?: string;
+  orderDate?: string;
   orderNumber?: string;
   orderUrl?: string;
   eventDates?: string;
@@ -58,6 +59,7 @@ export interface EventRegistrationEmailParams extends BaseEmailParams {
 export interface VodEmailParams extends BaseEmailParams {
   videoTitle?: string;
   videoUrl?: string;
+  orderDate?: string;
   orderNumber?: string;
   orderUrl?: string;
   amount?: string;
@@ -253,12 +255,14 @@ export function orderConfirmationBody(params?: OrderEmailParams): string {
 
   return `Hi ${name},
 
-Thank you for your order **[${orderNumber}](${orderUrl})** placed on ${orderDate}.
+Thank you for your order with I Liq Chuan.
+
+**Date of payment:** ${orderDate}
+**Order ID:** [${orderNumber}](${orderUrl})
+**Amount Paid:** ${amount} ${currency}
 
 **Order Summary:**
 ${itemsSummary}
-
-**Total:** ${amount} ${currency}
 
 You can view this order anytime on your [Order Page](${orderUrl}), or manage all orders and subscriptions in [My Orders & Subscriptions](${appBase}/my-orders).
 
@@ -276,8 +280,10 @@ export function eventRegistrationConfirmationBody(params?: EventRegistrationEmai
   const name = params?.name || '{name}';
   const eventTitle = params?.eventTitle || '{eventTitle}';
   const eventUrl = params?.eventUrl || '{eventUrl}';
+  const orderDate = params?.orderDate || '{orderDate}';
   const orderNumber = params?.orderNumber || '{orderNumber}';
   const orderUrl = params?.orderUrl || '{orderUrl}';
+  const amount = params?.amount || '{amount}';
   const eventDates = params?.eventDates || '{eventDates}';
   const eventLocation = params?.eventLocation || '{eventLocation}';
   const attendanceType = params?.attendanceType || '{attendanceType}';
@@ -295,8 +301,10 @@ export function eventRegistrationConfirmationBody(params?: EventRegistrationEmai
 
 You are confirmed for **[${eventTitle}](${eventUrl})**!
 
-**Order / Reference:** [${orderNumber}](${orderUrl})
-**Dates:** ${eventDates}
+**Date of payment:** ${orderDate}
+**Order ID:** [${orderNumber}](${orderUrl})
+**Amount Paid:** ${amount}
+**Event Dates:** ${eventDates}
 **Location:** ${eventLocation} (${attendanceType})
 **Online Joining Link:** ${onlineJoiningLink}
 
@@ -319,6 +327,7 @@ export function vodPurchaseConfirmationBody(params?: VodEmailParams): string {
   const name = params?.name || '{name}';
   const videoTitle = params?.videoTitle || '{videoTitle}';
   const videoUrl = params?.videoUrl || '{videoUrl}';
+  const orderDate = params?.orderDate || '{orderDate}';
   const orderNumber = params?.orderNumber || '{orderNumber}';
   const orderUrl = params?.orderUrl || '{orderUrl}';
   const amount = params?.amount || '{amount}';
@@ -332,7 +341,11 @@ export function vodPurchaseConfirmationBody(params?: VodEmailParams): string {
 
   return `Hi ${name},
 
-Thank you for purchasing **[${videoTitle}](${videoUrl})** (${amount}, Order **[${orderNumber}](${orderUrl})**).
+Thank you for purchasing **[${videoTitle}](${videoUrl})**.
+
+**Date of payment:** ${orderDate}
+**Order ID:** [${orderNumber}](${orderUrl})
+**Amount Paid:** ${amount}
 
 You have instant access to watch this video in your account:
 [Watch ${videoTitle}](${videoUrl})
@@ -419,6 +432,7 @@ export function gradingPaymentConfirmationBody(params?: GradingEmailParams): str
   const name = params?.name || '{name}';
   const gradingLevel = params?.gradingLevel || '{gradingLevel}';
   const gradingEventName = params?.gradingEventName || '{gradingEventName}';
+  const gradingDate = params?.gradingDate || '{gradingDate}';
   const amount = params?.amount || '{amount}';
   const gradingUrl = params?.gradingUrl || '{gradingUrl}';
   const orderNumber = params?.orderNumber || '{orderNumber}';
@@ -433,7 +447,11 @@ export function gradingPaymentConfirmationBody(params?: GradingEmailParams): str
 
   return `Hi ${name},
 
-Your ILC HQ grading fee of **${amount}** for **[${gradingLevel}](${gradingUrl})** (${gradingEventName}, Order **[${orderNumber}](${orderUrl})**) has been received.
+Your ILC HQ grading fee for **[${gradingLevel}](${gradingUrl})** (${gradingEventName}) has been received.
+
+**Date of payment:** ${gradingDate}
+**Order ID:** [${orderNumber}](${orderUrl})
+**Amount Paid:** ${amount}
 
 You can review your grading details and requirements on your [Grading Page](${gradingUrl}), view your receipt on your [Order Page](${orderUrl}), or view all your gradings in [My Gradings](${appBase}/my-gradings).
 
@@ -466,8 +484,10 @@ export function subscriptionRenewalBody(params?: SubscriptionRenewalEmailParams)
 
   return `Hi ${name},
 
-Your subscription for **[${planName}](${planUrl})** renewed successfully on ${renewalDate} (Order **[${orderNumber}](${orderUrl})**).
+Your subscription for **[${planName}](${planUrl})** renewed successfully.
 
+**Date of payment:** ${renewalDate}
+**Order ID:** [${orderNumber}](${orderUrl})
 **Amount Paid:** ${amount}
 **Next Scheduled Renewal:** ${nextRenewalDate}
 
