@@ -566,12 +566,12 @@ describe('EmailNotificationsComponent', () => {
       await fixture.whenStable();
     });
 
-    it('renders all 4 control groups and 15 notification items', () => {
+    it('renders all 4 control groups and 18 notification items', () => {
       const groups = fixture.nativeElement.querySelectorAll('.control-group-block');
       expect(groups.length).toBe(4);
 
       const rows = fixture.nativeElement.querySelectorAll('.notification-control-row');
-      expect(rows.length).toBe(15);
+      expect(rows.length).toBe(18);
     });
 
     it('displays mixed overall status and summary chips when notifications have different states', async () => {
@@ -589,14 +589,14 @@ describe('EmailNotificationsComponent', () => {
       const counts = component.notificationStatusCounts();
       expect(counts.active).toBe(1);
       expect(counts.paused).toBe(1);
-      expect(counts.off).toBe(13);
+      expect(counts.off).toBe(16);
 
       const banner = fixture.nativeElement.querySelector('.settings-banner.banner-mixed');
       expect(banner).toBeTruthy();
       expect(banner.textContent).toContain('Current Status: CUSTOM / MIXED');
       expect(banner.textContent).toContain('1 Active');
       expect(banner.textContent).toContain('1 Paused');
-      expect(banner.textContent).toContain('13 Off');
+      expect(banner.textContent).toContain('16 Off');
 
       // The mixed state is spelled out as a dominant status plus exceptions.
       expect(component.mixedStatusSummary()).toBe(

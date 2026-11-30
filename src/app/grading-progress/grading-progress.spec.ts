@@ -734,6 +734,19 @@ describe('GradingProgressComponent', () => {
     // Instructor at Student 4 cannot assess Application 3 (needs Student 5).
     instructorsMap.set('low-instr', { instructorId: 'low-instr', studentLevel: '4' });
     instructorsMap.set('high-instr', { instructorId: 'high-instr', studentLevel: '6' });
+    // GM Sam Chin & Master Yen Lee Chin have empty studentLevel but master levels / senior tags.
+    instructorsMap.set('1', {
+      instructorId: '1',
+      studentLevel: '',
+      mastersLevels: ['Compassion Hands', 'Wonder Hands'],
+      tags: ['Grandmaster', 'Founder', 'Gatekeeper'],
+    });
+    instructorsMap.set('2', {
+      instructorId: '2',
+      studentLevel: '',
+      mastersLevels: [],
+      tags: ['Master'],
+    });
     (mockDataService.instructors as any).get = (id: string) => instructorsMap.get(id) || null;
 
     componentRef.setInput('grading', {
@@ -749,6 +762,12 @@ describe('GradingProgressComponent', () => {
     expect(component.selectedInstructorUnqualified()).toBe(true);
 
     component['editInstructorId'].set('high-instr');
+    expect(component.selectedInstructorUnqualified()).toBe(false);
+
+    component['editInstructorId'].set('1');
+    expect(component.selectedInstructorUnqualified()).toBe(false);
+
+    component['editInstructorId'].set('2');
     expect(component.selectedInstructorUnqualified()).toBe(false);
 
     // No special requirement for student-level gradings.

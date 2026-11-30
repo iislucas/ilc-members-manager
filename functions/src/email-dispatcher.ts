@@ -49,6 +49,9 @@ export function getEmailCategory(key: TransactionalEmailKey | string): EmailCate
 
     case TransactionalEmailKey.MembershipActivated:
     case TransactionalEmailKey.InstructorLicenseActivated:
+    case TransactionalEmailKey.StudentSelectedInstructor:
+    case TransactionalEmailKey.StudentSelectedSchool:
+    case TransactionalEmailKey.StudentMembershipActivated:
       return EmailCategory.Account;
 
     default:
@@ -106,6 +109,12 @@ export function getEmailKindLabel(key: TransactionalEmailKey | string): string {
       return 'Membership Activation Emails';
     case TransactionalEmailKey.InstructorLicenseActivated:
       return 'Instructor License Emails';
+    case TransactionalEmailKey.StudentSelectedInstructor:
+      return 'New Student Selected You as Instructor';
+    case TransactionalEmailKey.StudentSelectedSchool:
+      return 'New Student Joined Your School';
+    case TransactionalEmailKey.StudentMembershipActivated:
+      return 'Student Membership Activated Notifications';
     default:
       return 'This Notification';
   }

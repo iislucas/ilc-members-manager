@@ -539,7 +539,10 @@ export class GradingProgressComponent {
     if (!id) return false;
     const instr = this.dataService.instructors.get(id);
     if (!instr) return false;
-    return !instructorCanAssessLevel(instr.studentLevel, this.grading().level);
+    return !instructorCanAssessLevel(instr.studentLevel, this.grading().level, {
+      mastersLevels: instr.mastersLevels,
+      tags: instr.tags,
+    });
   });
 
   // Display label for the primary grading instructor when their public profile

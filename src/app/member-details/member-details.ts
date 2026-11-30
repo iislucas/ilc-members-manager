@@ -196,6 +196,12 @@ export class MemberDetailsComponent {
         return 'Removed by Your Primary Instructor';
       case NotificationKind.MembershipMarkedInactive:
         return 'Membership Marked Inactive';
+      case NotificationKind.StudentSelectedInstructor:
+        return 'New Student Selected You as Instructor';
+      case NotificationKind.StudentSelectedSchool:
+        return 'New Student Joined Your School';
+      case NotificationKind.StudentMembershipActivated:
+        return 'Student Membership Activated';
       case NotificationKind.NewUpload:
         return 'New Uploaded Material (Admins)';
       case NotificationKind.NewUploadsSummary:

@@ -493,6 +493,332 @@ async function notifyAdminsOfUnrecognisedLevels(
   }
 }
 
+function formatStudentMembershipStatus(member: Member): string {
+  if (member.membershipType === MembershipType.Life) {
+    return 'Life Member';
+  }
+  if (member.membershipType === MembershipType.Annual) {
+    return member.currentMembershipExpires
+      ? `Annual Member (expires ${member.currentMembershipExpires})`
+      : 'Annual Member';
+  }
+  if (member.membershipType === MembershipType.NotYetAMember) {
+    return 'Not yet a member';
+  }
+  return member.membershipType || 'Inactive';
+}
+
+async function findMemberDocByInstructorId(
+  db: admin.firestore.Firestore,
+  instructorId: string,
+): Promise<Member | null> {
+  const cleanId = (instructorId || '').trim().toUpperCase();
+  if (!cleanId) return null;
+  const snap = await db
+    .collection('members')
+    .where('instructorId', '==', cleanId)
+    .limit(1)
+    .get();
+  if (snap.empty) return null;
+  const doc = snap.docs[0];
+  return { ...(doc.data() as Member), docId: doc.id };
+}
+
+async function resolveSchoolAndLeaders(
+  db: admin.firestore.Firestore,
+  schoolId: string,
+): Promise<{ schoolDocId: string; schoolName: string; leaders: Member[] } | null> {
+  const cleanSchoolId = (schoolId || '').trim();
+  if (!cleanSchoolId) return null;
+  const schoolSnap = await db
+    .collection('schools')
+    .where('schoolId', '==', cleanSchoolId)
+    .limit(1)
+    .get();
+  if (schoolSnap.empty) return null;
+
+  const schoolDoc = schoolSnap.docs[0];
+  const schoolData = schoolDoc.data() as {
+    name?: string;
+    schoolId?: string;
+    ownerMemberDocId?: string;
+    ownerInstructorId?: string;
+    managerInstructorIds?: string[];
+  };
+  const schoolName = schoolData.name || schoolData.schoolId || cleanSchoolId;
+
+  const leaderMap = new Map<string, Member>();
+  const addLeader = (m: Member | null) => {
+    if (m && m.docId && !leaderMap.has(m.docId)) {
+      leaderMap.set(m.docId, m);
+    }
+  };
+
+  if (schoolData.ownerMemberDocId) {
+    const ownerDoc = await db.collection('members').doc(schoolData.ownerMemberDocId).get();
+    if (ownerDoc.exists) {
+      addLeader({ ...(ownerDoc.data() as Member), docId: ownerDoc.id });
+    }
+  } else if (schoolData.ownerInstructorId) {
+    addLeader(await findMemberDocByInstructorId(db, schoolData.ownerInstructorId));
+  }
+
+  for (const mgrInstId of schoolData.managerInstructorIds || []) {
+    addLeader(await findMemberDocByInstructorId(db, mgrInstId));
+  }
+
+  return {
+    schoolDocId: schoolDoc.id,
+    schoolName,
+    leaders: Array.from(leaderMap.values()),
+  };
+}
+
+/**
+ * Notifies instructors, school owners, and school managers (in-app + email) when:
+ *  1. A student newly selects an instructor (`primaryInstructorId` changed to non-empty).
+ *  2. A student newly selects a school (`primarySchoolId` changed to non-empty).
+ *  3. An existing student linked to an instructor/school newly activates membership.
+ *
+ * Deduplicates recipients within a single save so someone who is both the chosen
+ * primary instructor and the school owner/manager does not receive duplicate emails.
+ */
+export async function notifyInstructorAndSchoolOnStudentChanges(
+  db: admin.firestore.Firestore,
+  member: Member,
+  previous?: Member,
+): Promise<void> {
+  const newInstructorId = (member.primaryInstructorId || '').trim().toUpperCase();
+  const prevInstructorId = (previous?.primaryInstructorId || '').trim().toUpperCase();
+  const newSchoolId = (member.primarySchoolId || '').trim();
+  const prevSchoolId = (previous?.primarySchoolId || '').trim();
+
+  const instructorChanged = Boolean(newInstructorId && newInstructorId !== prevInstructorId);
+  const schoolChanged = Boolean(newSchoolId && newSchoolId !== prevSchoolId);
+  const isNowActive =
+    (member.membershipType === MembershipType.Annual || member.membershipType === MembershipType.Life) &&
+    (!previous ||
+      (previous.membershipType !== MembershipType.Annual &&
+        previous.membershipType !== MembershipType.Life));
+
+  if (!instructorChanged && !schoolChanged && !(isNowActive && (newInstructorId || newSchoolId))) {
+    return;
+  }
+
+  const appBase = environment.links.appBase || 'https://app.iliqchuan.com';
+  const studentName = member.name || member.memberId || 'A student';
+  const studentMemberId = member.memberId || 'Not yet assigned';
+  const studentEmail = (member.emails || [])[0] || 'Not provided';
+  const membershipStatus = formatStudentMembershipStatus(member);
+  const studentUrl = `${appBase}/members/${member.docId}`;
+  const nowIso = new Date().toISOString();
+
+  // Track recipients already emailed during this write to avoid duplicate emails.
+  const emailedRecipientDocIds = new Set<string>();
+
+  // 1. Primary instructor newly selected
+  if (instructorChanged) {
+    try {
+      const instructor = await findMemberDocByInstructorId(db, newInstructorId);
+      if (instructor && instructor.docId !== member.docId) {
+        await createMemberNotification(db, instructor.docId, {
+          kind: NotificationKind.StudentSelectedInstructor,
+          markdown: `**${studentName}** (${membershipStatus}) selected you as their primary instructor. [View student profile](/members/${member.docId})`,
+          createdAt: nowIso,
+          dismissed: false,
+          data: {
+            studentMemberDocId: member.docId,
+            studentName,
+            studentMemberId: member.memberId || '',
+            membershipStatus,
+          },
+        });
+
+        const toEmail = (instructor.emails || [])[0];
+        if (toEmail) {
+          await sendTransactionalEmail(db, {
+            to: toEmail,
+            memberDocId: instructor.docId,
+            templateKey: TransactionalEmailKey.StudentSelectedInstructor,
+            replacements: {
+              name: instructor.name || 'ILC Instructor',
+              studentName,
+              studentMemberId,
+              studentEmail,
+              membershipStatus,
+              studentUrl,
+              appBase,
+            },
+          });
+          emailedRecipientDocIds.add(instructor.docId);
+        }
+      }
+    } catch (err) {
+      logger.error('Failed to notify instructor on primaryInstructorId selection', {
+        err,
+        memberDocId: member.docId,
+        newInstructorId,
+      });
+    }
+  }
+
+  // 2. Primary school newly selected
+  let resolvedSchool: { schoolDocId: string; schoolName: string; leaders: Member[] } | null = null;
+  if (schoolChanged) {
+    try {
+      resolvedSchool = await resolveSchoolAndLeaders(db, newSchoolId);
+      if (resolvedSchool) {
+        const schoolUrl = `${appBase}/schools/${resolvedSchool.schoolDocId}`;
+        for (const leader of resolvedSchool.leaders) {
+          if (leader.docId === member.docId) continue;
+
+          await createMemberNotification(db, leader.docId, {
+            kind: NotificationKind.StudentSelectedSchool,
+            markdown: `**${studentName}** (${membershipStatus}) selected **${resolvedSchool.schoolName}** as their primary school. [View student profile](/members/${member.docId})`,
+            createdAt: nowIso,
+            dismissed: false,
+            data: {
+              studentMemberDocId: member.docId,
+              studentName,
+              studentMemberId: member.memberId || '',
+              membershipStatus,
+              schoolDocId: resolvedSchool.schoolDocId,
+              schoolId: newSchoolId,
+              schoolName: resolvedSchool.schoolName,
+            },
+          });
+
+          const toEmail = (leader.emails || [])[0];
+          if (toEmail && !emailedRecipientDocIds.has(leader.docId)) {
+            await sendTransactionalEmail(db, {
+              to: toEmail,
+              memberDocId: leader.docId,
+              templateKey: TransactionalEmailKey.StudentSelectedSchool,
+              replacements: {
+                name: leader.name || 'School Leader',
+                studentName,
+                studentMemberId,
+                studentEmail,
+                membershipStatus,
+                studentUrl,
+                schoolName: resolvedSchool.schoolName,
+                schoolUrl,
+                appBase,
+              },
+            });
+            emailedRecipientDocIds.add(leader.docId);
+          }
+        }
+      }
+    } catch (err) {
+      logger.error('Failed to notify school leaders on primarySchoolId selection', {
+        err,
+        memberDocId: member.docId,
+        newSchoolId,
+      });
+    }
+  }
+
+  // 3. Existing student newly activated membership -> notify primary instructor & school leaders
+  if (isNowActive && (newInstructorId || newSchoolId)) {
+    try {
+      const recipients = new Map<string, { member: Member; contexts: string[]; school?: { docId: string; id: string; name: string } }>();
+      const addRecipient = (
+        recipient: Member | null,
+        contextLabel: string,
+        school?: { docId: string; id: string; name: string },
+      ) => {
+        if (!recipient || recipient.docId === member.docId) return;
+        const existing = recipients.get(recipient.docId);
+        if (existing) {
+          if (!existing.contexts.includes(contextLabel)) {
+            existing.contexts.push(contextLabel);
+          }
+          if (school && !existing.school) {
+            existing.school = school;
+          }
+        } else {
+          recipients.set(recipient.docId, {
+            member: recipient,
+            contexts: [contextLabel],
+            school,
+          });
+        }
+      };
+
+      if (newInstructorId) {
+        const inst = await findMemberDocByInstructorId(db, newInstructorId);
+        addRecipient(inst, 'Primary Student');
+      }
+
+      if (newSchoolId) {
+        const schoolInfo = resolvedSchool || (await resolveSchoolAndLeaders(db, newSchoolId));
+        if (schoolInfo) {
+          for (const leader of schoolInfo.leaders) {
+            addRecipient(leader, schoolInfo.schoolName, {
+              docId: schoolInfo.schoolDocId,
+              id: newSchoolId,
+              name: schoolInfo.schoolName,
+            });
+          }
+        }
+      }
+
+      for (const [recipientDocId, entry] of recipients.entries()) {
+        // If this person was already notified in this exact write about the new selection
+        // (which already included the active membership status), don't double-notify.
+        if (emailedRecipientDocIds.has(recipientDocId)) continue;
+
+        const affiliationContext = entry.contexts.join(' · ');
+        await createMemberNotification(db, recipientDocId, {
+          kind: NotificationKind.StudentMembershipActivated,
+          markdown: `Your student **${studentName}** (${affiliationContext}) now has an active membership (**${membershipStatus}**). [View student profile](/members/${member.docId})`,
+          createdAt: nowIso,
+          dismissed: false,
+          data: {
+            studentMemberDocId: member.docId,
+            studentName,
+            studentMemberId: member.memberId || '',
+            membershipStatus,
+            ...(entry.school
+              ? {
+                  schoolDocId: entry.school.docId,
+                  schoolId: entry.school.id,
+                  schoolName: entry.school.name,
+                }
+              : {}),
+          },
+        });
+
+        const toEmail = (entry.member.emails || [])[0];
+        if (toEmail) {
+          await sendTransactionalEmail(db, {
+            to: toEmail,
+            memberDocId: recipientDocId,
+            templateKey: TransactionalEmailKey.StudentMembershipActivated,
+            replacements: {
+              name: entry.member.name || 'ILC Instructor',
+              studentName,
+              studentMemberId,
+              studentEmail,
+              membershipStatus,
+              studentUrl,
+              affiliationContext,
+              appBase,
+            },
+          });
+          emailedRecipientDocIds.add(recipientDocId);
+        }
+      }
+    } catch (err) {
+      logger.error('Failed to notify instructor/school leaders on student membership activation', {
+        err,
+        memberDocId: member.docId,
+      });
+    }
+  }
+}
+
 export const onMemberCreated = onDocumentCreated(
   'members/{memberId}',
   async (event) => {
@@ -550,6 +876,7 @@ export const onMemberCreated = onDocumentCreated(
 
     await handleMembershipActivation(getDb(), member);
     await handleInstructorActivation(getDb(), member);
+    await notifyInstructorAndSchoolOnStudentChanges(getDb(), member);
   },
 );
 
@@ -624,6 +951,7 @@ export const onMemberUpdated = onDocumentUpdated(
 
     await handleMembershipActivation(getDb(), member, previous);
     await handleInstructorActivation(getDb(), member, previous);
+    await notifyInstructorAndSchoolOnStudentChanges(getDb(), member, previous);
   },
 );
 

@@ -69,6 +69,7 @@ describe('on-member-update triggers logic', () => {
   let updateACL: MemberUpdateModule['updateACL'];
   let refreshACLAdminStatus: MemberUpdateModule['refreshACLAdminStatus'];
   let bestExpiry: MemberUpdateModule['bestExpiry'];
+  let notifyInstructorAndSchoolOnStudentChanges: MemberUpdateModule['notifyInstructorAndSchoolOnStudentChanges'];
 
   let mockDb: MockFirestore;
   let mockBatch: MockBatch;
@@ -94,6 +95,7 @@ describe('on-member-update triggers logic', () => {
     updateACL = mod.updateACL;
     refreshACLAdminStatus = mod.refreshACLAdminStatus;
     bestExpiry = mod.bestExpiry;
+    notifyInstructorAndSchoolOnStudentChanges = mod.notifyInstructorAndSchoolOnStudentChanges;
   });
 
   beforeEach(() => {
@@ -720,6 +722,205 @@ describe('on-member-update triggers logic', () => {
       const updateArg = mockAclRef.update.mock.calls[0][0];
       expect(updateArg).not.toHaveProperty('isAdmin');
       expect(updateArg).toHaveProperty('membershipExpires', 'life');
+    });
+  });
+
+  describe('notifyInstructorAndSchoolOnStudentChanges', () => {
+    function buildRosterDb(fixtures: {
+      instructors: Record<string, Member>;
+      membersByDocId: Record<string, Member>;
+      schools: Record<string, { docId: string; name: string; schoolId: string; ownerMemberDocId?: string; ownerInstructorId?: string; managerInstructorIds?: string[] }>;
+    }) {
+      const notificationsWritten: Array<{ recipientDocId: string; data: Record<string, unknown> }> = [];
+      const mailWritten: Array<Record<string, unknown>> = [];
+
+      const db = {
+        doc: vi.fn((path: string) => {
+          if (path === 'system/mail-settings') {
+            return { get: vi.fn().mockResolvedValue({ exists: true, data: () => ({ status: 'active' }) }) };
+          }
+          if (path === 'system/email-templates') {
+            return { get: vi.fn().mockResolvedValue({ exists: false, data: () => ({}) }) };
+          }
+          return { get: vi.fn().mockResolvedValue({ exists: false, data: () => ({}) }) };
+        }),
+        collection: vi.fn((colName: string) => {
+          if (colName === 'mail') {
+            return {
+              add: vi.fn(async (payload: Record<string, unknown>) => {
+                mailWritten.push(payload);
+                return { id: `mail_${mailWritten.length}` };
+              }),
+            };
+          }
+          if (colName === 'members') {
+            return {
+              doc: vi.fn((docId: string) => ({
+                get: vi.fn().mockResolvedValue({
+                  exists: Boolean(fixtures.membersByDocId[docId]),
+                  id: docId,
+                  data: () => fixtures.membersByDocId[docId],
+                }),
+                collection: vi.fn((sub: string) => {
+                  if (sub === 'notifications') {
+                    return {
+                      doc: vi.fn(() => ({
+                        id: `notif_${notificationsWritten.length + 1}`,
+                        set: vi.fn(async (payload: Record<string, unknown>) => {
+                          notificationsWritten.push({ recipientDocId: docId, data: payload });
+                        }),
+                      })),
+                      where: vi.fn().mockReturnValue({
+                        get: vi.fn().mockResolvedValue({ empty: true, docs: [] }),
+                      }),
+                    };
+                  }
+                  return {};
+                }),
+              })),
+              where: vi.fn((field: string, _op: string, val: string) => ({
+                limit: vi.fn(() => ({
+                  get: vi.fn(async () => {
+                    if (field === 'instructorId' && fixtures.instructors[val]) {
+                      const m = fixtures.instructors[val];
+                      return { empty: false, docs: [{ id: m.docId, data: () => m }] };
+                    }
+                    if (field === 'emails') {
+                      const found = Object.values(fixtures.membersByDocId).find((m) =>
+                        (m.emails || []).includes(val),
+                      );
+                      return found
+                        ? { empty: false, docs: [{ id: found.docId, data: () => found }] }
+                        : { empty: true, docs: [] };
+                    }
+                    return { empty: true, docs: [] };
+                  }),
+                })),
+              })),
+            };
+          }
+          if (colName === 'schools') {
+            return {
+              where: vi.fn((_field: string, _op: string, val: string) => ({
+                limit: vi.fn(() => ({
+                  get: vi.fn(async () => {
+                    const s = fixtures.schools[val];
+                    return s
+                      ? { empty: false, docs: [{ id: s.docId, data: () => s }] }
+                      : { empty: true, docs: [] };
+                  }),
+                })),
+              })),
+            };
+          }
+          return {};
+        }),
+      } as unknown as admin.firestore.Firestore;
+
+      return { db, notificationsWritten, mailWritten };
+    }
+
+    const instructorOwner = {
+      docId: 'inst_rene',
+      name: 'Rene Aschenbrenner',
+      instructorId: '183',
+      emails: ['rene@example.com'],
+    } as Member;
+
+    const schoolManager = {
+      docId: 'inst_mgr',
+      name: 'Vienna Manager',
+      instructorId: '205',
+      emails: ['manager@example.com'],
+    } as Member;
+
+    const fixtures = {
+      instructors: { '183': instructorOwner, '205': schoolManager },
+      membersByDocId: { inst_rene: instructorOwner, inst_mgr: schoolManager },
+      schools: {
+        AT_VIENNA: {
+          docId: 'school_vienna_doc',
+          schoolId: 'AT_VIENNA',
+          name: 'ILC Vienna',
+          ownerMemberDocId: 'inst_rene',
+          ownerInstructorId: '183',
+          managerInstructorIds: ['205'],
+        },
+      },
+    };
+
+    it('notifies primary instructor AND school owner/managers with email deduplication on combined selection', async () => {
+      const { db, notificationsWritten, mailWritten } = buildRosterDb(fixtures);
+      const student = {
+        docId: 'stu_1',
+        name: 'Anna Student',
+        memberId: 'AT50',
+        emails: ['anna@example.com'],
+        membershipType: MembershipType.Annual,
+        currentMembershipExpires: '2027-11-30',
+        primaryInstructorId: '183',
+        primarySchoolId: 'AT_VIENNA',
+      } as Member;
+
+      await notifyInstructorAndSchoolOnStudentChanges(db, student);
+
+      // Rene gets StudentSelectedInstructor email (and is NOT double-emailed for school or activation)
+      // Manager gets StudentSelectedSchool email
+      expect(mailWritten).toHaveLength(2);
+      expect(mailWritten.map((m) => ({ to: m['to'], key: m['templateKey'] }))).toEqual([
+        { to: ['rene@example.com'], key: 'studentSelectedInstructor' },
+        { to: ['manager@example.com'], key: 'studentSelectedSchool' },
+      ]);
+      // In-app notifications created for both selections
+      expect(notificationsWritten.some((n) => n.recipientDocId === 'inst_rene' && n.data['kind'] === NotificationKind.StudentSelectedInstructor)).toBe(true);
+      expect(notificationsWritten.some((n) => n.recipientDocId === 'inst_mgr' && n.data['kind'] === NotificationKind.StudentSelectedSchool)).toBe(true);
+    });
+
+    it('notifies existing primary instructor and school leaders when a student newly activates membership', async () => {
+      const { db, notificationsWritten, mailWritten } = buildRosterDb(fixtures);
+      const before = {
+        docId: 'stu_2',
+        name: 'Max NewMember',
+        memberId: '',
+        emails: ['max@example.com'],
+        membershipType: MembershipType.NotYetAMember,
+        primaryInstructorId: '183',
+        primarySchoolId: 'AT_VIENNA',
+      } as Member;
+      const after = {
+        ...before,
+        memberId: 'AT51',
+        membershipType: MembershipType.Annual,
+        currentMembershipExpires: '2027-11-30',
+      } as Member;
+
+      await notifyInstructorAndSchoolOnStudentChanges(db, after, before);
+
+      // Both Rene (primary instructor + owner, combined context) and manager get StudentMembershipActivated
+      expect(mailWritten).toHaveLength(2);
+      expect(mailWritten.map((m) => ({ to: m['to'], key: m['templateKey'] }))).toEqual([
+        { to: ['rene@example.com'], key: 'studentMembershipActivated' },
+        { to: ['manager@example.com'], key: 'studentMembershipActivated' },
+      ]);
+      expect(notificationsWritten.filter((n) => n.data['kind'] === NotificationKind.StudentMembershipActivated)).toHaveLength(2);
+    });
+
+    it('does nothing when instructor, school, and active membership status are unchanged', async () => {
+      const { db, notificationsWritten, mailWritten } = buildRosterDb(fixtures);
+      const member = {
+        docId: 'stu_3',
+        name: 'Unchanged Student',
+        memberId: 'AT52',
+        emails: ['u@example.com'],
+        membershipType: MembershipType.Annual,
+        primaryInstructorId: '183',
+        primarySchoolId: 'AT_VIENNA',
+      } as Member;
+
+      await notifyInstructorAndSchoolOnStudentChanges(db, member, { ...member });
+
+      expect(notificationsWritten).toHaveLength(0);
+      expect(mailWritten).toHaveLength(0);
     });
   });
 });

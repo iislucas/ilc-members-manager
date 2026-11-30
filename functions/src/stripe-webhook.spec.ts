@@ -200,6 +200,40 @@ describe('sessionToStripeOrder', () => {
     expect(order.lineItems).toHaveLength(15);
     expect(order.lineItems[14].priceId).toBe('price_14');
   });
+
+  it('extracts receiptUrl from expanded payment_intent.latest_charge for one-time payments', () => {
+    const expanded = {
+      ...session,
+      payment_intent: {
+        id: 'pi_expanded_1',
+        latest_charge: {
+          id: 'ch_1',
+          receipt_url: 'https://pay.stripe.com/receipts/payment/rcpt_123',
+        },
+      },
+    } as unknown as Stripe.Checkout.Session;
+    const order = sessionToStripeOrder(expanded);
+    expect(order.paymentIntentId).toBe('pi_expanded_1');
+    expect(order.receiptUrl).toBe('https://pay.stripe.com/receipts/payment/rcpt_123');
+  });
+
+  it('prefers expanded invoice.hosted_invoice_url for subscription checkouts', () => {
+    const expanded = {
+      ...session,
+      mode: 'subscription',
+      invoice: {
+        id: 'in_sub_1',
+        hosted_invoice_url: 'https://invoice.stripe.com/i/acct_1/inv_123',
+      },
+      payment_intent: {
+        id: 'pi_sub_1',
+        latest_charge: { receipt_url: 'https://pay.stripe.com/receipts/fallback' },
+      },
+    } as unknown as Stripe.Checkout.Session;
+    const order = sessionToStripeOrder(expanded);
+    expect(order.invoiceId).toBe('in_sub_1');
+    expect(order.receiptUrl).toBe('https://invoice.stripe.com/i/acct_1/inv_123');
+  });
 });
 
 describe('invoiceToStripeOrder', () => {
@@ -221,6 +255,16 @@ describe('invoiceToStripeOrder', () => {
       amountTotal: 5500,
       currency: 'usd',
     });
+  });
+
+  it('captures hosted_invoice_url as receiptUrl on renewal invoices', () => {
+    const withHosted = {
+      ...renewalInvoice,
+      hosted_invoice_url: 'https://invoice.stripe.com/i/acct_1/renewal_456',
+    } as unknown as Stripe.Invoice;
+    expect(invoiceToStripeOrder(withHosted).receiptUrl).toBe(
+      'https://invoice.stripe.com/i/acct_1/renewal_456',
+    );
   });
 });
 

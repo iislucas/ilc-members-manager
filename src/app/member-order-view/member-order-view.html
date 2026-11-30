@@ -25,13 +25,36 @@
       </a>
     </div>
   } @else if (order(); as ord) {
+    <!-- Print-only official receipt masthead -->
+    <header class="print-receipt-header">
+      <div class="print-org">
+        <div class="print-org-name">Zhong Xin Dao / I Liq Chuan Association</div>
+        <div class="print-org-sub">https://app.iliqchuan.com · Official Payment Receipt</div>
+      </div>
+      <div class="print-recipient">
+        @if (user()?.member; as member) {
+          <div><strong>Member:</strong> {{ member.name }}@if (member.memberId) { ({{ member.memberId }})}</div>
+          @if (member.emails?.[0]) {
+            <div><strong>Email:</strong> {{ member.emails[0] }}</div>
+          }
+        }
+        @if (orderNumber()) {
+          <div><strong>Order ID:</strong> {{ orderNumber() }}</div>
+        }
+        <div>
+          <strong>Date of payment:</strong>
+          {{ ord.created || ord.date | date: "yyyy-MM-dd" }}
+        </div>
+      </div>
+    </header>
+
     <!-- Summary Header Card -->
     <section class="summary-card">
       <div class="summary-top">
         <div class="summary-heading">
           <div class="order-ref-label">
             @if (orderNumber()) {
-              Order Ref #{{ orderNumber() }}
+              Order ID {{ orderNumber() }}
             } @else {
               Order Details
             }
@@ -73,40 +96,48 @@
         </div>
 
         <div class="summary-total">
-          <span class="total-label">Total</span>
+          <span class="total-label">Amount Paid</span>
           <span class="total-amount">
             {{ formatAmount(ord.amountTotal, ord.currency) }}
           </span>
         </div>
       </div>
 
-      @if (rawOrderId() || ord.stripeReceiptUrl) {
-        <div class="summary-footer">
-          @if (rawOrderId()) {
-            <div class="raw-ref">
-              <span class="raw-ref-label">Reference ID:</span>
-              <code class="raw-ref-code" [title]="rawOrderId()">{{
-                rawOrderId()
-              }}</code>
-              <button
-                type="button"
-                class="icon-only-button copy-btn"
-                [class.copied]="copiedId()"
-                [title]="copiedId() ? 'Copied!' : 'Copy full order ID'"
-                (click)="copyOrderId()"
-              >
-                @if (copiedId()) {
-                  <app-icon name="check" width="14px" height="14px"></app-icon>
-                } @else {
-                  <app-icon
-                    name="content_copy"
-                    width="14px"
-                    height="14px"
-                  ></app-icon>
-                }
-              </button>
-            </div>
-          }
+      <div class="summary-footer">
+        @if (rawOrderId()) {
+          <div class="raw-ref">
+            <span class="raw-ref-label">Payment Ref:</span>
+            <code class="raw-ref-code" [title]="rawOrderId()">{{
+              rawOrderId()
+            }}</code>
+            <button
+              type="button"
+              class="icon-only-button copy-btn no-print"
+              [class.copied]="copiedId()"
+              [title]="copiedId() ? 'Copied!' : 'Copy full payment reference'"
+              (click)="copyOrderId()"
+            >
+              @if (copiedId()) {
+                <app-icon name="check" width="14px" height="14px"></app-icon>
+              } @else {
+                <app-icon
+                  name="content_copy"
+                  width="14px"
+                  height="14px"
+                ></app-icon>
+              }
+            </button>
+          </div>
+        }
+        <div class="receipt-actions no-print">
+          <button
+            type="button"
+            class="receipt-btn"
+            (click)="printReceipt()"
+          >
+            <app-icon name="download" width="16px" height="16px"></app-icon>
+            <span>Print / Save PDF Receipt</span>
+          </button>
           @if (ord.stripeReceiptUrl) {
             <a
               class="receipt-link"
@@ -119,12 +150,12 @@
             </a>
           }
         </div>
-      }
+      </div>
     </section>
 
     <!-- Related Links Section -->
     @if (relatedLinks().length > 0) {
-      <section class="section-card">
+      <section class="section-card no-print">
         <h2 class="section-heading">Included in this order</h2>
         <p class="section-sub">
           Jump straight to the items, pages, or records unlocked by this order.

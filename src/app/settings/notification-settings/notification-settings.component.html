@@ -467,6 +467,57 @@
               <label for="email-instructor-license">License</label>
             </div>
           </div>
+
+          <div class="pref-row">
+            <div class="pref-info">
+              <span class="pref-title">New Student Selected You (Instructors)</span>
+              <span class="pref-sub">Notifications when a student lists you as their primary instructor.</span>
+            </div>
+            <div class="toggle-control">
+              <input
+                type="checkbox"
+                id="email-student-selected-instructor"
+                [disabled]="digestBusy() || !globalEmailEnabled() || !isCategoryEmailEnabled(EmailCategory.Account)"
+                [checked]="isEmailKindEnabled(TransactionalEmailKey.StudentSelectedInstructor)"
+                (change)="toggleEmailKind(TransactionalEmailKey.StudentSelectedInstructor, $any($event.target).checked)"
+              />
+              <label for="email-student-selected-instructor">Students</label>
+            </div>
+          </div>
+
+          <div class="pref-row">
+            <div class="pref-info">
+              <span class="pref-title">New Student Joined Your School (School Leaders)</span>
+              <span class="pref-sub">Notifications for school owners and managers when a student selects their school.</span>
+            </div>
+            <div class="toggle-control">
+              <input
+                type="checkbox"
+                id="email-student-selected-school"
+                [disabled]="digestBusy() || !globalEmailEnabled() || !isCategoryEmailEnabled(EmailCategory.Account)"
+                [checked]="isEmailKindEnabled(TransactionalEmailKey.StudentSelectedSchool)"
+                (change)="toggleEmailKind(TransactionalEmailKey.StudentSelectedSchool, $any($event.target).checked)"
+              />
+              <label for="email-student-selected-school">School</label>
+            </div>
+          </div>
+
+          <div class="pref-row">
+            <div class="pref-info">
+              <span class="pref-title">Student Membership Activated (Instructors &amp; Schools)</span>
+              <span class="pref-sub">Notifications when one of your listed students activates their membership.</span>
+            </div>
+            <div class="toggle-control">
+              <input
+                type="checkbox"
+                id="email-student-membership-activated"
+                [disabled]="digestBusy() || !globalEmailEnabled() || !isCategoryEmailEnabled(EmailCategory.Account)"
+                [checked]="isEmailKindEnabled(TransactionalEmailKey.StudentMembershipActivated)"
+                (change)="toggleEmailKind(TransactionalEmailKey.StudentMembershipActivated, $any($event.target).checked)"
+              />
+              <label for="email-student-membership-activated">Activations</label>
+            </div>
+          </div>
         </div>
       </div>
     </div>

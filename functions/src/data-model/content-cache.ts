@@ -30,6 +30,12 @@ import {
   gradingPassedBody,
   gradingNotPassedSubject,
   gradingNotPassedBody,
+  studentSelectedInstructorSubject,
+  studentSelectedInstructorBody,
+  studentSelectedSchoolSubject,
+  studentSelectedSchoolBody,
+  studentMembershipActivatedSubject,
+  studentMembershipActivatedBody,
 } from '../email-templates';
 
 // A single cached blog post with only the fields the UI needs.
@@ -205,6 +211,16 @@ export interface EmailTemplates {
   gradingNotPassedSubject: string;
   gradingNotPassedBody: string;
 
+  // --- Instructor & School Roster Notifications ---
+  studentSelectedInstructorSubject: string;
+  studentSelectedInstructorBody: string;
+
+  studentSelectedSchoolSubject: string;
+  studentSelectedSchoolBody: string;
+
+  studentMembershipActivatedSubject: string;
+  studentMembershipActivatedBody: string;
+
   // --- Upcoming Event Digest (Two-Tier Template) ---
   // 1. Overall Email Template (contains subject and body with {eventsList} placeholder)
   eventDigestOverallSubject: string;
@@ -365,6 +381,42 @@ export function initEmailTemplates(): EmailTemplates {
       gradingEventName: '{gradingEventName}',
       notes: '{notes}',
       gradingUrl: '{gradingUrl}',
+      appBase: '{appBase}',
+    }),
+
+    studentSelectedInstructorSubject: studentSelectedInstructorSubject(),
+    studentSelectedInstructorBody: studentSelectedInstructorBody({
+      name: '{name}',
+      studentName: '{studentName}',
+      studentMemberId: '{studentMemberId}',
+      studentEmail: '{studentEmail}',
+      membershipStatus: '{membershipStatus}',
+      studentUrl: '{studentUrl}',
+      appBase: '{appBase}',
+    }),
+
+    studentSelectedSchoolSubject: studentSelectedSchoolSubject(),
+    studentSelectedSchoolBody: studentSelectedSchoolBody({
+      name: '{name}',
+      studentName: '{studentName}',
+      studentMemberId: '{studentMemberId}',
+      studentEmail: '{studentEmail}',
+      membershipStatus: '{membershipStatus}',
+      studentUrl: '{studentUrl}',
+      schoolName: '{schoolName}',
+      schoolUrl: '{schoolUrl}',
+      appBase: '{appBase}',
+    }),
+
+    studentMembershipActivatedSubject: studentMembershipActivatedSubject(),
+    studentMembershipActivatedBody: studentMembershipActivatedBody({
+      name: '{name}',
+      studentName: '{studentName}',
+      studentMemberId: '{studentMemberId}',
+      studentEmail: '{studentEmail}',
+      membershipStatus: '{membershipStatus}',
+      studentUrl: '{studentUrl}',
+      affiliationContext: '{affiliationContext}',
       appBase: '{appBase}',
     }),
 
