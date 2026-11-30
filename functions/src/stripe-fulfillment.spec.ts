@@ -755,6 +755,7 @@ describe('stripe-fulfillment', () => {
       'Student 2, Student 3, Application 1',
     );
     expect(gradingEmails[0][1].replacements?.['amount']).toBe('USD 240.00');
+    expect(gradingEmails[0][1].replacements?.['gradingDate']).toBe(order.created.split('T')[0]);
     expect(gradingEmails[0][1].replacements?.['orderNumber']).toBe(
       orderDisplayNumber(order.created, 'cs_one_email'),
     );
@@ -2144,7 +2145,8 @@ describe('stripe-fulfillment', () => {
             templateKey: TransactionalEmailKey.VodPurchaseConfirmation,
             replacements: expect.objectContaining({
               videoUrl: expect.stringMatching(/\/videos\/ep_1$/),
-              orderNumber: expect.any(String),
+              orderDate: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+              orderNumber: expect.stringMatching(/^\d{8}-\d{4}$/),
               orderUrl: 'https://app.iliqchuan.com/my-orders/order_series_1',
             }),
           }),
@@ -2721,13 +2723,14 @@ describe('stripe-fulfillment', () => {
           templateKey: TransactionalEmailKey.EventRegistrationConfirmation,
           replacements: expect.objectContaining({
             name: 'Guest Practitioner',
+            orderDate: '2026-10-01',
             orderNumber: orderDisplayNumber('2026-10-01T10:00:00Z', 'cs_deposit_1'),
             orderUrl: 'https://app.iliqchuan.com/events/event_cap_1',
             attendanceType: '2-Day Pass [Friday, Saturday] + Prep Curriculum Video',
             specialInstructions: expect.stringContaining(
               'Remaining Balance Due at Door: USD 50.00.',
             ),
-            amount: '35.00',
+            amount: '35.00 USD',
           }),
         }),
       );
@@ -2826,11 +2829,16 @@ describe('stripe-fulfillment', () => {
       const base = 'https://app.iliqchuan.com';
 
       const orderBody = orderConfirmationBody({
+        orderDate: '2026-11-29',
         orderNumber: '20261129-4821',
         orderUrl: `${base}/my-orders/ord_123`,
+        amount: '85.00',
+        currency: 'USD',
         appBase: base,
       });
-      expect(orderBody).toContain('**[20261129-4821](https://app.iliqchuan.com/my-orders/ord_123)**');
+      expect(orderBody).toContain('**Date of payment:** 2026-11-29');
+      expect(orderBody).toContain('**Order ID:** [20261129-4821](https://app.iliqchuan.com/my-orders/ord_123)');
+      expect(orderBody).toContain('**Amount Paid:** 85.00 USD');
       expect(orderBody).toContain('[Order Page](https://app.iliqchuan.com/my-orders/ord_123)');
       expect(orderBody).toContain('https://app.iliqchuan.com/my-orders');
       expect(orderBody).not.toContain('/myProfile');
@@ -2839,10 +2847,16 @@ describe('stripe-fulfillment', () => {
       const renewalBody = subscriptionRenewalBody({
         planName: 'VIDEO : VID-LIBRARY',
         planUrl: `${base}/class-video-library`,
+        renewalDate: '2026-11-29',
+        orderNumber: '20261129-2064',
         orderUrl: `${base}/my-orders/ord_456`,
+        amount: '7.99 USD',
         appBase: base,
       });
       expect(renewalBody).toContain('**[VIDEO : VID-LIBRARY](https://app.iliqchuan.com/class-video-library)**');
+      expect(renewalBody).toContain('**Date of payment:** 2026-11-29');
+      expect(renewalBody).toContain('**Order ID:** [20261129-2064](https://app.iliqchuan.com/my-orders/ord_456)');
+      expect(renewalBody).toContain('**Amount Paid:** 7.99 USD');
       expect(renewalBody).toContain('[Order Page](https://app.iliqchuan.com/my-orders/ord_456)');
       expect(renewalBody).toContain('https://app.iliqchuan.com/my-orders');
       expect(renewalBody).not.toContain('/settings?tab=subscriptions');
@@ -2850,17 +2864,31 @@ describe('stripe-fulfillment', () => {
       const eventBody = eventRegistrationConfirmationBody({
         eventTitle: 'Summer Retreat',
         eventUrl: `${base}/events/evt_123`,
+        orderDate: '2026-11-30',
+        orderNumber: '20261130-0214',
+        orderUrl: `${base}/my-orders/ord_789`,
+        amount: '505.00 USD',
         appBase: base,
       });
       expect(eventBody).toContain('**[Summer Retreat](https://app.iliqchuan.com/events/evt_123)**');
+      expect(eventBody).toContain('**Date of payment:** 2026-11-30');
+      expect(eventBody).toContain('**Order ID:** [20261130-0214](https://app.iliqchuan.com/my-orders/ord_789)');
+      expect(eventBody).toContain('**Amount Paid:** 505.00 USD');
       expect(eventBody).toContain('[Summer Retreat Event Page](https://app.iliqchuan.com/events/evt_123)');
 
       const vodBody = vodPurchaseConfirmationBody({
         videoTitle: '21 Form',
         videoUrl: `${base}/videos/vid_123`,
+        orderDate: '2026-11-29',
+        orderNumber: '20261129-7270',
+        orderUrl: `${base}/my-orders/ord_vod`,
+        amount: '49.00 USD',
         appBase: base,
       });
       expect(vodBody).toContain('**[21 Form](https://app.iliqchuan.com/videos/vid_123)**');
+      expect(vodBody).toContain('**Date of payment:** 2026-11-29');
+      expect(vodBody).toContain('**Order ID:** [20261129-7270](https://app.iliqchuan.com/my-orders/ord_vod)');
+      expect(vodBody).toContain('**Amount Paid:** 49.00 USD');
 
       const giftBody = vodGiftReceivedBody({
         giverName: 'Sam Chin',
@@ -2876,12 +2904,18 @@ describe('stripe-fulfillment', () => {
       const gradingBody = gradingPaymentConfirmationBody({
         gradingLevel: 'Student Level 4',
         gradingUrl: `${base}/gradings/gr_123?from=my-gradings`,
+        gradingDate: '2026-11-30',
+        orderNumber: '20261130-8809',
+        orderUrl: `${base}/my-orders/ord_gr`,
         amount: '100.00 USD',
         appBase: base,
       });
       expect(gradingBody).toContain(
-        'Your ILC HQ grading fee of **100.00 USD** for **[Student Level 4](https://app.iliqchuan.com/gradings/gr_123?from=my-gradings)**',
+        'Your ILC HQ grading fee for **[Student Level 4](https://app.iliqchuan.com/gradings/gr_123?from=my-gradings)**',
       );
+      expect(gradingBody).toContain('**Date of payment:** 2026-11-30');
+      expect(gradingBody).toContain('**Order ID:** [20261130-8809](https://app.iliqchuan.com/my-orders/ord_gr)');
+      expect(gradingBody).toContain('**Amount Paid:** 100.00 USD');
       expect(gradingBody.toLowerCase()).not.toContain('assessment fee');
     });
 
