@@ -44,6 +44,8 @@ export interface OrderEmailParams extends BaseEmailParams {
 export interface EventRegistrationEmailParams extends BaseEmailParams {
   eventTitle?: string;
   eventUrl?: string;
+  orderNumber?: string;
+  orderUrl?: string;
   eventDates?: string;
   eventLocation?: string;
   attendanceType?: string;
@@ -56,6 +58,8 @@ export interface EventRegistrationEmailParams extends BaseEmailParams {
 export interface VodEmailParams extends BaseEmailParams {
   videoTitle?: string;
   videoUrl?: string;
+  orderNumber?: string;
+  orderUrl?: string;
   amount?: string;
   receiptUrl?: string;
 }
@@ -83,6 +87,8 @@ export interface GradingEmailParams extends BaseEmailParams {
   gradingDate?: string;
   amount?: string;
   gradingUrl?: string;
+  orderNumber?: string;
+  orderUrl?: string;
 }
 
 export interface GradingWorkflowEmailParams extends BaseEmailParams {
@@ -98,6 +104,7 @@ export interface GradingWorkflowEmailParams extends BaseEmailParams {
 export interface SubscriptionRenewalEmailParams extends BaseEmailParams {
   planName?: string;
   planUrl?: string;
+  orderNumber?: string;
   orderUrl?: string;
   amount?: string;
   renewalDate?: string;
@@ -269,6 +276,8 @@ export function eventRegistrationConfirmationBody(params?: EventRegistrationEmai
   const name = params?.name || '{name}';
   const eventTitle = params?.eventTitle || '{eventTitle}';
   const eventUrl = params?.eventUrl || '{eventUrl}';
+  const orderNumber = params?.orderNumber || '{orderNumber}';
+  const orderUrl = params?.orderUrl || '{orderUrl}';
   const eventDates = params?.eventDates || '{eventDates}';
   const eventLocation = params?.eventLocation || '{eventLocation}';
   const attendanceType = params?.attendanceType || '{attendanceType}';
@@ -286,6 +295,7 @@ export function eventRegistrationConfirmationBody(params?: EventRegistrationEmai
 
 You are confirmed for **[${eventTitle}](${eventUrl})**!
 
+**Order / Reference:** [${orderNumber}](${orderUrl})
 **Dates:** ${eventDates}
 **Location:** ${eventLocation} (${attendanceType})
 **Online Joining Link:** ${onlineJoiningLink}
@@ -293,7 +303,7 @@ You are confirmed for **[${eventTitle}](${eventUrl})**!
 **Instructions:**
 ${specialInstructions}
 
-You can view full details on the [${eventTitle} Event Page](${eventUrl}) or browse upcoming workshops on the [Events Calendar](${appBase}/events).
+You can view full details on the [${eventTitle} Event Page](${eventUrl}), view your receipt on your [Order Page](${orderUrl}), or browse upcoming workshops on the [Events Calendar](${appBase}/events).
 
 ${footer}`;
 }
@@ -309,6 +319,8 @@ export function vodPurchaseConfirmationBody(params?: VodEmailParams): string {
   const name = params?.name || '{name}';
   const videoTitle = params?.videoTitle || '{videoTitle}';
   const videoUrl = params?.videoUrl || '{videoUrl}';
+  const orderNumber = params?.orderNumber || '{orderNumber}';
+  const orderUrl = params?.orderUrl || '{orderUrl}';
   const amount = params?.amount || '{amount}';
   const appBase = params?.appBase || '{appBase}';
   const footer = renderEmailFooter({
@@ -320,12 +332,12 @@ export function vodPurchaseConfirmationBody(params?: VodEmailParams): string {
 
   return `Hi ${name},
 
-Thank you for purchasing **[${videoTitle}](${videoUrl})** (${amount}).
+Thank you for purchasing **[${videoTitle}](${videoUrl})** (${amount}, Order **[${orderNumber}](${orderUrl})**).
 
 You have instant access to watch this video in your account:
 [Watch ${videoTitle}](${videoUrl})
 
-If you are not signed in yet, sign in at [app.iliqchuan.com](${appBase}/login) using the email address you entered at checkout. You can find all of your videos anytime under [My Videos](${appBase}/videos?tab=my-videos).
+If you are not signed in yet, sign in at [app.iliqchuan.com](${appBase}/login) using the email address you entered at checkout. You can find all of your videos anytime under [My Videos](${appBase}/videos?tab=my-videos) or view your receipt on your [Order Page](${orderUrl}).
 
 ${footer}`;
 }
@@ -409,6 +421,8 @@ export function gradingPaymentConfirmationBody(params?: GradingEmailParams): str
   const gradingEventName = params?.gradingEventName || '{gradingEventName}';
   const amount = params?.amount || '{amount}';
   const gradingUrl = params?.gradingUrl || '{gradingUrl}';
+  const orderNumber = params?.orderNumber || '{orderNumber}';
+  const orderUrl = params?.orderUrl || '{orderUrl}';
   const appBase = params?.appBase || '{appBase}';
   const footer = renderEmailFooter({
     reason: 'You received this email because an ILC HQ grading fee was paid.',
@@ -419,9 +433,9 @@ export function gradingPaymentConfirmationBody(params?: GradingEmailParams): str
 
   return `Hi ${name},
 
-Your ILC HQ grading fee of **${amount}** for **[${gradingLevel}](${gradingUrl})** (${gradingEventName}) has been received.
+Your ILC HQ grading fee of **${amount}** for **[${gradingLevel}](${gradingUrl})** (${gradingEventName}, Order **[${orderNumber}](${orderUrl})**) has been received.
 
-You can review your grading details and requirements on your [Grading Page](${gradingUrl}) or view all your gradings in [My Gradings](${appBase}/my-gradings).
+You can review your grading details and requirements on your [Grading Page](${gradingUrl}), view your receipt on your [Order Page](${orderUrl}), or view all your gradings in [My Gradings](${appBase}/my-gradings).
 
 ${footer}`;
 }
@@ -437,6 +451,7 @@ export function subscriptionRenewalBody(params?: SubscriptionRenewalEmailParams)
   const name = params?.name || '{name}';
   const planName = params?.planName || '{planName}';
   const planUrl = params?.planUrl || '{planUrl}';
+  const orderNumber = params?.orderNumber || '{orderNumber}';
   const orderUrl = params?.orderUrl || '{orderUrl}';
   const amount = params?.amount || '{amount}';
   const renewalDate = params?.renewalDate || '{renewalDate}';
@@ -451,7 +466,7 @@ export function subscriptionRenewalBody(params?: SubscriptionRenewalEmailParams)
 
   return `Hi ${name},
 
-Your subscription for **[${planName}](${planUrl})** renewed successfully on ${renewalDate}.
+Your subscription for **[${planName}](${planUrl})** renewed successfully on ${renewalDate} (Order **[${orderNumber}](${orderUrl})**).
 
 **Amount Paid:** ${amount}
 **Next Scheduled Renewal:** ${nextRenewalDate}

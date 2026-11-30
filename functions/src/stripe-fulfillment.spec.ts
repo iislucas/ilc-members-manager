@@ -738,11 +738,12 @@ describe('stripe-fulfillment', () => {
   it('sends ONE confirmation email for an order that bought several levels', async () => {
     vi.mocked(sendTransactionalEmail).mockClear();
     mockMemberGradings([]);
+    const order = multiLevelOrder(['Student 2', 'Student 3', 'Application 1'], 'cs_one_email');
 
     await fulfillStripeOrder(
       mockDb,
       gradingMember,
-      multiLevelOrder(['Student 2', 'Student 3', 'Application 1'], 'cs_one_email'),
+      order,
       'order_doc_one_email',
     );
 
@@ -754,6 +755,12 @@ describe('stripe-fulfillment', () => {
       'Student 2, Student 3, Application 1',
     );
     expect(gradingEmails[0][1].replacements?.['amount']).toBe('USD 240.00');
+    expect(gradingEmails[0][1].replacements?.['orderNumber']).toBe(
+      orderDisplayNumber(order.created, 'cs_one_email'),
+    );
+    expect(gradingEmails[0][1].replacements?.['orderUrl']).toBe(
+      'https://app.iliqchuan.com/my-orders/order_doc_one_email',
+    );
   });
 
   it('sends nothing more when an already-processed order is re-processed', async () => {
@@ -2137,6 +2144,8 @@ describe('stripe-fulfillment', () => {
             templateKey: TransactionalEmailKey.VodPurchaseConfirmation,
             replacements: expect.objectContaining({
               videoUrl: expect.stringMatching(/\/videos\/ep_1$/),
+              orderNumber: expect.any(String),
+              orderUrl: 'https://app.iliqchuan.com/my-orders/order_series_1',
             }),
           }),
         );
@@ -2712,6 +2721,8 @@ describe('stripe-fulfillment', () => {
           templateKey: TransactionalEmailKey.EventRegistrationConfirmation,
           replacements: expect.objectContaining({
             name: 'Guest Practitioner',
+            orderNumber: orderDisplayNumber('2026-10-01T10:00:00Z', 'cs_deposit_1'),
+            orderUrl: 'https://app.iliqchuan.com/events/event_cap_1',
             attendanceType: '2-Day Pass [Friday, Saturday] + Prep Curriculum Video',
             specialInstructions: expect.stringContaining(
               'Remaining Balance Due at Door: USD 50.00.',
@@ -2960,6 +2971,7 @@ describe('stripe-fulfillment', () => {
           replacements: expect.objectContaining({
             planName: 'VIDEO : VID-LIBRARY',
             planUrl: 'https://app.iliqchuan.com/class-video-library',
+            orderNumber: orderDisplayNumber('2026-11-20T16:55:20.000Z', 'in_live_9999'),
             orderUrl: 'https://app.iliqchuan.com/my-orders/firestore_renewal_1',
             amount: '7.99 USD',
             renewalDate: '2026-11-20',

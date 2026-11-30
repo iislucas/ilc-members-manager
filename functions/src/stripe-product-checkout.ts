@@ -1667,6 +1667,8 @@ export const registerEventInPerson = onCall<
           name: name || 'ILC Attendee',
           eventTitle,
           eventUrl,
+          orderNumber: registrationId,
+          orderUrl: eventUrl,
           eventDates: dates,
           eventLocation: linkedEvent?.location || (hasOnline ? 'Online' : 'TBD'),
           attendanceType: `${packageSummary} (Pay at Door)`,
