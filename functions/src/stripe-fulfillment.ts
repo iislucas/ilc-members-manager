@@ -569,6 +569,7 @@ async function sendGradingConfirmationEmail(
   member: Member,
   fulfilled: GradingFulfillment[],
   orderDocId?: string,
+  orderNumber?: string,
 ): Promise<void> {
   const recipientEmail = member.emails?.[0];
   if (!recipientEmail || fulfilled.length === 0) return;
@@ -579,6 +580,7 @@ async function sendGradingConfirmationEmail(
       : orderDocId
         ? `${appBase}/my-gradings?orderId=${encodeURIComponent(orderDocId)}`
         : `${appBase}/my-gradings`;
+  const orderUrl = orderDocId ? `${appBase}/my-orders/${orderDocId}` : `${appBase}/my-orders`;
   try {
     await sendTransactionalEmail(db, {
       to: recipientEmail,
@@ -592,6 +594,8 @@ async function sendGradingConfirmationEmail(
         gradingDate: new Date().toISOString().split('T')[0],
         amount: formatTotalAmount(fulfilled.map((f) => f.lineItem)),
         gradingUrl,
+        orderNumber: orderNumber || orderDocId || '',
+        orderUrl,
         appBase,
       },
     });
@@ -1585,6 +1589,12 @@ export async function fulfillEventRegistration(
                 : baseInstructions;
             const appBase = environment.links?.appBase || 'https://app.iliqchuan.com';
             const eventUrl = eventDocId ? `${appBase}/events/${eventDocId}` : `${appBase}/events`;
+            const displayOrderNumber =
+              orderDisplayNumber(
+                order.created || '',
+                order.invoiceId || order.stripeObjectId || orderDocId,
+              ) || orderDocId;
+            const orderUrl = memberDocId ? `${appBase}/my-orders/${orderDocId}` : eventUrl;
             await sendTransactionalEmail(db, {
               to: email,
               memberDocId: memberDocId || undefined,
@@ -1593,6 +1603,8 @@ export async function fulfillEventRegistration(
                 name: name || (memberDocId ? 'ILC Member' : 'ILC Attendee'),
                 eventTitle: eventTitle || 'ILC Workshop',
                 eventUrl,
+                orderNumber: displayOrderNumber,
+                orderUrl,
                 eventDates: dates,
                 eventLocation: event.location || (hasOnline ? 'Online' : 'TBD'),
                 attendanceType: isUpgrade ? `${packageSummary} (Upgraded)` : packageSummary,
@@ -2359,6 +2371,14 @@ export async function fulfillStripeOrder(
     };
   }
 
+  const appBase = environment.links?.appBase || 'https://app.iliqchuan.com';
+  const displayOrderNumber =
+    orderDisplayNumber(
+      order.created || orderDate,
+      order.invoiceId || order.stripeObjectId || orderDocId,
+    ) || orderDocId;
+  const orderUrl = `${appBase}/my-orders/${orderDocId}`;
+
   // One alert and one confirmation email per order, however many gradings it
   // bought. Re-processing an order fulfills nothing new, so sends nothing.
   await reportGradingPaymentProblems(
@@ -2372,6 +2392,7 @@ export async function fulfillStripeOrder(
     member,
     gradingResults.filter((r) => r.created && !r.problem),
     orderDocId,
+    displayOrderNumber,
   );
 
   await memberRef.update(memberUpdates);
@@ -2399,7 +2420,6 @@ export async function fulfillStripeOrder(
 
   if (recipientEmail && !isEvent && !isGrading) {
     try {
-      const appBase = environment.links?.appBase || 'https://app.iliqchuan.com';
       const currency = (order.currency || 'usd').toUpperCase();
       const itemLinkContext = {
         schoolId: fulfilledSchoolInfo?.schoolId || order.metadata?.['schoolId'] || '',
@@ -2414,12 +2434,6 @@ export async function fulfillStripeOrder(
         itemLinkContext,
       );
       const totalAmount = order.amountTotal ? (order.amountTotal / 100).toFixed(2) : '0.00';
-      const displayOrderNumber =
-        orderDisplayNumber(
-          order.created || orderDate,
-          order.invoiceId || order.stripeObjectId || orderDocId,
-        ) || orderDocId;
-      const orderUrl = `${appBase}/my-orders/${orderDocId}`;
 
       if (order.stripeOrderType === StripeOrderType.Renewal) {
         const planName = cleanSubscriptionPlanName(order.lineItems[0]?.description);
@@ -2439,6 +2453,7 @@ export async function fulfillStripeOrder(
             name: member.name || order.customerName || 'ILC Member',
             planName,
             planUrl,
+            orderNumber: displayOrderNumber,
             orderUrl,
             amount: `${totalAmount} ${currency}`,
             renewalDate: orderDate || new Date().toISOString().split('T')[0],
@@ -2474,6 +2489,8 @@ export async function fulfillStripeOrder(
             name: member.name || order.customerName || 'ILC Member',
             videoTitle: displayTitle,
             videoUrl: videoId ? `${appBase}/videos/${videoId}` : `${appBase}/videos?tab=my-videos`,
+            orderNumber: displayOrderNumber,
+            orderUrl,
             amount: `${totalAmount} ${currency}`,
             receiptUrl: order.receiptUrl || '',
             appBase,
