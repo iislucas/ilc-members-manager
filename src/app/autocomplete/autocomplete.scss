@@ -21,6 +21,8 @@
 .results-list {
   @extend .menu-style;
   position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
   list-style-type: none;
   margin: 0;
   padding: 0;
