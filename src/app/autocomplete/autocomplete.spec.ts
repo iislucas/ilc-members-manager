@@ -149,4 +149,31 @@ describe('AutocompleteComponent', () => {
     // Menu might be undefined if not in DOM, but method shouldn't throw
     expect(() => component.onWindowResize()).not.toThrow();
   });
+
+  it('pins the current exact match first when focusing a pre-filled input, and keeps ranked results while typing', async () => {
+    const items = [
+      { id: '56', name: 'Cheryl' },
+      { id: '1', name: 'Sam Chin' },
+      { id: '14', name: 'David' },
+    ];
+    fixture.componentRef.setInput('searchableSet', {
+      idField: 'id',
+      search: (term: string) => {
+        if (term === '1') return [items[1]];
+        return items;
+      },
+      uniqueEntries: () => items,
+      entries: () => items,
+    });
+    fixture.componentRef.setInput('initSearchTerm', '1');
+    await fixture.whenStable();
+
+    // Focusing a pre-filled exact match expands the list with the current match pinned at index 0
+    component.onFocus();
+    expect(component.filteredItems().map((x: any) => x.id)).toEqual(['1', '56', '14']);
+
+    // Once the user actively types "1", keep the ranked search results directly
+    component.onSearchTermChange({ target: { value: '1' } } as unknown as Event);
+    expect(component.filteredItems().map((x: any) => x.id)).toEqual(['1']);
+  });
 });

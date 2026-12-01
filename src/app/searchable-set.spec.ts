@@ -379,5 +379,104 @@ describe('SearchableSet', () => {
       expect(searchableSet.get('2')?.name).toBe('Bob');
     });
   });
+
+  describe('structured ID and email priority ranking', () => {
+    it('lists exact instructor ID first, then prefix/substring IDs, then fuzzy/related hits when prioritizeDigitsAsId is enabled', () => {
+      interface InstructorItem {
+        instructorId: string;
+        name: string;
+        publicPhone?: string;
+      }
+      const instSet = new SearchableSet<'instructorId', InstructorItem>(
+        ['instructorId', 'name', 'publicPhone'],
+        'instructorId',
+        [
+          { instructorId: '121', name: 'Chris Newell' },
+          { instructorId: '14', name: 'David May' },
+          { instructorId: '21', name: 'Other Instructor' },
+          { instructorId: '1', name: 'Sam Chin' },
+          { instructorId: '183', name: 'Rene Aschenbrenner' },
+          { instructorId: '184', name: 'Nearby Edit Distance', publicPhone: '183' },
+        ],
+      );
+
+      // Typing "1": exact match "1" MUST come first, then prefix ("14", "121", "183", "184"), then substring ("21")
+      const res1 = instSet.search('1', { prioritizeDigitsAsId: true });
+      expect(res1[0].instructorId).toBe('1');
+      expect(res1.slice(1, 5).map((r) => r.instructorId)).toEqual(['14', '121', '183', '184']);
+      expect(res1[5].instructorId).toBe('21');
+
+      // Typing "183": exact match "183" comes first, followed by fuzzy / related match ("184" with phone "183")
+      const res183 = instSet.search('183', { prioritizeDigitsAsId: true });
+      expect(res183[0].instructorId).toBe('183');
+      expect(res183.map((r) => r.instructorId)).toContain('184');
+    });
+
+    it('ranks exact ID first even when strictDigits is enabled', () => {
+      const instSet = new SearchableSet<'instructorId', { instructorId: string; name: string }>(
+        ['instructorId', 'name'],
+        'instructorId',
+        [
+          { instructorId: '121', name: 'Chris' },
+          { instructorId: '21', name: 'Bob' },
+          { instructorId: '1', name: 'Sam Chin' },
+          { instructorId: '14', name: 'David' },
+        ],
+      );
+      const res = instSet.search('1', { strictDigits: true });
+      expect(res.map((r) => r.instructorId)).toEqual(['1', '14', '121', '21']);
+    });
+
+    it('prioritizes exact then prefix Member ID matches ahead of fuzzy matches', () => {
+      interface MemberItem {
+        docId: string;
+        memberId: string;
+        name: string;
+        emails: string[];
+      }
+      const memberSet = new SearchableSet<'docId', MemberItem>(
+        ['memberId', 'name', 'emails'],
+        'docId',
+        [
+          { docId: 'd1', memberId: 'FR190', name: 'Alice Prefix', emails: ['alice@example.com'] },
+          { docId: 'd2', memberId: 'FR18', name: 'Fuzzy FR18', emails: ['bob@example.com'] },
+          { docId: 'd3', memberId: 'FR19', name: 'Julien Ducatel', emails: ['julien@example.com'] },
+          { docId: 'd4', memberId: 'FR191', name: 'Claire Prefix', emails: ['claire@example.com'] },
+        ],
+      );
+
+      const res = memberSet.search('fr19');
+      expect(res[0].memberId).toBe('FR19');
+      expect(res.slice(1, 3).map((r) => r.memberId)).toEqual(['FR190', 'FR191']);
+    });
+
+    it('prioritizes exact then prefix then substring email matches ahead of domain fuzzy matches', () => {
+      interface MemberItem {
+        docId: string;
+        memberId: string;
+        name: string;
+        emails: string[];
+        publicEmail?: string;
+      }
+      const memberSet = new SearchableSet<'docId', MemberItem>(
+        ['memberId', 'name', 'emails', 'publicEmail'],
+        'docId',
+        [
+          { docId: 'd1', memberId: 'AT1', name: 'Other GMX User', emails: ['someone@gmx.at'] },
+          { docId: 'd2', memberId: 'AT2', name: 'Prefix Match', emails: ['yo_ray@gmx.at.backup'] },
+          { docId: 'd3', memberId: 'AT9', name: 'Rene Aschenbrenner', emails: ['yo_ray@gmx.at'] },
+          { docId: 'd4', memberId: 'US1', name: 'Public Email Match', emails: ['private@example.com'], publicEmail: 'info+yo_ray@gmx.at' },
+        ],
+      );
+
+      const res = memberSet.search('yo_ray@gmx.at');
+      expect(res[0].memberId).toBe('AT9');
+      expect(res[1].memberId).toBe('AT2');
+      expect(res[2].memberId).toBe('US1');
+      // Fuzzy domain hit ('someone@gmx.at') still appears after the strong email matches
+      expect(res.map((r) => r.memberId)).toContain('AT1');
+      expect(res.findIndex((r) => r.memberId === 'AT1')).toBeGreaterThan(2);
+    });
+  });
 });
 

@@ -11,7 +11,7 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { StudentLevel, ApplicationLevel } from '../../../functions/src/data-model/curriculum';
 import { Member, MembershipType } from '../../../functions/src/data-model/members';
-import { SearchableSet } from '../searchable-set';
+import { SearchableSet, structuredSearchMatchTier } from '../searchable-set';
 import { getAllMemberTags } from '../member-tags';
 
 import { MemberRowHeaderComponent } from '../member-row-header/member-row-header';
@@ -247,7 +247,12 @@ export class MemberListComponent {
   private static readonly INACTIVE_TYPES: string[] = [MembershipType.Inactive, MembershipType.Deceased];
   showInactiveMembers = linkedSignal(() => !this.hideInactive());
 
-  private allSearchResults = computed(() => this.memberSet().search(this.searchTerm()));
+  private allSearchResults = computed(() =>
+    this.memberSet().search(this.searchTerm(), {
+      prioritizeDigitsAsId: true,
+      interpretQuotesAsStrict: true,
+    }),
+  );
 
   /** Members after applying the optional tag filter. */
   private tagFilteredResults = computed(() => {
@@ -279,7 +284,25 @@ export class MemberListComponent {
     const all = this.activeSearchResults();
     const field = this.sortField();
     const dir = this.sortDirection();
-    const sorted = [...all].sort((a, b) => compareMembersByField(a, b, field, dir));
+    const term = this.searchTerm().trim();
+    const tierConfig = term
+      ? {
+          digitIdFields: ['instructorId'],
+          memberIdFields: ['memberId'],
+          emailFields: ['emails', 'publicEmail'],
+          matchDigits: true,
+        }
+      : null;
+    const sorted = [...all].sort((a, b) => {
+      if (tierConfig) {
+        const tierA = structuredSearchMatchTier(a as unknown as Record<string, unknown>, term, tierConfig);
+        const tierB = structuredSearchMatchTier(b as unknown as Record<string, unknown>, term, tierConfig);
+        if (tierA !== null && tierB !== null && tierA !== tierB) {
+          return tierA - tierB;
+        }
+      }
+      return compareMembersByField(a, b, field, dir);
+    });
     return sorted.slice(0, this.limit());
   });
   totalMembers = computed(

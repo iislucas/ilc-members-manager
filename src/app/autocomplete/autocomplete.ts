@@ -125,13 +125,34 @@ export class AutocompleteComponent<ID extends string, T extends { [key in ID]: s
   }
 
   filteredItems = computed(() => {
-    const items = this.searchableSet().search(this.searchTerm(), this.searchOptions());
-    return items.length === 1 && items[0][this.idField()].toLowerCase() === this.searchTerm().toLowerCase() ?
-      this.searchableSet().uniqueEntries() : items;
+    const term = this.searchTerm();
+    const items = this.searchableSet().search(term, this.searchOptions());
+    const trimmed = term.trim().toLowerCase();
+    // When focusing a pre-filled input before the user starts typing, expand a
+    // single exact match to the full browseable list with the current match
+    // pinned first so it's easy to replace without backspacing.
+    if (
+      !this.hasTypedSinceFocus() &&
+      trimmed &&
+      items.length === 1 &&
+      items[0][this.idField()].toLowerCase() === trimmed
+    ) {
+      const firstId = items[0][this.idField()];
+      return [
+        items[0],
+        ...this.searchableSet()
+          .uniqueEntries()
+          .filter((e) => e[this.idField()] !== firstId),
+      ];
+    }
+    return items;
   });
+
+  hasTypedSinceFocus = signal(false);
 
   onSearchTermChange(event: Event) {
     const updatedText = (event.target as HTMLInputElement).value;
+    this.hasTypedSinceFocus.set(true);
     this.textUpdated.emit(updatedText);
     this.searchTerm.set(updatedText);
     this.highlightedIndex.set(-1);
@@ -180,10 +201,12 @@ export class AutocompleteComponent<ID extends string, T extends { [key in ID]: s
     this.searchTerm.set(newText);
     this.textUpdated.emit(newText);
     this.showResults.set(false);
+    this.hasTypedSinceFocus.set(false);
     this.highlightedIndex.set(-1);
   }
 
   onFocus() {
+    this.hasTypedSinceFocus.set(false);
     this.showResults.set(true);
     requestAnimationFrame(() => {
       const el = this.menu()?.nativeElement;
@@ -202,6 +225,9 @@ export class AutocompleteComponent<ID extends string, T extends { [key in ID]: s
   }
 
   onBlur() {
-    setTimeout(() => this.showResults.set(false), 200);
+    setTimeout(() => {
+      this.showResults.set(false);
+      this.hasTypedSinceFocus.set(false);
+    }, 200);
   }
 }
