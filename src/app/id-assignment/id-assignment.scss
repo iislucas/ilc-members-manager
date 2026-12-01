@@ -12,10 +12,7 @@
 }
 
 .menu {
-  @extend .menu-style;
-  position: absolute;
-  top: calc(100% + 5px);
-  left: 0;
+  @include dropdown-below(left, 5px);
 }
 
 .row {

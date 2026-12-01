@@ -15,7 +15,7 @@ main {
   max-width: $max-main-width;
   width: 100%;
   margin: 0 auto;
-  padding: 0 1em;
+  padding: 0 1em 2em;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
@@ -26,7 +26,9 @@ main {
   overflow-x: clip;
 
   @media (max-width: 768px), (orientation: landscape) and (max-height: 500px) {
-    padding: 0 0.5em;
+    // Extra bottom scroll space so dropdown menus near the bottom of a form
+    // can scroll cleanly into view above mobile on-screen keyboards.
+    padding: 0 0.5em 14em;
   }
 
   h1 {

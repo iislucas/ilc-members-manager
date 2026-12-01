@@ -126,11 +126,7 @@ app-event-item {
 }
 
 .options-menu {
-  @extend .menu-style;
-  position: absolute;
-  top: calc(100% + 5px);
-  right: 0;
-  z-index: 100;
+  @include dropdown-below(right, 5px);
 
   a.menu-item {
     text-decoration: none;

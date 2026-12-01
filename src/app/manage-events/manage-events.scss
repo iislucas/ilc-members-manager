@@ -124,10 +124,7 @@
 }
 
 .menu {
-  @extend .menu-style;
-  position: absolute;
-  top: 100%;
-  right: 0;
+  @include dropdown-below(right, 0px);
   min-width: 180px;
 }
 

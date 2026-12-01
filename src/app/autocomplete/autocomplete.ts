@@ -50,6 +50,7 @@ export class AutocompleteComponent<ID extends string, T extends { [key in ID]: s
   highlightedIndex = signal(-1);
 
   private menu = viewChild<ElementRef<HTMLUListElement>>('menu');
+  private inputEl = viewChild<ElementRef<HTMLInputElement>>('inputEl');
 
   constructor() {
     // Re-fit the menu to the visible area whenever it opens or its contents
@@ -71,6 +72,21 @@ export class AutocompleteComponent<ID extends string, T extends { [key in ID]: s
       if (el) {
         this.fitMenuToViewport(el);
       }
+    }
+  }
+
+  private scrollInputIntoViewOnMobile(menuEl: HTMLUListElement) {
+    const input = this.inputEl()?.nativeElement;
+    if (!input || typeof input.scrollIntoView !== 'function') return;
+
+    const vw = document.documentElement.clientWidth || window.innerWidth;
+    const visibleHeight = window.visualViewport?.height ?? window.innerHeight;
+    const isCompactViewport = vw <= 768 || visibleHeight < 520;
+    if (!isCompactViewport) return;
+
+    const menuRect = menuEl.getBoundingClientRect();
+    if (menuRect.bottom > visibleHeight - 12) {
+      input.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
   }
 
@@ -212,6 +228,7 @@ export class AutocompleteComponent<ID extends string, T extends { [key in ID]: s
       const el = this.menu()?.nativeElement;
       if (el) {
         this.fitMenuToViewport(el);
+        this.scrollInputIntoViewOnMobile(el);
       }
     });
   }
