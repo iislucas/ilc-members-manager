@@ -1207,6 +1207,23 @@ a.selectable-card {
   justify-content: start;
 }
 
+// Positions a dropdown menu cleanly below its `position: relative` trigger
+// so it can never accidentally overlap the input or button above it.
+@mixin dropdown-below($align: left, $gap: 4px, $z-index: 100) {
+  @extend .menu-style;
+  position: absolute;
+  top: calc(100% + #{$gap});
+  @if $align == right {
+    right: 0;
+  } @else if $align == stretch {
+    left: 0;
+    right: 0;
+  } @else {
+    left: 0;
+  }
+  z-index: $z-index;
+}
+
 .menu-item {
   color: $text-primary;
   padding: 0.5em;

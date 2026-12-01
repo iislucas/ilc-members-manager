@@ -176,4 +176,93 @@ describe('AutocompleteComponent', () => {
     component.onSearchTermChange({ target: { value: '1' } } as unknown as Event);
     expect(component.filteredItems().map((x: any) => x.id)).toEqual(['1']);
   });
+
+  it('scrolls the input into view on compact viewports when the dropdown extends past the fold', async () => {
+    const items = [{ id: '1', name: 'Sam Chin' }];
+    fixture.componentRef.setInput('searchableSet', {
+      idField: 'id',
+      search: () => items,
+      uniqueEntries: () => items,
+      entries: () => items,
+    });
+    component.showResults.set(true);
+    await fixture.whenStable();
+
+    const inputEl = fixture.nativeElement.querySelector('input') as HTMLInputElement;
+    const menuEl = fixture.nativeElement.querySelector('ul.results-list') as HTMLUListElement;
+    const scrollSpy = vi.fn();
+    inputEl.scrollIntoView = scrollSpy;
+
+    vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(390);
+    vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(700);
+    vi.spyOn(menuEl, 'getBoundingClientRect').mockReturnValue({
+      left: 16,
+      right: 320,
+      top: 520,
+      bottom: 720,
+      width: 304,
+      height: 200,
+      x: 16,
+      y: 520,
+      toJSON: () => {},
+    });
+
+    (component as any).scrollInputIntoViewOnMobile(menuEl);
+
+    expect(scrollSpy).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' });
+  });
+
+  it('does not scroll on wide desktop viewports or when the dropdown already fits in view', async () => {
+    const items = [{ id: '1', name: 'Sam Chin' }];
+    fixture.componentRef.setInput('searchableSet', {
+      idField: 'id',
+      search: () => items,
+      uniqueEntries: () => items,
+      entries: () => items,
+    });
+    component.showResults.set(true);
+    await fixture.whenStable();
+
+    const inputEl = fixture.nativeElement.querySelector('input') as HTMLInputElement;
+    const menuEl = fixture.nativeElement.querySelector('ul.results-list') as HTMLUListElement;
+    const scrollSpy = vi.fn();
+    inputEl.scrollIntoView = scrollSpy;
+
+    // Wide desktop viewport with ample height: should not scroll even if menu is below fold
+    vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(1280);
+    vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(900);
+    const rectSpy = vi.spyOn(menuEl, 'getBoundingClientRect').mockReturnValue({
+      left: 16,
+      right: 320,
+      top: 760,
+      bottom: 960,
+      width: 304,
+      height: 200,
+      x: 16,
+      y: 760,
+      toJSON: () => {},
+    });
+
+    (component as any).scrollInputIntoViewOnMobile(menuEl);
+    expect(scrollSpy).not.toHaveBeenCalled();
+
+    // Compact mobile viewport, but dropdown fits comfortably inside visible viewport
+    vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(390);
+    vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(700);
+    rectSpy.mockReturnValue({
+      left: 16,
+      right: 320,
+      top: 120,
+      bottom: 320,
+      width: 304,
+      height: 200,
+      x: 16,
+      y: 120,
+      toJSON: () => {},
+    });
+
+    (component as any).scrollInputIntoViewOnMobile(menuEl);
+    expect(scrollSpy).not.toHaveBeenCalled();
+  });
 });
+

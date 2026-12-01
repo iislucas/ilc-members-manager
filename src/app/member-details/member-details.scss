@@ -17,12 +17,8 @@ app-member-row-header {
 }
 
 .header-actions-menu {
-  @extend .menu-style;
-  position: absolute;
-  top: calc(100% + 5px);
-  right: 0;
+  @include dropdown-below(right, 5px);
   min-width: 19em;
-  z-index: 100;
 
   .menu-item {
     background: none;
@@ -115,12 +111,8 @@ app-member-row-header {
 }
 
 .email-menu {
-  @extend .menu-style;
-  position: absolute;
-  top: calc(100% + 5px);
-  right: 0;
+  @include dropdown-below(right, 5px);
   min-width: 18em;
-  z-index: 100;
 }
 
 .email-note {

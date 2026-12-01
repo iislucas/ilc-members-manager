@@ -116,10 +116,7 @@
     flex-shrink: 0;
 
     .menu {
-      @extend .menu-style;
-      position: absolute;
-      top: calc(100% + 5px);
-      right: 0;
+      @include dropdown-below(right, 5px);
       min-width: 220px;
       max-height: 360px;
       overflow-y: auto;

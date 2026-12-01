@@ -32,10 +32,7 @@
 }
 
 .status-dropdown {
-  @extend .menu-style;
-  position: absolute;
-  top: calc(100% + 5px);
-  z-index: 100;
+  @include dropdown-below(right, 5px);
 }
 .milkdown-editor-container {
   border: 1px solid #ddd;

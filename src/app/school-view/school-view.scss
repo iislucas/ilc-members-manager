@@ -83,10 +83,7 @@
 }
 
 .profile-actions-menu {
-  @extend .menu-style;
-  position: absolute;
-  top: calc(100% + 4px);
-  right: 0;
+  @include dropdown-below(right, 4px);
   min-width: 12.5em;
 }
 

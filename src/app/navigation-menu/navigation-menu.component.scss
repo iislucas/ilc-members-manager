@@ -2,10 +2,7 @@
 @use "../../styles" as *;
 
 .menu {
-  @extend .menu-style;
-  position: absolute;
-  top: calc(100% + 5px); /* Position below the button with a 5px gap */
-  left: 0;
+  @include dropdown-below(left, 5px);
   min-width: 210px;
   padding: 0.4em 0;
 }
