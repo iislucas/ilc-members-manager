@@ -2,6 +2,8 @@
   <div class="pill-tabs">
     <button class="pill-tab" data-label="Admins" [class.active]="activeTab() === 'admins'"
       (click)="setActiveTab('admins')">Admins</button>
+    <button class="pill-tab" data-label="Features" [class.active]="activeTab() === 'features'"
+      (click)="setActiveTab('features')">Features</button>
     <button class="pill-tab" data-label="Counters" [class.active]="activeTab() === 'counters'"
       (click)="setActiveTab('counters')">Counters</button>
     <button class="pill-tab" data-label="Country Codes" [class.active]="activeTab() === 'country-codes'" (click)="setActiveTab('country-codes')">Country Codes</button>
@@ -22,6 +24,12 @@
   @if (activeTab() === 'admins') {
   <div class="tab-content">
     <app-admins-settings></app-admins-settings>
+  </div>
+  }
+
+  @if (activeTab() === 'features') {
+  <div class="tab-content">
+    <app-feature-flags-settings></app-feature-flags-settings>
   </div>
   }
 

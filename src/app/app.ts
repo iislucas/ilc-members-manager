@@ -11,6 +11,7 @@ import { AppPathPatterns, Views, PUBLIC_VIEWS } from './app.config';
 import { FindAnInstructorComponent } from './find-an-instructor/find-an-instructor';
 import { InstructorViewComponent } from './instructor-view/instructor-view';
 import { FindInstructorsService } from './find-instructors.service';
+import { FeatureFlagsService } from './feature-flags.service';
 import { SchoolListComponent } from './school-list/school-list';
 import { SchoolEditComponent } from './school-edit/school-edit';
 import { DataManagerService, DataServiceState } from './data-manager.service';
@@ -211,6 +212,7 @@ export class App {
   public firebaseService = inject(FirebaseStateService);
   public dataService = inject(DataManagerService);
   public findInstructorsService = inject(FindInstructorsService);
+  public featureFlags = inject(FeatureFlagsService);
   public actionQueue = inject(ActionQueueService);
   public routingService: RoutingService<AppPathPatterns> =
     inject(RoutingService);

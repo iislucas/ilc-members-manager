@@ -3099,6 +3099,85 @@ describe('Firestore Rules', () => {
       }
     });
   });
+
+  describe('Feature Flags (/system/feature-flags)', () => {
+    const ADMIN_EMAIL = 'flags-admin@example.com';
+    const TESTER_EMAIL = 'manual-tester@example.com';
+    const OTHER_EMAIL = 'other-user@example.com';
+
+    beforeEach(async () => {
+      await testEnv.withSecurityRulesDisabled(async (context) => {
+        const db = context.firestore();
+        await setupAdmin(db, ADMIN_EMAIL);
+        await db.collection('system').doc('feature-flags').set({
+          flags: { supportChat: { stage: 'fishfood' } },
+        });
+        await db
+          .collection('system').doc('feature-flags')
+          .collection('allowlists').doc(TESTER_EMAIL)
+          .set({ email: TESTER_EMAIL, features: ['supportChat'] });
+      });
+    });
+
+    it('allows anyone to read /system/feature-flags but restricts writes to admins', async () => {
+      const unauthDb = testEnv.unauthenticatedContext().firestore();
+      const userDb = testEnv.authenticatedContext('u-1', { email: TESTER_EMAIL }).firestore();
+      const adminDb = testEnv.authenticatedContext('a-1', { email: ADMIN_EMAIL }).firestore();
+
+      await assertSucceeds(unauthDb.collection('system').doc('feature-flags').get());
+      await assertSucceeds(userDb.collection('system').doc('feature-flags').get());
+      await assertFails(
+        unauthDb.collection('system').doc('feature-flags').set({ flags: { supportChat: { stage: 'public' } } }),
+      );
+      await assertFails(
+        userDb.collection('system').doc('feature-flags').set({ flags: { supportChat: { stage: 'public' } } }),
+      );
+      await assertSucceeds(
+        adminDb.collection('system').doc('feature-flags').set({ flags: { supportChat: { stage: 'trusted_testers' } } }),
+      );
+    });
+
+    it('keeps /system/feature-flags/allowlists/{email} private to the owner and admins', async () => {
+      const unauthDb = testEnv.unauthenticatedContext().firestore();
+      const testerDb = testEnv.authenticatedContext('t-1', { email: TESTER_EMAIL }).firestore();
+      const otherDb = testEnv.authenticatedContext('o-1', { email: OTHER_EMAIL }).firestore();
+      const adminDb = testEnv.authenticatedContext('a-1', { email: ADMIN_EMAIL }).firestore();
+
+      // Tester can read only their own entry (and cannot write or list all testers)
+      await assertSucceeds(
+        testerDb.collection('system').doc('feature-flags').collection('allowlists').doc(TESTER_EMAIL).get(),
+      );
+      await assertFails(
+        testerDb.collection('system').doc('feature-flags').collection('allowlists').get(),
+      );
+      await assertFails(
+        testerDb.collection('system').doc('feature-flags').collection('allowlists').doc(TESTER_EMAIL).set({
+          email: TESTER_EMAIL,
+          features: ['supportChat'],
+        }),
+      );
+
+      // Other user & unauthenticated user cannot read the tester's entry
+      await assertFails(
+        otherDb.collection('system').doc('feature-flags').collection('allowlists').doc(TESTER_EMAIL).get(),
+      );
+      await assertFails(
+        unauthDb.collection('system').doc('feature-flags').collection('allowlists').doc(TESTER_EMAIL).get(),
+      );
+
+      // Admin can list, read, and write any allowlist entry
+      await assertSucceeds(
+        adminDb.collection('system').doc('feature-flags').collection('allowlists').get(),
+      );
+      await assertSucceeds(
+        adminDb.collection('system').doc('feature-flags').collection('allowlists').doc(OTHER_EMAIL).set({
+          email: OTHER_EMAIL,
+          features: ['supportChat'],
+        }),
+      );
+    });
+  });
 });
+
 
 

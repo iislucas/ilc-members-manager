@@ -11,10 +11,14 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { SupportService } from '../support.service';
 import { FirebaseStateService } from '../../firebase-state.service';
+import { FeatureFlagsService } from '../../feature-flags.service';
 import { RoutingService } from '../../routing.service';
 import { AppPathPatterns, Views } from '../../app.config';
 import { IconComponent } from '../../icons/icon.component';
 import { SpinnerComponent } from '../../spinner/spinner.component';
+import {
+  FEATURE_ROLLOUT_STAGE_LABELS,
+} from '../../../../functions/src/data-model/feature-flags';
 import {
   SUPPORT_CATEGORY_LABELS,
   SupportChannel,
@@ -35,6 +39,7 @@ export type SupportInboxTab = 'unassigned' | 'mine' | 'all' | 'completed' | 'arc
 export class AdminSupportInboxComponent implements OnInit {
   private supportService = inject(SupportService);
   private firebaseState = inject(FirebaseStateService);
+  public featureFlags = inject(FeatureFlagsService);
   public routingService: RoutingService<AppPathPatterns> = inject(RoutingService);
   private destroyRef = inject(DestroyRef);
 
@@ -42,6 +47,11 @@ export class AdminSupportInboxComponent implements OnInit {
   readonly SupportThreadStatus = SupportThreadStatus;
   readonly SupportChannel = SupportChannel;
   readonly categoryLabels = SUPPORT_CATEGORY_LABELS;
+  readonly rolloutStageLabels = FEATURE_ROLLOUT_STAGE_LABELS;
+
+  readonly featureSettingsHref = computed(() =>
+    this.routingService.hrefForView(Views.Settings, { tab: 'features' }),
+  );
 
   readonly threads = signal<SupportThread[]>([]);
   readonly isLoading = signal(true);

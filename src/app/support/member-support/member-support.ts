@@ -14,6 +14,7 @@ import { FormsModule } from '@angular/forms';
 import { Unsubscribe } from 'firebase/firestore';
 import { SupportService } from '../support.service';
 import { FirebaseStateService } from '../../firebase-state.service';
+import { FeatureFlagsService } from '../../feature-flags.service';
 import { RoutingService } from '../../routing.service';
 import { AppPathPatterns, Views } from '../../app.config';
 import { IconComponent } from '../../icons/icon.component';
@@ -41,6 +42,7 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 export class MemberSupportComponent {
   private supportService = inject(SupportService);
   public firebaseState = inject(FirebaseStateService);
+  public featureFlags = inject(FeatureFlagsService);
   public routingService: RoutingService<AppPathPatterns> = inject(RoutingService);
   private destroyRef = inject(DestroyRef);
 

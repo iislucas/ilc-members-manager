@@ -315,6 +315,19 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
+    // Feature rollout flags (publicly readable stage config, zero PII).
+    // Per-user manual allowlists live in the private subcollection below so
+    // tester email addresses are never exposed publicly.
+    match /system/feature-flags {
+      allow read: if true;
+      allow write: if isAdmin();
+
+      match /allowlists/{email} {
+        allow read: if (hasAuthEmail() && email == authEmailLower()) || isAdmin();
+        allow write: if isAdmin();
+      }
+    }
+
     // Mail secrets (e.g. HMAC unsubscribe secret). Admin only.
     match /system/mail-secrets {
       allow read, write: if isAdmin();
