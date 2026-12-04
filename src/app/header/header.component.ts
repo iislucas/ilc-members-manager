@@ -1,6 +1,6 @@
 import { Component, input, model, inject, computed, signal, effect } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { IconComponent } from '../icons/icon.component';
+import { IconComponent, IconName } from '../icons/icon.component';
 import { NavigationMenuComponent } from '../navigation-menu/navigation-menu.component';
 import { ProfileMenuComponent } from '../profile-menu/profile-menu';
 import { RoutingService } from '../routing.service';
@@ -20,6 +20,8 @@ export interface Breadcrumb {
   url?: string;
   isRoute?: boolean; // If true, treats url as a hash route, or standard href
   isLoading?: boolean;
+  badgeIcon?: IconName;
+  badgeTitle?: string;
 }
 
 @Component({

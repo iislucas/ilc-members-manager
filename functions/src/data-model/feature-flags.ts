@@ -153,6 +153,8 @@ export function isFeatureEnabled(
   return isFeatureEnabledForStage(resolveFeatureStage(key, doc), ctx);
 }
 
+export type FeatureRolloutIcon = 'fishfood' | 'science';
+
 /**
  * Returns a short badge label shown in the UI while a feature is in pre-public
  * rollout, or null once it is Public or Off.
@@ -167,6 +169,26 @@ export function getFeatureRolloutBadge(stage: FeatureRolloutStage): string | nul
       return 'Members Beta';
     case FeatureRolloutStage.SignedIn:
       return 'Early Access';
+    case FeatureRolloutStage.Public:
+    case FeatureRolloutStage.Off:
+    default:
+      return null;
+  }
+}
+
+/**
+ * Returns the compact icon name representing a pre-public rollout stage
+ * (`fishfood` for Fishfood, `science` for Trusted Testers / Beta / Early Access),
+ * or null once a feature is Public or Off.
+ */
+export function getFeatureRolloutIcon(stage: FeatureRolloutStage): FeatureRolloutIcon | null {
+  switch (stage) {
+    case FeatureRolloutStage.Fishfood:
+      return 'fishfood';
+    case FeatureRolloutStage.TrustedTesters:
+    case FeatureRolloutStage.ActiveMembers:
+    case FeatureRolloutStage.SignedIn:
+      return 'science';
     case FeatureRolloutStage.Public:
     case FeatureRolloutStage.Off:
     default:

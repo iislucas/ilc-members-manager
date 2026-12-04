@@ -185,6 +185,13 @@
     }
   }
 
+  .crumb-badge-icon {
+    display: inline-flex;
+    align-items: center;
+    margin-right: 0.25em;
+    color: rgba(255, 255, 255, 0.9);
+  }
+
   .crumb-separator {
     margin: 0 0.1em;
     font-weight: normal;
@@ -199,6 +206,16 @@
   font-size: 0.9em; /* slightly smaller than the inherited 'large' */
   text-align: center;
   color: $header-text-color;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35em;
+
+  .title-badge-icon {
+    display: inline-flex;
+    align-items: center;
+    color: rgba(255, 255, 255, 0.9);
+  }
 
   &.doc-id {
     font-family: monospace;

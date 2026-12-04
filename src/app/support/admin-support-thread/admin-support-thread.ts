@@ -189,7 +189,7 @@ export class AdminSupportThreadComponent {
               this.titleLoaded.emit(t.subject);
             }
             if (t?.unreadByAdmin) {
-              this.supportService.markRead({ threadId: id }).catch(() => {});
+              this.supportService.markRead({ threadId: id, asRole: 'admin' }).catch(() => {});
             }
           },
           (err) => {
@@ -372,6 +372,7 @@ export class AdminSupportThreadComponent {
           bodyText: text,
           attachments: this.pendingAttachments(),
           sendEmail: this.sendEmailCopy(),
+          asRole: 'admin',
         });
         this.pendingAttachments.set([]);
       }

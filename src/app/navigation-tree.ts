@@ -23,6 +23,8 @@ import { AppPathPatterns, Views, PUBLIC_VIEWS } from './app.config';
 import { DataManagerService } from './data-manager.service';
 import { FirebaseStateService } from './firebase-state.service';
 import { FindInstructorsService } from './find-instructors.service';
+import { FeatureFlagsService } from './feature-flags.service';
+import { IconName } from './icons/icon.component';
 import { VideoSeries, findSeriesForVideo } from '../../functions/src/data-model/vod';
 
 /** A single item in the breadcrumbs trail. */
@@ -31,6 +33,8 @@ export interface BreadcrumbNode {
   url?: string;
   shortLabel?: string;
   isLoading?: boolean;
+  badgeIcon?: IconName;
+  badgeTitle?: string;
 }
 
 /** One page in the tree, as linked to from a descendant. */
@@ -41,6 +45,8 @@ export interface NavNode {
   url: string;
   shortLabel?: string;
   isLoading?: boolean;
+  badgeIcon?: IconName;
+  badgeTitle?: string;
 }
 
 @Injectable({ providedIn: 'root' })
@@ -49,6 +55,7 @@ export class NavigationTreeService {
   private dataService = inject(DataManagerService);
   private firebaseState = inject(FirebaseStateService);
   private findInstructors = inject(FindInstructorsService);
+  private featureFlags = inject(FeatureFlagsService, { optional: true });
 
   /*
   Titles that are only known once the page has fetched its record. Pages report
@@ -194,10 +201,18 @@ export class NavigationTreeService {
         { label: 'Page Not Found', isLoading: false },
       ];
     }
+    const rollout =
+      view === Views.MySupport || view === Views.AdminSupportInbox
+        ? this.featureFlags?.supportChatRollout() ?? null
+        : null;
     return [
       appRoot,
       ...this.ancestors(),
-      { label: this.currentTitle(), isLoading: this.currentTitleIsLoading() },
+      {
+        label: this.currentTitle(),
+        isLoading: this.currentTitleIsLoading(),
+        ...(rollout ? { badgeIcon: rollout.icon, badgeTitle: rollout.label } : {}),
+      },
     ];
   });
 
@@ -500,10 +515,24 @@ export class NavigationTreeService {
       // --- Orders, support, articles, settings ---
       case Views.OrderView:
         return [this.node(Views.ManageOrders, 'Orders')];
-      case Views.MySupportThread:
-        return [this.node(Views.MySupport, 'Help & Support')];
-      case Views.AdminSupportThread:
-        return [this.node(Views.AdminSupportInbox, 'Support Inbox')];
+      case Views.MySupportThread: {
+        const rollout = this.featureFlags?.supportChatRollout() ?? null;
+        return [
+          {
+            ...this.node(Views.MySupport, 'Help & Support'),
+            ...(rollout ? { badgeIcon: rollout.icon, badgeTitle: rollout.label } : {}),
+          },
+        ];
+      }
+      case Views.AdminSupportThread: {
+        const rollout = this.featureFlags?.supportChatRollout() ?? null;
+        return [
+          {
+            ...this.node(Views.AdminSupportInbox, 'Support Inbox'),
+            ...(rollout ? { badgeIcon: rollout.icon, badgeTitle: rollout.label } : {}),
+          },
+        ];
+      }
       case Views.MembersAreaPost: {
         const cat = this.routing.signals[Views.MembersAreaCategory].pathVars.category() || 'All';
         return [{ label: 'Members Area', url: `/members-area/category/${encodeURIComponent(cat)}` }];

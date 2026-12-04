@@ -100,6 +100,15 @@
       margin: 0 0 0.5rem 0;
       font-size: 1.25rem;
       color: $text-primary;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+    }
+
+    .rollout-icon-badge {
+      display: inline-flex;
+      align-items: center;
+      color: $heading-accent-color;
     }
 
     p {

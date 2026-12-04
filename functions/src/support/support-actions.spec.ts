@@ -550,4 +550,78 @@ describe('support-actions', () => {
       }),
     ).rejects.toThrow(/early access/i);
   });
+
+  it('tracks admin vs member message roles independently when the same admin tests both sides', async () => {
+    // Admin creates their own support thread (initial message is Member role)
+    const created = await createSupportThreadCore(db, adminLucas, {
+      subject: 'Self test thread',
+      bodyText: 'Question sent as user',
+    });
+
+    // Same person replies from Admin view (asRole: 'admin')
+    const adminReply = await replyToSupportThreadCore(db, adminLucas, {
+      threadId: created.threadId,
+      bodyText: 'Reply sent as admin',
+      sendEmail: false,
+      asRole: 'admin',
+    });
+    expect(adminReply.status).toBe(SupportThreadStatus.WaitingOnMember);
+    const adminMsg = mem.getDoc(`support_threads/${created.threadId}/messages/${adminReply.messageId}`);
+    expect(adminMsg?.authorRole).toBe(SupportMessageAuthorRole.Admin);
+
+    // Viewing from Admin view should NOT clear unreadByMember
+    await markSupportThreadReadCore(db, adminLucas, {
+      threadId: created.threadId,
+      asRole: 'admin',
+    });
+    expect(mem.getDoc(`support_threads/${created.threadId}`)?.unreadByMember).toBe(true);
+
+    // Viewing from Member view clears unreadByMember only
+    await markSupportThreadReadCore(db, adminLucas, {
+      threadId: created.threadId,
+      asRole: 'member',
+    });
+    expect(mem.getDoc(`support_threads/${created.threadId}`)?.unreadByMember).toBe(false);
+
+    // Same person replies from Member support view (asRole: 'member')
+    const memberReply = await replyToSupportThreadCore(db, adminLucas, {
+      threadId: created.threadId,
+      bodyText: 'Follow-up sent as user',
+      asRole: 'member',
+    });
+    expect(memberReply.status).toBe(SupportThreadStatus.Assigned);
+    const memberMsg = mem.getDoc(`support_threads/${created.threadId}/messages/${memberReply.messageId}`);
+    expect(memberMsg?.authorRole).toBe(SupportMessageAuthorRole.Member);
+    expect(mem.getDoc(`support_threads/${created.threadId}`)?.lastMessageRole).toBe(
+      SupportMessageAuthorRole.Member,
+    );
+    expect(mem.getDoc(`support_threads/${created.threadId}`)?.unreadByAdmin).toBe(true);
+
+    // Viewing from Member view should NOT clear unreadByAdmin
+    await markSupportThreadReadCore(db, adminLucas, {
+      threadId: created.threadId,
+      asRole: 'member',
+    });
+    expect(mem.getDoc(`support_threads/${created.threadId}`)?.unreadByAdmin).toBe(true);
+
+    // Authorization guards: non-admin cannot pass asRole: 'admin', non-requester cannot pass asRole: 'member'
+    const nikThread = await createSupportThreadCore(db, memberNik, {
+      subject: 'Nik thread',
+      bodyText: 'Help',
+    });
+    await expect(
+      replyToSupportThreadCore(db, memberNik, {
+        threadId: nikThread.threadId,
+        bodyText: 'Spoof admin',
+        asRole: 'admin',
+      }),
+    ).rejects.toThrow(/admin privileges/i);
+    await expect(
+      replyToSupportThreadCore(db, adminLucas, {
+        threadId: nikThread.threadId,
+        bodyText: 'Spoof member',
+        asRole: 'member',
+      }),
+    ).rejects.toThrow(/thread requester/i);
+  });
 });

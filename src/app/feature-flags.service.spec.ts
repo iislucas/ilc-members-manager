@@ -58,6 +58,7 @@ describe('FeatureFlagsService', () => {
   it('defaults supportChat to Fishfood (admins and allowlisted emails only)', () => {
     expect(service.supportChatStage()).toBe(FeatureRolloutStage.Fishfood);
     expect(service.supportChatBadge()).toBe('Fishfood');
+    expect(service.supportChatRollout()).toEqual({ icon: 'fishfood', label: 'Fishfood' });
 
     // Signed-out visitor -> false
     expect(service.supportChatEnabled()).toBe(false);
@@ -87,6 +88,7 @@ describe('FeatureFlagsService', () => {
     userSignal.set(makeUser({ activeInstructor: true }));
     expect(service.supportChatEnabled()).toBe(true);
     expect(service.supportChatBadge()).toBe('Trusted Testers');
+    expect(service.supportChatRollout()).toEqual({ icon: 'science', label: 'Trusted Testers' });
 
     // ActiveMembers: active members allowed, lapsed/guest signed-in users blocked
     service.flagsDoc.set({
@@ -113,6 +115,7 @@ describe('FeatureFlagsService', () => {
     userSignal.set(null);
     expect(service.supportChatEnabled()).toBe(true);
     expect(service.supportChatBadge()).toBeNull();
+    expect(service.supportChatRollout()).toBeNull();
 
     // Off: disabled even for admins and allowlisted testers
     service.flagsDoc.set({

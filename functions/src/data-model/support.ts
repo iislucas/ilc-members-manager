@@ -166,12 +166,18 @@ export interface CreateSupportThreadResponse {
   status: SupportThreadStatus;
 }
 
+export type SupportReplyRole = 'admin' | 'member';
+
 export interface ReplyToSupportThreadRequest {
   threadId: string;
   bodyText: string;
   attachments?: SupportAttachment[];
   // When true (default for admins), sends an email copy to the requester.
   sendEmail?: boolean;
+  // Explicitly specifies whether the reply is sent from the admin view ('admin')
+  // or member support view ('member'), allowing an admin testing their own thread
+  // to send messages cleanly in either role.
+  asRole?: SupportReplyRole;
 }
 
 export interface ReplyToSupportThreadResponse {
@@ -250,6 +256,9 @@ export interface LinkSupportThreadMemberResponse {
 
 export interface MarkSupportThreadReadRequest {
   threadId: string;
+  // Explicitly specifies which view is marking read ('admin' or 'member') so an
+  // admin viewing their own thread clears only the matching side's unread flag.
+  asRole?: SupportReplyRole;
 }
 
 export interface MarkSupportThreadReadResponse {

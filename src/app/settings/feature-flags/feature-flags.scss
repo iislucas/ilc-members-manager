@@ -54,6 +54,12 @@
   margin-bottom: 0.5rem;
 }
 
+.stage-label-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
 .flags-hint {
   margin: 0.35rem 0 0;
   font-size: 0.85rem;

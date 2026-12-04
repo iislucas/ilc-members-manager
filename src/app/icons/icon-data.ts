@@ -719,4 +719,18 @@ export const ICONS = {
     width: defaultSize,
     height: defaultSize,
   },
+  fishfood: {
+    viewbox: '0 0 24 24',
+    fill: 'currentColor',
+    html: `<path fill-rule="evenodd" d="M22 12c-2-4.5-7.5-5.5-12.5-2.5L7 11 2.5 7l2 5-2 5L7 13l2.5 1.5C14.5 17.5 20 16.5 22 12Zm-4.8-2.45a1.25 1.25 0 1 0 0 2.5 1.25 1.25 0 1 0 0-2.5Z"/>`,
+    width: defaultSize,
+    height: defaultSize,
+  },
+  science: {
+    viewbox: '0 -960 960 960',
+    fill: 'currentColor',
+    html: `<path d="M200-120q-51 0-72.5-45.5T138-250l222-270v-240h-40q-17 0-28.5-11.5T280-800q0-17 11.5-28.5T320-840h320q17 0 28.5 11.5T680-800q0 17-11.5 28.5T640-760h-40v240l222 270q32 39 10.5 84.5T760-120H200Zm0-80h560L520-492v-268h-80v268L200-200Zm280-280Z"/>`,
+    width: defaultSize,
+    height: defaultSize,
+  },
 };

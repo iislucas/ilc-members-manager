@@ -28,8 +28,10 @@ import {
   FeatureFlagAllowlistEntry,
   FeatureFlagsDoc,
   FeatureKey,
+  FeatureRolloutIcon,
   FeatureRolloutStage,
   getFeatureRolloutBadge,
+  getFeatureRolloutIcon,
   isFeatureEnabledForStage,
   normalizeAllowlistEmail,
   resolveFeatureStage,
@@ -181,9 +183,18 @@ export class FeatureFlagsService implements OnDestroy {
     return isFeatureEnabledForStage(this.stageFor(key), ctx);
   }
 
+  rolloutBadgeFor(key: FeatureKey): { icon: FeatureRolloutIcon; label: string } | null {
+    const stage = this.stageFor(key);
+    const icon = getFeatureRolloutIcon(stage);
+    const label = getFeatureRolloutBadge(stage);
+    if (!icon || !label) return null;
+    return { icon, label };
+  }
+
   readonly supportChatStage = computed(() => this.stageFor(FeatureKey.SupportChat));
   readonly supportChatEnabled = computed(() => this.isEnabled(FeatureKey.SupportChat));
   readonly supportChatBadge = computed(() => getFeatureRolloutBadge(this.supportChatStage()));
+  readonly supportChatRollout = computed(() => this.rolloutBadgeFor(FeatureKey.SupportChat));
   readonly supportChatAdminEnabled = computed(
     () => this.userCohorts().isAdmin && this.supportChatStage() !== FeatureRolloutStage.Off,
   );
