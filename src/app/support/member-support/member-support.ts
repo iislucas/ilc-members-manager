@@ -94,6 +94,7 @@ export class MemberSupportComponent {
   readonly guestWebsite = signal(''); // Honeypot
   readonly newSubject = signal('');
   readonly newBody = signal('');
+  readonly newBodyInitial = signal('');
   readonly newBodyResetKey = signal(0);
   readonly newAttachments = signal<SupportAttachment[]>([]);
   readonly guestSubmittedEmail = signal('');
@@ -129,8 +130,35 @@ export class MemberSupportComponent {
   private unsubList: Unsubscribe | null = null;
   private unsubThread: Unsubscribe | null = null;
   private unsubMessages: Unsubscribe | null = null;
+  private lastPrefillKey = '';
 
   constructor() {
+    // Pre-fill "Ask the Admin Team" when navigated from the footer's
+    // "I have an issue with this page" action.
+    effect(() => {
+      const params = this.routingService.signals?.[Views.MySupport]?.urlParams;
+      if (!params) return;
+      const openNew = params.new?.() || '';
+      const page = (params.page?.() || '').trim();
+      const subject = (params.subject?.() || '').trim();
+      if (!openNew && !page && !subject) return;
+
+      const key = `${openNew}|${page}|${subject}`;
+      if (key === this.lastPrefillKey) return;
+      this.lastPrefillKey = key;
+
+      this.showNewForm.set(true);
+      if (subject) {
+        this.newSubject.set(subject);
+      }
+      if (page) {
+        const prefill = `**Page:** ${page}\n\n`;
+        this.newBodyInitial.set(prefill);
+        this.newBody.set(prefill);
+        this.newBodyResetKey.update((k) => k + 1);
+      }
+    });
+
     // Watch signed-in member's own threads
     effect(() => {
       this.unsubList?.();
@@ -343,6 +371,7 @@ export class MemberSupportComponent {
       this.guestSubmittedEmail.set(email);
       this.newSubject.set('');
       this.newBody.set('');
+      this.newBodyInitial.set('');
       this.newBodyResetKey.update((k) => k + 1);
     } catch (err: unknown) {
       this.errorMessage.set(
@@ -367,6 +396,7 @@ export class MemberSupportComponent {
       });
       this.newSubject.set('');
       this.newBody.set('');
+      this.newBodyInitial.set('');
       this.newBodyResetKey.update((k) => k + 1);
       this.newAttachments.set([]);
       this.showNewForm.set(false);

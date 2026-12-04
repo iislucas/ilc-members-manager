@@ -362,7 +362,7 @@ export const initPathPatterns = {
   [Views.EventRegistrations]: addUrlParams(pathPattern`events/${pv('eventId')}/registrations`, ['q', 'filter']),
   [Views.EventRegistrationView]: pathPattern`events/${pv('eventId')}/registrations/${pv('registrationId')}`,
   [Views.OfflineActionQueue]: pathPattern`offline-queue`,
-  [Views.MySupport]: pathPattern`support`,
+  [Views.MySupport]: addUrlParams(pathPattern`support`, ['new', 'page', 'subject']),
   [Views.MySupportThread]: pathPattern`support/${pv('threadId')}`,
   [Views.AdminSupportInbox]: addUrlParams(pathPattern`admin/support`, ['tab', 'q']),
   [Views.AdminSupportThread]: pathPattern`admin/support/${pv('threadId')}`,
