@@ -154,12 +154,10 @@
   white-space: nowrap;
 }
 
-// Single conversation view
+// Single conversation view — flat header bar distinct from messages below
 .thread-summary-bar {
-  padding: 0.65rem 0.75rem;
-  border-bottom: 1px solid v.$row-border-color;
-  @include v.row-highlight-base;
-  @include v.row-highlight-active;
+  padding: 0.5rem 0 0.85rem;
+  border-bottom: 2px solid v.$border-color-light;
 }
 
 .support-timeline {
@@ -177,13 +175,18 @@
   border-radius: 6px;
   background-color: v.$theme-bg-color;
 
-  &.from-admin {
+  &.from-us {
+    margin-left: 0;
+    margin-right: 2.5rem;
     border-left: 4px solid v.$heading-accent-color;
-    background-color: v.$separator-color;
+    background-color: v.$theme-bg-color;
   }
 
-  &.from-me {
-    border-left: 4px solid v.$theme-border-color;
+  &.from-them {
+    margin-left: 2.5rem;
+    margin-right: 0;
+    border-right: 4px solid v.$theme-border-color;
+    background-color: v.$separator-color;
   }
 }
 
@@ -232,15 +235,30 @@
   }
 }
 
+// Composer matches "us" message alignment and left border highlight
 .support-composer {
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
-  padding-top: 0.75rem;
-  border-top: 1px solid v.$border-color-light;
+  margin-left: 0;
+  margin-right: 2.5rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid v.$border-color-light;
+  border-left: 4px solid v.$heading-accent-color;
+  border-radius: 6px;
+  background-color: v.$theme-bg-color;
 }
 
 @media (max-width: 600px) {
+  .support-message.from-us,
+  .support-composer {
+    margin-right: 1rem;
+  }
+
+  .support-message.from-them {
+    margin-left: 1rem;
+  }
+
   .form-actions {
     flex-direction: column;
     align-items: flex-start;
