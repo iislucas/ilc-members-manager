@@ -322,9 +322,11 @@ describe('ingestInboundEmailMessage', () => {
     expect(updated?.completedAt).toBeUndefined();
 
     const lucasNotifs = mem.list('members/admin_lucas/notifications');
-    expect(
-      lucasNotifs.some((n) => n.data.kind === NotificationKind.SupportThreadMemberReplied),
-    ).toBe(true);
+    expect(lucasNotifs.length).toBe(1);
+    expect(lucasNotifs[0].id).toBe('sup_existing1_support');
+    expect(lucasNotifs[0].data.kind).toBe(NotificationKind.SupportThreadMemberReplied);
+    expect(String(lucasNotifs[0].data.markdown)).toContain('Alexander S');
+    expect(String(lucasNotifs[0].data.markdown)).toContain('One more video is missing please!');
   });
 
   it('gracefully skips runInboundEmailSync when GMAIL_SUPPORT_CREDENTIALS is unset', async () => {

@@ -558,6 +558,7 @@ export interface NotificationSupportData {
   messageId?: string;
   requesterName?: string;
   actorName?: string;
+  latestSnippet?: string;
 }
 
 export enum EventDigestFrequency {

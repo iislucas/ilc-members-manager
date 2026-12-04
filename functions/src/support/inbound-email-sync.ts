@@ -47,7 +47,9 @@ import {
 import {
   getActiveAdmins,
   isActiveAdminEmail,
+  makeSupportNotificationSnippet,
   notifyMemberDocIds,
+  resolveAssigneeMemberDocIds,
   resolveMemberByEmailOptional,
 } from './support-actions';
 
@@ -406,13 +408,14 @@ export async function ingestInboundEmailMessage(
 
     const admins = await getActiveAdmins(db);
     const memberBadge = resolvedMember?.memberId ? ` (${resolvedMember.memberId})` : '';
+    const snippet = makeSupportNotificationSnippet(cleanText);
     await notifyMemberDocIds(
       db,
       admins.flatMap((a) => a.memberDocIds),
       {
         kind: NotificationKind.SupportThreadNew,
         audience: NotificationAudience.Admin,
-        markdown: `New support email from **${authorName}${memberBadge}**: [${subject}](/admin/support/${threadRef.id})`,
+        markdown: `New support email: [${subject}](/admin/support/${threadRef.id}) — **${authorName}${memberBadge}**: "${snippet}"`,
         createdAt: nowIso,
         dismissed: false,
         data: {
@@ -420,6 +423,8 @@ export async function ingestInboundEmailMessage(
           subject,
           messageId: messageRef.id,
           requesterName: authorName,
+          actorName: authorName,
+          latestSnippet: snippet,
         },
       },
     );
@@ -429,6 +434,7 @@ export async function ingestInboundEmailMessage(
 
   // Appending to an existing thread
   const wasCompleted = existingThread.status === SupportThreadStatus.Completed;
+  const assigneeIds = await resolveAssigneeMemberDocIds(db, existingThread);
   const ownerStillAdmin =
     Boolean(existingThread.assigneeEmail) &&
     (await isActiveAdminEmail(db, existingThread.assigneeEmail!));
@@ -485,21 +491,27 @@ export async function ingestInboundEmailMessage(
   }
   await batch.commit();
 
+  const replySnippet = makeSupportNotificationSnippet(cleanText);
   if (!senderIsAdmin) {
-    if (ownerStillAdmin && existingThread.assigneeMemberDocId) {
-      await notifyMemberDocIds(db, [existingThread.assigneeMemberDocId], {
-        kind: NotificationKind.SupportThreadMemberReplied,
-        audience: NotificationAudience.You,
-        markdown: `**${authorName}** replied by email in [${existingThread.subject}](/admin/support/${threadRef.id})`,
-        createdAt: nowIso,
-        dismissed: false,
-        data: {
-          threadId: threadRef.id,
-          subject: existingThread.subject,
-          messageId: messageRef.id,
-          requesterName: authorName,
-        },
-      });
+    // Notify ONLY the assigned admin when assigned; otherwise notify all admins
+    if (ownerStillAdmin) {
+      if (assigneeIds.length > 0) {
+        await notifyMemberDocIds(db, assigneeIds, {
+          kind: NotificationKind.SupportThreadMemberReplied,
+          audience: NotificationAudience.You,
+          markdown: `New email reply in [${existingThread.subject}](/admin/support/${threadRef.id}) — **${authorName}**: "${replySnippet}"`,
+          createdAt: nowIso,
+          dismissed: false,
+          data: {
+            threadId: threadRef.id,
+            subject: existingThread.subject,
+            messageId: messageRef.id,
+            requesterName: authorName,
+            actorName: authorName,
+            latestSnippet: replySnippet,
+          },
+        });
+      }
     } else {
       const admins = await getActiveAdmins(db);
       await notifyMemberDocIds(
@@ -508,7 +520,7 @@ export async function ingestInboundEmailMessage(
         {
           kind: NotificationKind.SupportThreadMemberReplied,
           audience: NotificationAudience.Admin,
-          markdown: `**${authorName}** replied by email in [${existingThread.subject}](/admin/support/${threadRef.id})`,
+          markdown: `New email reply in unassigned thread [${existingThread.subject}](/admin/support/${threadRef.id}) — **${authorName}**: "${replySnippet}"`,
           createdAt: nowIso,
           dismissed: false,
           data: {
@@ -516,10 +528,27 @@ export async function ingestInboundEmailMessage(
             subject: existingThread.subject,
             messageId: messageRef.id,
             requesterName: authorName,
+            actorName: authorName,
+            latestSnippet: replySnippet,
           },
         },
       );
     }
+  } else if (existingThread.memberDocId) {
+    await notifyMemberDocIds(db, [existingThread.memberDocId], {
+      kind: NotificationKind.SupportThreadAdminReplied,
+      audience: NotificationAudience.You,
+      markdown: `Reply in [${existingThread.subject}](/support/${threadRef.id}) — **${authorName}**: "${replySnippet}"`,
+      createdAt: nowIso,
+      dismissed: false,
+      data: {
+        threadId: threadRef.id,
+        subject: existingThread.subject,
+        messageId: messageRef.id,
+        actorName: authorName,
+        latestSnippet: replySnippet,
+      },
+    });
   }
 
   return { action: 'appended', threadId: threadRef.id, messageId: messageRef.id };
