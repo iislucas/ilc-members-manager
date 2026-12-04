@@ -38,12 +38,15 @@
           <p class="feature-desc">{{ def.description }}</p>
         </div>
         <span
-          class="identifier-chip"
+          class="identifier-chip stage-label-inline"
           [class.status-issue]="stage === FeatureRolloutStage.Off"
           [class.admin-chip]="stage === FeatureRolloutStage.Fishfood"
           [class.tag-chip]="stage !== FeatureRolloutStage.Off && stage !== FeatureRolloutStage.Fishfood"
         >
-          {{ stageLabels[stage] }}
+          @if (stageIcon(stage); as icon) {
+            <app-icon [name]="icon" width="14px" height="14px"></app-icon>
+          }
+          <span>{{ stageLabels[stage] }}</span>
         </span>
       </div>
 
@@ -58,7 +61,12 @@
               [disabled]="savingKey() === def.key"
               (click)="setStage(def.key, s)"
             >
-              {{ stageLabels[s] }}
+              <span class="stage-label-inline">
+                @if (stageIcon(s); as icon) {
+                  <app-icon [name]="icon" width="14px" height="14px"></app-icon>
+                }
+                <span>{{ stageLabels[s] }}</span>
+              </span>
             </button>
           }
         </div>

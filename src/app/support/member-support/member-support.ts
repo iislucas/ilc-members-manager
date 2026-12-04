@@ -215,7 +215,7 @@ export class MemberSupportComponent {
           if (t) {
             this.titleLoaded.emit(t.subject);
             if (t.unreadByMember) {
-              this.supportService.markRead({ threadId: t.docId }).catch(() => {});
+              this.supportService.markRead({ threadId: t.docId, asRole: 'member' }).catch(() => {});
             }
           }
         },
@@ -452,6 +452,7 @@ export class MemberSupportComponent {
         threadId: t.docId,
         bodyText,
         attachments: this.replyAttachments(),
+        asRole: 'member',
       });
       this.replyText.set('');
       this.replyResetKey.update((k) => k + 1);

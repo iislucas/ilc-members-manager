@@ -295,4 +295,27 @@ describe('HeaderComponent', () => {
     syncBar = compiled.querySelector('.header-sync-bar');
     expect(syncBar).toBeNull();
   });
+
+  it('renders rollout badge icons on parent breadcrumbs and the current page title', async () => {
+    const fixture = TestBed.createComponent(HeaderComponent);
+    fixture.componentRef.setInput('isLoggedIn', true);
+    fixture.componentRef.setInput('isPublicPage', false);
+    fixture.componentRef.setInput('breadcrumbs', [
+      { label: 'ILC Portal', url: '/' },
+      { label: 'Support Inbox', url: '/admin/support', badgeIcon: 'fishfood', badgeTitle: 'Fishfood' },
+      { label: 'Help & Support', badgeIcon: 'science', badgeTitle: 'Trusted Testers' },
+    ]);
+    isHomeSig.set(false);
+    upNodeSig.set({ label: 'Support Inbox', url: '/admin/support' });
+
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    const parentIcon = compiled.querySelector('.crumb-badge-icon');
+    expect(parentIcon?.getAttribute('title')).toBe('Fishfood');
+
+    const titleIcon = compiled.querySelector('.title-badge-icon');
+    expect(titleIcon?.getAttribute('title')).toBe('Trusted Testers');
+  });
 });

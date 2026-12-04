@@ -46,6 +46,15 @@
                     } @else {
                       <span class="crumb-label">{{ text }}</span>
                     }
+                    @if (crumb.badgeIcon) {
+                      <span
+                        class="crumb-badge-icon"
+                        [title]="crumb.badgeTitle || ''"
+                        [attr.aria-label]="crumb.badgeTitle || ''"
+                      >
+                        <app-icon [name]="crumb.badgeIcon" width="13px" height="13px"></app-icon>
+                      </span>
+                    }
                     <span class="crumb-separator">&gt;</span>
                   </span>
                 }
@@ -59,7 +68,16 @@
             @if (lastCrumb.isLoading) {
               <div class="loading-slider"></div>
             } @else {
-              {{ lastCrumb.label }}
+              <span>{{ lastCrumb.label }}</span>
+              @if (lastCrumb.badgeIcon) {
+                <span
+                  class="title-badge-icon"
+                  [title]="lastCrumb.badgeTitle || ''"
+                  [attr.aria-label]="lastCrumb.badgeTitle || ''"
+                >
+                  <app-icon [name]="lastCrumb.badgeIcon" width="16px" height="16px"></app-icon>
+                </span>
+              }
             }
           </div>
         }

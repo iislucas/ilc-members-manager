@@ -21,6 +21,7 @@ import {
   FeatureFlagAllowlistEntry,
   FeatureKey,
   FeatureRolloutStage,
+  getFeatureRolloutIcon,
 } from '../../../../functions/src/data-model/feature-flags';
 
 @Component({
@@ -39,6 +40,7 @@ export class FeatureFlagsSettingsComponent implements OnInit, OnDestroy {
   protected readonly stageLabels = FEATURE_ROLLOUT_STAGE_LABELS;
   protected readonly stageDescriptions = FEATURE_ROLLOUT_STAGE_DESCRIPTIONS;
   protected readonly FeatureRolloutStage = FeatureRolloutStage;
+  protected readonly stageIcon = getFeatureRolloutIcon;
 
   protected allowlistEntries = signal<FeatureFlagAllowlistEntry[]>([]);
   protected savingKey = signal<FeatureKey | null>(null);

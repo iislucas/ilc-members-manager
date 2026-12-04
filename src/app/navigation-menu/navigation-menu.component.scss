@@ -85,6 +85,13 @@
   }
 }
 
+.nav-rollout-icon {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 0.35em;
+  color: $heading-accent-color;
+}
+
 .nav-count-badge {
   margin-left: auto;
   display: inline-flex;

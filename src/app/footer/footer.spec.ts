@@ -22,7 +22,10 @@ describe('FooterComponent', () => {
       providers: [
         {
           provide: FeatureFlagsService,
-          useValue: { supportChatEnabled: supportEnabledSignal },
+          useValue: {
+            supportChatEnabled: supportEnabledSignal,
+            supportChatRollout: signal({ icon: 'fishfood', label: 'Fishfood' }),
+          },
         },
         {
           provide: RoutingService,

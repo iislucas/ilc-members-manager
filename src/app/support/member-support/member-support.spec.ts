@@ -181,4 +181,36 @@ describe('MemberSupportComponent', () => {
     expect(component.memberStatusLabel(memberRepliedThread)).toBe('Waiting for an admin');
     expect(component.lastReplyAuthorName(memberRepliedThread)).toBeNull();
   });
+
+  it('sends member replies with explicit asRole: member', async () => {
+    const thread: SupportThread = {
+      docId: 'thr_self',
+      subject: 'Self test',
+      status: SupportThreadStatus.WaitingOnMember,
+      channel: SupportChannel.InApp,
+      category: SupportCategory.Other,
+      requesterEmail: 'lucas.dixon@iliqchuan.com',
+      requesterName: 'Lucas Dixon',
+      assigneeName: 'Lucas Dixon',
+      lastMessagePreview: 'Admin reply',
+      lastMessageAt: '2026-12-04T12:00:00.000Z',
+      lastMessageRole: SupportMessageAuthorRole.Admin,
+      messageCount: 2,
+      internalNoteCount: 0,
+      hasAttachments: false,
+      unreadByAdmin: false,
+      unreadByMember: true,
+      createdAt: '2026-12-04T10:00:00.000Z',
+    };
+    component.activeThread.set(thread);
+    component.replyText.set('Replying in user role');
+
+    await component.submitReply();
+    expect(mockSupportService.replyToThread).toHaveBeenCalledWith({
+      threadId: 'thr_self',
+      bodyText: 'Replying in user role',
+      attachments: [],
+      asRole: 'member',
+    });
+  });
 });

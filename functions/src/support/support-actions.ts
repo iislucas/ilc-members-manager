@@ -612,10 +612,30 @@ export async function replyToSupportThreadCore(
     throw new HttpsError('permission-denied', 'You do not have access to this conversation.');
   }
 
-  // Determine whether caller is acting as Admin or Member (if an admin opens
-  // their own test thread from the Admin view, admins act as Admin unless they
-  // are NOT admin; if caller is requester & not admin, they act as Member).
-  const actingAsAdmin = caller.isAdmin && !isRequester ? true : caller.isAdmin;
+  // Determine whether caller is acting as Admin or Member.
+  // When an explicit `asRole` is supplied by the UI ('member' from /support/:id,
+  // 'admin' from /admin/support/:id), honor it after verifying permissions so an
+  // admin who is also the thread requester can cleanly send messages in either role.
+  let actingAsAdmin: boolean;
+  if (req.asRole === 'member') {
+    if (!isRequester) {
+      throw new HttpsError(
+        'permission-denied',
+        'Only the thread requester can reply in the member role.',
+      );
+    }
+    actingAsAdmin = false;
+  } else if (req.asRole === 'admin') {
+    if (!caller.isAdmin) {
+      throw new HttpsError(
+        'permission-denied',
+        'Admin privileges are required to reply as an administrator.',
+      );
+    }
+    actingAsAdmin = true;
+  } else {
+    actingAsAdmin = caller.isAdmin;
+  }
   const attachments = sanitizeAttachments(req.attachments);
   const nowIso = new Date().toISOString();
   const messageRef = threadRef.collection(FirestoreSubcollection.Messages).doc();
@@ -1246,10 +1266,10 @@ export async function markSupportThreadReadCore(
   }
 
   const update: Record<string, unknown> = {};
-  if (caller.isAdmin && thread.unreadByAdmin) {
+  if (req.asRole !== 'member' && caller.isAdmin && thread.unreadByAdmin) {
     update['unreadByAdmin'] = false;
   }
-  if (isRequester && thread.unreadByMember) {
+  if (req.asRole !== 'admin' && isRequester && thread.unreadByMember) {
     update['unreadByMember'] = false;
   }
   if (Object.keys(update).length > 0) {

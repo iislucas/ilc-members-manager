@@ -203,6 +203,15 @@
             <div class="menu-item submenu-item" (click)="onSelect(Views.MySupport)">
               <app-icon name="mail" width="24px" height="24px"></app-icon>
               <span>Help &amp; Support</span>
+              @if (featureFlags.supportChatRollout(); as rollout) {
+                <span
+                  class="nav-rollout-icon"
+                  [title]="rollout.label"
+                  [attr.aria-label]="rollout.label"
+                >
+                  <app-icon [name]="rollout.icon" width="15px" height="15px"></app-icon>
+                </span>
+              }
             </div>
           }
         </div>
@@ -234,6 +243,15 @@
               <div class="menu-item submenu-item" (click)="onSelect(Views.AdminSupportInbox)">
                 <app-icon name="mail" width="24px" height="24px"></app-icon>
                 <span>Support Inbox</span>
+                @if (featureFlags.supportChatRollout(); as rollout) {
+                  <span
+                    class="nav-rollout-icon"
+                    [title]="rollout.label"
+                    [attr.aria-label]="rollout.label"
+                  >
+                    <app-icon [name]="rollout.icon" width="15px" height="15px"></app-icon>
+                  </span>
+                }
                 @if (supportService.adminUnassignedCount() > 0) {
                   <span class="nav-count-badge">{{ supportService.adminUnassignedCount() }}</span>
                 }
