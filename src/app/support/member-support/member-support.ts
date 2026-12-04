@@ -291,12 +291,43 @@ export class MemberSupportComponent {
       case SupportThreadStatus.Assigned:
         return t.assigneeName ? `In progress · ${t.assigneeName}` : 'In progress';
       case SupportThreadStatus.WaitingOnMember:
-        return t.assigneeName ? `Replied by ${t.assigneeName}` : 'Admin replied';
+        return 'Waiting for your reply';
       case SupportThreadStatus.Completed:
         return 'Resolved';
       default:
         return 'Closed';
     }
+  }
+
+  lastUpdateAt(t: SupportThread): string {
+    if (this.activeThread()?.docId === t.docId) {
+      const msgs = this.messages();
+      if (msgs.length > 0) {
+        return msgs[msgs.length - 1].createdAt || t.lastMessageAt || t.createdAt;
+      }
+    }
+    return t.lastMessageAt || t.createdAt;
+  }
+
+  /**
+   * Returns the admin's display name when the most recent message was sent by an admin,
+   * or null when the member sent the most recent message ("you replied").
+   */
+  lastReplyAuthorName(t: SupportThread): string | null {
+    if (this.activeThread()?.docId === t.docId) {
+      const msgs = this.messages();
+      if (msgs.length > 0) {
+        const last = msgs[msgs.length - 1];
+        if (last.authorRole === SupportMessageAuthorRole.Admin) {
+          return last.authorName || t.assigneeName || 'ILC Support';
+        }
+        return null;
+      }
+    }
+    if (t.lastMessageRole === SupportMessageAuthorRole.Admin) {
+      return t.assigneeName || 'ILC Support';
+    }
+    return null;
   }
 
   async onNewFileSelected(event: Event): Promise<void> {
