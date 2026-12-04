@@ -5,6 +5,7 @@ import { environment } from '../../environments/environment';
 import { FirebaseStateService, createFirebaseStateServiceMock } from '../firebase-state.service';
 import { ROUTING_CONFIG, initPathPatterns, Views } from '../app.config';
 import { FindInstructorsService } from '../find-instructors.service';
+import { SupportService } from '../support/support.service';
 import { signal } from '@angular/core';
 
 describe('NavigationMenuComponent', () => {
@@ -40,6 +41,13 @@ describe('NavigationMenuComponent', () => {
             instructors: {
               get: () => undefined,
             },
+          },
+        },
+        {
+          provide: SupportService,
+          useValue: {
+            adminUnassignedCount: signal(0),
+            adminMyActiveCount: signal(0),
           },
         },
       ],

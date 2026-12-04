@@ -81,6 +81,9 @@ import { ActionQueueDialogComponent } from './action-queue-dialog/action-queue-d
 import { ActionQueueService } from './action-queue.service';
 import { PasswordSetupComponent } from './inline-auth/password-setup.component';
 import { AuthCompleteComponent } from './auth-complete/auth-complete';
+import { AdminSupportInboxComponent } from './support/admin-support-inbox/admin-support-inbox';
+import { AdminSupportThreadComponent } from './support/admin-support-thread/admin-support-thread';
+import { MemberSupportComponent } from './support/member-support/member-support';
 import { AnalyticsService } from './analytics.service';
 import { environment } from '../environments/environment';
 
@@ -192,6 +195,9 @@ const VIEWS_WITH_OWN_PASSWORD_SETUP: ReadonlySet<Views> = new Set([
     ActionQueueDialogComponent,
     PasswordSetupComponent,
     AuthCompleteComponent,
+    AdminSupportInboxComponent,
+    AdminSupportThreadComponent,
+    MemberSupportComponent,
   ],
   templateUrl: './app.html',
   styleUrl: './app.scss',
@@ -238,6 +244,10 @@ export class App {
 
   onEventTitleLoaded(title: string) {
     this.navTree.loadedEventTitle.set(title);
+  }
+
+  onSupportTitleLoaded(title: string) {
+    this.navTree.loadedSupportTitle.set(title);
   }
 
   @HostListener('document:click', ['$event'])

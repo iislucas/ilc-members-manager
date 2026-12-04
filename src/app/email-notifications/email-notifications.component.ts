@@ -102,11 +102,12 @@ export interface NotificationControlItem {
   key: TransactionalEmailKey;
   label: string;
   description: string;
-  category: 'onboarding' | 'purchases' | 'gradings' | 'digest';
+  category: 'onboarding' | 'purchases' | 'gradings' | 'digest' | 'support';
+  hasTemplate?: boolean;
 }
 
 export interface NotificationControlGroup {
-  category: 'onboarding' | 'purchases' | 'gradings' | 'digest';
+  category: 'onboarding' | 'purchases' | 'gradings' | 'digest' | 'support';
   title: string;
   description: string;
   items: NotificationControlItem[];
@@ -256,6 +257,27 @@ export const NOTIFICATION_CONTROL_GROUPS: NotificationControlGroup[] = [
         label: 'Upcoming Event Digest',
         description: 'Periodic digest of upcoming seminars and training opportunities sent to opted-in members.',
         category: 'digest',
+      },
+    ],
+  },
+  {
+    category: 'support',
+    title: 'Support Inbox',
+    description: 'Two-way email replies and confirmations sent from the portal Support Inbox.',
+    items: [
+      {
+        key: TransactionalEmailKey.SupportAdminReply,
+        label: 'Support Team Replies',
+        description: 'Threaded email copies of admin replies posted in the Support Inbox.',
+        category: 'support',
+        hasTemplate: false,
+      },
+      {
+        key: TransactionalEmailKey.SupportThreadReceived,
+        label: 'Support Request Confirmations',
+        description: 'Confirmation emails sent when a member or guest submits a new support request.',
+        category: 'support',
+        hasTemplate: false,
       },
     ],
   },

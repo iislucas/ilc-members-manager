@@ -1,0 +1,449 @@
+import { describe, it, expect, beforeEach } from 'vitest';
+import * as admin from 'firebase-admin';
+import {
+  addSupportInternalNoteCore,
+  claimSupportThreadCore,
+  createSupportThreadCore,
+  handoffSupportThreadCore,
+  linkSupportThreadMemberCore,
+  markSupportThreadReadCore,
+  replyToSupportThreadCore,
+  SupportCallerContext,
+  updateSupportThreadStatusCore,
+} from './support-actions';
+import {
+  SupportCategory,
+  SupportInternalNoteKind,
+  SupportMessageAuthorRole,
+  SupportThreadStatus,
+} from '../data-model/support';
+import { NotificationKind } from '../data-model/notifications';
+
+// ---------------------------------------------------------------------------
+// Minimal Nested-Subcollection In-Memory Firestore for Support Action Tests
+// ---------------------------------------------------------------------------
+
+type DocData = Record<string, unknown>;
+
+function applyFieldUpdates(target: DocData, patch: DocData): DocData {
+  const next: DocData = { ...target };
+  for (const [key, val] of Object.entries(patch)) {
+    const sentinel = val as { constructor?: { name?: string }; _operand?: number; operand?: number } | null;
+    const ctor = sentinel?.constructor?.name || '';
+    if (val === admin.firestore.FieldValue.delete() || ctor === 'DeleteTransform') {
+      delete next[key];
+    } else if (ctor === 'NumericIncrementTransform') {
+      const inc = sentinel?.operand ?? sentinel?._operand ?? 1;
+      const cur = typeof next[key] === 'number' ? (next[key] as number) : 0;
+      next[key] = cur + inc;
+    } else if (ctor === 'ServerTimestampTransform') {
+      next[key] = 'SERVER_TIMESTAMP';
+    } else {
+      next[key] = val;
+    }
+  }
+  return next;
+}
+
+class MemFirestore {
+  readonly docs = new Map<string, DocData>();
+  private seq = 0;
+
+  seed(path: string, data: DocData): void {
+    this.docs.set(path, { ...data });
+  }
+
+  getDoc(path: string): DocData | undefined {
+    const d = this.docs.get(path);
+    return d ? { ...d } : undefined;
+  }
+
+  listCollection(collPath: string): Array<{ id: string; data: DocData }> {
+    const prefix = `${collPath}/`;
+    const out: Array<{ id: string; data: DocData }> = [];
+    for (const [p, data] of this.docs.entries()) {
+      if (!p.startsWith(prefix)) continue;
+      const rest = p.slice(prefix.length);
+      if (!rest.includes('/')) {
+        out.push({ id: rest, data: { ...data } });
+      }
+    }
+    return out;
+  }
+
+  private makeDocRef(path: string) {
+    const id = path.split('/').pop()!;
+    const self = this;
+    return {
+      id,
+      path,
+      async get() {
+        const d = self.docs.get(path);
+        return {
+          id,
+          exists: d !== undefined,
+          data: () => (d ? { ...d } : undefined),
+        };
+      },
+      async set(data: DocData, opts?: { merge?: boolean }) {
+        const base = opts?.merge ? self.docs.get(path) || {} : {};
+        self.docs.set(path, applyFieldUpdates(base, data));
+      },
+      async update(patch: DocData) {
+        const cur = self.docs.get(path);
+        if (!cur) throw new Error(`NOT_FOUND: ${path}`);
+        self.docs.set(path, applyFieldUpdates(cur, patch));
+      },
+      collection(sub: string) {
+        return self.makeCollRef(`${path}/${sub}`);
+      },
+    };
+  }
+
+  private makeQuery(
+    collPath: string,
+    filters: Array<{ field: string; op: string; value: unknown }>,
+    limitNum?: number,
+  ) {
+    const self = this;
+    return {
+      where(field: string, op: string, value: unknown) {
+        return self.makeQuery(collPath, [...filters, { field, op, value }], limitNum);
+      },
+      limit(n: number) {
+        return self.makeQuery(collPath, filters, n);
+      },
+      async get() {
+        let items = self.listCollection(collPath);
+        for (const f of filters) {
+          items = items.filter((item) => {
+            const v = item.data[f.field];
+            if (f.op === '==') return v === f.value;
+            if (f.op === '>=') return String(v ?? '') >= String(f.value ?? '');
+            if (f.op === 'array-contains') return Array.isArray(v) && v.includes(f.value);
+            return true;
+          });
+        }
+        if (limitNum !== undefined) {
+          items = items.slice(0, limitNum);
+        }
+        const docs = items.map((item) => ({
+          id: item.id,
+          exists: true,
+          data: () => ({ ...item.data }),
+        }));
+        return { docs, empty: docs.length === 0, size: docs.length };
+      },
+    };
+  }
+
+  private makeCollRef(collPath: string) {
+    const self = this;
+    return {
+      doc(id?: string) {
+        const docId = id || `auto_${++self.seq}`;
+        return self.makeDocRef(`${collPath}/${docId}`);
+      },
+      where(field: string, op: string, value: unknown) {
+        return self.makeQuery(collPath, [{ field, op, value }]);
+      },
+      async get() {
+        return self.makeQuery(collPath, []).get();
+      },
+    };
+  }
+
+  asFirestore(): admin.firestore.Firestore {
+    const self = this;
+    return {
+      collection(name: string) {
+        return self.makeCollRef(name);
+      },
+      doc(path: string) {
+        return self.makeDocRef(path);
+      },
+      batch() {
+        const ops: Array<() => Promise<void>> = [];
+        return {
+          set(ref: { set: (d: DocData, o?: { merge?: boolean }) => Promise<void> }, data: DocData, opts?: { merge?: boolean }) {
+            ops.push(() => ref.set(data, opts));
+          },
+          update(ref: { update: (d: DocData) => Promise<void> }, data: DocData) {
+            ops.push(() => ref.update(data));
+          },
+          async commit() {
+            for (const op of ops) await op();
+          },
+        };
+      },
+      async runTransaction<T>(fn: (tx: unknown) => Promise<T>): Promise<T> {
+        const tx = {
+          get: (ref: { get: () => Promise<unknown> }) => ref.get(),
+          set: (ref: { set: (d: DocData, o?: { merge?: boolean }) => Promise<void> }, data: DocData, opts?: { merge?: boolean }) =>
+            ref.set(data, opts),
+          update: (ref: { update: (d: DocData) => Promise<void> }, data: DocData) =>
+            ref.update(data),
+        };
+        return fn(tx);
+      },
+    } as unknown as admin.firestore.Firestore;
+  }
+}
+
+describe('support-actions', () => {
+  let mem: MemFirestore;
+  let db: admin.firestore.Firestore;
+
+  const adminLucas: SupportCallerContext = {
+    email: 'lucas.dixon@iliqchuan.com',
+    isAdmin: true,
+    memberDocIds: ['admin_lucas'],
+    memberDocId: 'admin_lucas',
+    memberId: 'FR1',
+    displayName: 'Lucas Dixon',
+  };
+
+  const adminYen: SupportCallerContext = {
+    email: 'yen@iliqchuan.com',
+    isAdmin: true,
+    memberDocIds: ['admin_yen'],
+    memberDocId: 'admin_yen',
+    memberId: 'US1',
+    displayName: 'Yen Lee Chin',
+  };
+
+  const memberNik: SupportCallerContext = {
+    email: 'me@nik-orlov.com',
+    isAdmin: false,
+    memberDocIds: ['mem_nik'],
+    memberDocId: 'mem_nik',
+    memberId: 'HK10',
+    displayName: 'Nik Orlov',
+  };
+
+  beforeEach(() => {
+    mem = new MemFirestore();
+    db = mem.asFirestore();
+
+    mem.seed('acl/lucas.dixon@iliqchuan.com', { isAdmin: true, memberDocIds: ['admin_lucas'] });
+    mem.seed('members/admin_lucas', { name: 'Lucas Dixon', memberId: 'FR1', emails: ['lucas.dixon@iliqchuan.com'] });
+
+    mem.seed('acl/yen@iliqchuan.com', { isAdmin: true, memberDocIds: ['admin_yen'] });
+    mem.seed('members/admin_yen', { name: 'Yen Lee Chin', memberId: 'US1', emails: ['yen@iliqchuan.com'] });
+
+    mem.seed('acl/me@nik-orlov.com', { isAdmin: false, memberDocIds: ['mem_nik'] });
+    mem.seed('members/mem_nik', { name: 'Nik Orlov', memberId: 'HK10', emails: ['me@nik-orlov.com'] });
+  });
+
+  it('creates a thread for a signed-in member and notifies all admins', async () => {
+    const res = await createSupportThreadCore(db, memberNik, {
+      subject: 'Missing Vimeo videos',
+      bodyText: 'Hi, I am missing 13 videos from Vimeo.',
+      category: SupportCategory.Videos,
+    });
+
+    expect(res.success).toBe(true);
+    expect(res.status).toBe(SupportThreadStatus.Open);
+
+    const thread = mem.getDoc(`support_threads/${res.threadId}`);
+    expect(thread?.requesterEmail).toBe('me@nik-orlov.com');
+    expect(thread?.memberDocId).toBe('mem_nik');
+    expect(thread?.memberId).toBe('HK10');
+    expect(thread?.unreadByAdmin).toBe(true);
+    expect(thread?.messageCount).toBe(1);
+
+    // Both admins receive SupportThreadNew notification
+    const lucasNotif = mem.getDoc(`members/admin_lucas/notifications/${res.threadId}_support_new`);
+    const yenNotif = mem.getDoc(`members/admin_yen/notifications/${res.threadId}_support_new`);
+    expect(lucasNotif?.kind).toBe(NotificationKind.SupportThreadNew);
+    expect(yenNotif?.kind).toBe(NotificationKind.SupportThreadNew);
+  });
+
+  it('allows a signed-out guest with a valid email, auto-links matching member, and blocks honeypot/invalid email', async () => {
+    await expect(
+      createSupportThreadCore(db, null, {
+        subject: 'Help logging in',
+        bodyText: 'Test',
+        guestEmail: 'not-an-email',
+      }),
+    ).rejects.toThrow(/valid email/i);
+
+    await expect(
+      createSupportThreadCore(db, null, {
+        subject: 'Spam',
+        bodyText: 'Buy now',
+        guestEmail: 'bot@example.com',
+        website: 'http://spam.example.com',
+      }),
+    ).rejects.toThrow(/Invalid submission/i);
+
+    const res = await createSupportThreadCore(db, null, {
+      subject: 'Cannot sign in',
+      bodyText: 'My login link expired.',
+      guestName: 'Nik',
+      guestEmail: 'ME@NIK-ORLOV.COM',
+      category: SupportCategory.Login,
+    });
+
+    const thread = mem.getDoc(`support_threads/${res.threadId}`);
+    expect(thread?.requesterEmail).toBe('me@nik-orlov.com');
+    expect(thread?.memberDocId).toBe('mem_nik');
+    expect(thread?.lastMessageRole).toBe(SupportMessageAuthorRole.Guest);
+  });
+
+  it('claims an unassigned thread atomically, prevents duplicate claims by another admin, and dismisses other admins new-thread alert', async () => {
+    const created = await createSupportThreadCore(db, memberNik, {
+      subject: 'Video access help',
+      bodyText: 'Please check my account.',
+    });
+
+    const claim = await claimSupportThreadCore(db, adminLucas, { threadId: created.threadId });
+    expect(claim.assigneeEmail).toBe('lucas.dixon@iliqchuan.com');
+    expect(claim.status).toBe(SupportThreadStatus.Assigned);
+
+    // Yen's SupportThreadNew notification is auto-dismissed
+    const yenNotif = mem.getDoc(`members/admin_yen/notifications/${created.threadId}_support_new`);
+    expect(yenNotif?.dismissed).toBe(true);
+
+    // Second admin trying to claim without force fails with conflict
+    await expect(
+      claimSupportThreadCore(db, adminYen, { threadId: created.threadId }),
+    ).rejects.toThrow(/already accepted by Lucas Dixon/i);
+
+    // Internal status_change note was recorded in internal_notes (NOT messages)
+    const notes = mem.listCollection(`support_threads/${created.threadId}/internal_notes`);
+    expect(notes.length).toBe(1);
+    expect(notes[0].data.kind).toBe(SupportInternalNoteKind.StatusChange);
+  });
+
+  it('hands off a thread to another admin with a private handoff note and notifies the target admin', async () => {
+    const created = await createSupportThreadCore(db, memberNik, {
+      subject: 'Shaolin I-Jing DVD',
+      bodyText: 'Do we have Shaolin I-Jing?',
+    });
+    await claimSupportThreadCore(db, adminLucas, { threadId: created.threadId });
+
+    // Non-admin handoff rejected
+    await expect(
+      handoffSupportThreadCore(db, adminLucas, {
+        threadId: created.threadId,
+        targetAdminEmail: 'me@nik-orlov.com',
+      }),
+    ).rejects.toThrow(/not an active administrator/i);
+
+    const handoff = await handoffSupportThreadCore(db, adminLucas, {
+      threadId: created.threadId,
+      targetAdminEmail: 'yen@iliqchuan.com',
+      note: 'Can you check if HQ has the DVD master?',
+    });
+
+    expect(handoff.assigneeEmail).toBe('yen@iliqchuan.com');
+    expect(handoff.assigneeName).toBe('Yen Lee Chin');
+
+    const thread = mem.getDoc(`support_threads/${created.threadId}`);
+    expect(thread?.assigneeEmail).toBe('yen@iliqchuan.com');
+    expect(thread?.unreadByAdmin).toBe(true);
+
+    const notes = mem.listCollection(`support_threads/${created.threadId}/internal_notes`);
+    const handoffNote = notes.find((n) => n.data.kind === SupportInternalNoteKind.Handoff);
+    expect(handoffNote?.data.bodyText).toContain('Can you check if HQ has the DVD master?');
+
+    // Public messages subcollection still only has the member's original message
+    const publicMessages = mem.listCollection(`support_threads/${created.threadId}/messages`);
+    expect(publicMessages.length).toBe(1);
+
+    // Yen received SupportThreadAssigned notification
+    const yenNotifs = mem.listCollection('members/admin_yen/notifications');
+    expect(yenNotifs.some((n) => n.data.kind === NotificationKind.SupportThreadAssigned)).toBe(true);
+  });
+
+  it('queues outbound threaded email with specific admin name on admin reply, completes, and auto-reopens when member replies later', async () => {
+    const created = await createSupportThreadCore(db, memberNik, {
+      subject: 'Video missing',
+      bodyText: 'Missing Phoenix Eye',
+    });
+
+    // Admin replies directly on unassigned thread -> auto-claims + queues email with admin name
+    const reply = await replyToSupportThreadCore(db, adminLucas, {
+      threadId: created.threadId,
+      bodyText: 'Hi Nik, I just granted Phoenix Eye!',
+    });
+
+    expect(reply.autoClaimed).toBe(true);
+    expect(reply.status).toBe(SupportThreadStatus.WaitingOnMember);
+    expect(reply.mailQueueDocId).toBeTruthy();
+
+    const mailDoc = mem.getDoc(`mail/${reply.mailQueueDocId}`);
+    expect(mailDoc?.to).toBe('me@nik-orlov.com');
+    expect(mailDoc?.fromName).toBe('Lucas Dixon — ILC Support');
+    expect((mailDoc?.headers as Record<string, string>)['X-ILC-Support-Thread-Id']).toBe(
+      created.threadId,
+    );
+    expect(String(mailDoc?.subject)).toContain(`[Ref: #${created.threadId}]`);
+
+    // Member gets SupportThreadAdminReplied notification
+    const nikNotifs = mem.listCollection('members/mem_nik/notifications');
+    expect(nikNotifs.some((n) => n.data.kind === NotificationKind.SupportThreadAdminReplied)).toBe(
+      true,
+    );
+
+    // Admin marks complete
+    const completed = await updateSupportThreadStatusCore(db, adminLucas, {
+      threadId: created.threadId,
+      action: 'complete',
+    });
+    expect(completed.status).toBe(SupportThreadStatus.Completed);
+
+    // Member sends a follow-up -> auto-reopens to Lucas (previous owner) and alerts Lucas
+    const followup = await replyToSupportThreadCore(db, memberNik, {
+      threadId: created.threadId,
+      bodyText: 'Actually one more title is missing!',
+    });
+    expect(followup.status).toBe(SupportThreadStatus.Assigned);
+
+    const threadAfter = mem.getDoc(`support_threads/${created.threadId}`);
+    expect(threadAfter?.assigneeEmail).toBe('lucas.dixon@iliqchuan.com');
+    expect(threadAfter?.unreadByAdmin).toBe(true);
+    expect(threadAfter?.completedAt).toBeUndefined();
+
+    const lucasNotifs = mem.listCollection('members/admin_lucas/notifications');
+    expect(
+      lucasNotifs.some((n) => n.data.kind === NotificationKind.SupportThreadMemberReplied),
+    ).toBe(true);
+  });
+
+  it('supports private internal notes, release-to-queue, member linking, and read clearing', async () => {
+    const created = await createSupportThreadCore(db, null, {
+      subject: 'Guest inquiry',
+      bodyText: 'Hello!',
+      guestEmail: 'unknown@example.com',
+      guestName: 'Guest User',
+    });
+
+    await claimSupportThreadCore(db, adminLucas, { threadId: created.threadId });
+    const noteRes = await addSupportInternalNoteCore(db, adminLucas, {
+      threadId: created.threadId,
+      bodyText: 'Internal check: verified Stripe order.',
+    });
+    expect(noteRes.success).toBe(true);
+
+    // Link to Nik's member profile
+    const linkRes = await linkSupportThreadMemberCore(db, adminLucas, {
+      threadId: created.threadId,
+      memberDocId: 'mem_nik',
+    });
+    expect(linkRes.memberId).toBe('HK10');
+
+    // Release back to unassigned queue
+    const released = await updateSupportThreadStatusCore(db, adminLucas, {
+      threadId: created.threadId,
+      action: 'release',
+    });
+    expect(released.status).toBe(SupportThreadStatus.Open);
+    expect(mem.getDoc(`support_threads/${created.threadId}`)?.assigneeEmail).toBeUndefined();
+
+    // Mark read as admin
+    await markSupportThreadReadCore(db, adminLucas, { threadId: created.threadId });
+    expect(mem.getDoc(`support_threads/${created.threadId}`)?.unreadByAdmin).toBe(false);
+  });
+});

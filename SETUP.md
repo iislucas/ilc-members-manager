@@ -46,6 +46,7 @@ Make sure the following Google Cloud Project APIs are enabled in your console:
 
 - **Secret Manager API** (`secretmanager.googleapis.com`)
 - **Google Calendar API** (`calendar-json.googleapis.com`)
+- **Gmail API** (`gmail.googleapis.com`) *(optional — only needed when enabling inbound `web-helper-team@` email sync into the Support Inbox)*
 
 To set the quota project on your authenticated CLI:
 
@@ -87,6 +88,13 @@ Set required API credentials securely using Secret Manager via the Firebase CLI:
    ```bash
    firebase functions:secrets:set STRIPE_WEBHOOK_SECRET
    ```
+5. **Support Inbox Inbound Email Credentials (`GMAIL_SUPPORT_CREDENTIALS`)**:
+   Used by `syncInboundSupportEmails` and `manualSyncSupportEmails` to pull emails sent to `web-helper-team@iliqchuan.com` into `/admin/support`.
+   - **Recommended initial setup (deploy in-app chat first, wire Gmail later):** store `{}` as a placeholder so `firebase deploy` succeeds while keeping inbound email sync cleanly in no-op mode:
+     ```bash
+     printf '{}' | firebase functions:secrets:set GMAIL_SUPPORT_CREDENTIALS
+     ```
+   - When you are ready to enable live inbound email sync, replace `{}` with a Google Workspace Service Account JSON key (or OAuth2 refresh token JSON) — see [Section 5.11](#511-support-inbox--inbound-email-sync-gmail_support_credentials).
 
 ---
 
@@ -367,6 +375,45 @@ Administrators have access to real-time email management tools in the portal via
 - **Zero Client Access to `/mail`**: `firestore.rules` enforces `allow write: if false;` on `/mail/{mailId}`. No client browser or API token can directly push or manipulate email queue documents.
 - **Strict Administrator Verification**: Outbound test sending via `sendAdminTestEmail` and retries via `retryMailItem` require active authentication and strictly verify that the user is an administrator via `await assertAdmin(request)`. Non-admin or unauthenticated calls are rejected with `permission-denied`.
 - **Server-Only Transactional Dispatch**: All automated transactional emails are produced solely by backend Cloud Functions in response to cryptographically verified webhooks (Stripe signature checking) or secure server-side cron jobs. The system cannot be used as an open relay or abused by third parties.
+
+### 5.11 Support Inbox & Inbound Email Sync (`GMAIL_SUPPORT_CREDENTIALS`)
+
+The portal includes a unified **Support Inbox** (`/admin/support`) and **Member & Guest Support Chat** (`/support`) backed by `functions/src/support/support-actions.ts` and `functions/src/support/inbound-email-sync.ts`.
+
+#### Option A: Deploy In-App Chat First, Wire Gmail Later (Recommended Initial Setup)
+
+All in-app support chat features (member/guest submissions, file attachments, admin Accept / Hand Off / Internal Notes / Mark Complete workflows, Web Push alerts, and outbound email copies via `/mail`) work immediately without Gmail API credentials.
+
+Because `syncInboundSupportEmails` and `manualSyncSupportEmails` bind the `GMAIL_SUPPORT_CREDENTIALS` secret, create it with a `{}` placeholder before your first deploy so Firebase deployment succeeds and the inbound sync functions cleanly no-op until you are ready:
+
+```bash
+printf '{}' | firebase functions:secrets:set GMAIL_SUPPORT_CREDENTIALS
+```
+
+*(Also ensure Firestore rules, composite indexes, and Storage rules are deployed via `firebase deploy --only firestore:rules,firestore:indexes,storage`.)*
+
+#### Option B: Wire Live `web-helper-team@iliqchuan.com` Inbound Email Sync
+
+When you are ready for emails sent to `web-helper-team@iliqchuan.com` to flow automatically into `/admin/support` (via the `notifications@iliqchuan.com` mailbox):
+
+1. **Add `notifications@iliqchuan.com` to the `web-helper-team@iliqchuan.com` Google Group** so inbound support emails are delivered to that mailbox.
+2. **Enable the Gmail API** (`gmail.googleapis.com`) in Google Cloud Console for your Firebase project.
+3. **Create a GCP Service Account & JSON Key** (recommended — never expires):
+   - In Google Cloud Console -> **IAM & Admin -> Service Accounts -> Create Service Account** (e.g. `ilc-support-email-sync`; no GCP IAM roles are needed).
+   - Copy the service account's numeric **Unique ID** (OAuth2 Client ID).
+   - Open the **Keys** tab -> **Add Key -> Create new key -> JSON** to download the key file.
+4. **Authorize Domain-Wide Delegation in Google Workspace Admin** (`admin.google.com`):
+   - Go to **Security -> Access and data control -> API controls -> Manage Domain Wide Delegation -> Add new**.
+   - **Client ID**: paste the service account's numeric **Unique ID**.
+   - **OAuth scopes**: `https://www.googleapis.com/auth/gmail.modify` (reads inbound mail in `notifications@iliqchuan.com` and applies the `PortalSynced` label).
+   - Click **Authorize**.
+5. **Upload the JSON Key to Cloud Secret Manager**:
+   ```bash
+   firebase functions:secrets:set GMAIL_SUPPORT_CREDENTIALS < path/to/service-account-key.json
+   ```
+   Delete the local `.json` key file after uploading.
+   *(Alternative: instead of Domain-Wide Delegation, you may store an OAuth2 refresh token JSON `{ "client_id": "...", "client_secret": "...", "refresh_token": "..." }` from an **Internal** Workspace OAuth client authorized for `notifications@iliqchuan.com` with `https://www.googleapis.com/auth/gmail.modify`.)*
+6. **Verify**: Deploy functions (`pnpm run deploy:functions`), open `/admin/support`, and click **Sync Email** to run `manualSyncSupportEmails` immediately.
 
 ---
 

@@ -6,6 +6,7 @@ import { RoutingService } from '../routing.service';
 import { AppPathPatterns, Views } from '../app.config';
 import { IconComponent } from '../icons/icon.component';
 import { FindInstructorsService } from '../find-instructors.service';
+import { SupportService } from '../support/support.service';
 import { ExpiryStatus, hasActiveMembership } from '../../../functions/src/data-model/members';
 import { getMemberExpiryStatus, getInstructorExpiryStatus } from '../member-tags';
 
@@ -22,6 +23,7 @@ export class NavigationMenuComponent {
   public firebaseService = inject(FirebaseStateService);
   public routingService: RoutingService<AppPathPatterns> = inject(RoutingService);
   public findInstructorsService = inject(FindInstructorsService);
+  public supportService = inject(SupportService);
 
   public closeMenu = output<void>();
   public currentView = this.routingService.matchedPatternId;
@@ -87,7 +89,9 @@ export class NavigationMenuComponent {
       view === Views.MySchools ||
       view === Views.MySchoolEdit ||
       view === Views.Notifications ||
-      view === Views.UserNotificationSettings
+      view === Views.UserNotificationSettings ||
+      view === Views.MySupport ||
+      view === Views.MySupportThread
     ) {
       return 'me';
     }
@@ -194,6 +198,12 @@ export class NavigationMenuComponent {
       case Views.ManageEventRegistration:
       case Views.ManageEventRegistrationsEdit:
         return 'Edit Registration Setup';
+      case Views.MySupport:
+      case Views.MySupportThread:
+        return 'Help & Support';
+      case Views.AdminSupportInbox:
+      case Views.AdminSupportThread:
+        return 'Support Inbox';
       default: return 'Unknown View';
     }
   }

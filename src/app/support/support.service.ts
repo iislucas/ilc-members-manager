@@ -1,0 +1,461 @@
+/* support.service.ts
+ *
+ * Signal-first Angular service wrapping Firestore real-time listeners, Firebase
+ * Storage attachment uploads/downloads, and Callable Cloud Functions for the
+ * unified Support Inbox & In-App Admin Chat.
+ */
+
+import { DestroyRef, effect, inject, Injectable, signal } from '@angular/core';
+import {
+  collection,
+  doc,
+  getFirestore,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  Unsubscribe,
+  where,
+} from 'firebase/firestore';
+import { getFunctions, httpsCallable } from 'firebase/functions';
+import { getDownloadURL, getStorage, ref, uploadBytes } from 'firebase/storage';
+import { FirebaseStateService } from '../firebase-state.service';
+import { DataManagerService } from '../data-manager.service';
+import { ACL } from '../../../functions/src/data-model/system';
+import {
+  AddSupportInternalNoteRequest,
+  AddSupportInternalNoteResponse,
+  ClaimSupportThreadRequest,
+  ClaimSupportThreadResponse,
+  CreateSupportThreadRequest,
+  CreateSupportThreadResponse,
+  HandoffSupportThreadRequest,
+  HandoffSupportThreadResponse,
+  LinkSupportThreadMemberRequest,
+  LinkSupportThreadMemberResponse,
+  MarkSupportThreadReadRequest,
+  MarkSupportThreadReadResponse,
+  ReplyToSupportThreadRequest,
+  ReplyToSupportThreadResponse,
+  SupportAttachment,
+  SupportInternalNote,
+  SupportMessage,
+  SupportThread,
+  SupportThreadStatus,
+  SyncInboundSupportEmailsResponse,
+  UpdateSupportThreadStatusRequest,
+  UpdateSupportThreadStatusResponse,
+  firestoreDocToSupportInternalNote,
+  firestoreDocToSupportMessage,
+  firestoreDocToSupportThread,
+} from '../../../functions/src/data-model/support';
+import { FirestoreCollection, FirestoreSubcollection } from '../../../functions/src/data-model/collections';
+
+export interface SupportAdminOption {
+  email: string;
+  name: string;
+  memberDocIds: string[];
+}
+
+const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+const ALLOWED_UPLOAD_TYPES = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'application/pdf',
+]);
+
+@Injectable({ providedIn: 'root' })
+export class SupportService {
+  private firebaseState = inject(FirebaseStateService);
+  private dataManager = inject(DataManagerService, { optional: true });
+  private destroyRef = inject(DestroyRef);
+
+  private db = this.firebaseState.app ? getFirestore(this.firebaseState.app) : null;
+  private functions = this.firebaseState.app ? getFunctions(this.firebaseState.app) : null;
+  private storage = this.firebaseState.app ? getStorage(this.firebaseState.app) : null;
+
+  // Live badge counts for admins (used in Navigation Menu & Home Admin card)
+  readonly adminUnassignedCount = signal<number>(0);
+  readonly adminMyActiveCount = signal<number>(0);
+
+  private urlCache = new Map<string, string>();
+  private badgeUnsub: Unsubscribe | null = null;
+
+  constructor() {
+    effect(() => {
+      const user = this.firebaseState.user();
+      this.badgeUnsub?.();
+      this.badgeUnsub = null;
+
+      if (!user?.isAdmin || !this.db) {
+        this.adminUnassignedCount.set(0);
+        this.adminMyActiveCount.set(0);
+        return;
+      }
+
+      const myEmail = (user.firebaseUser.email || '').trim().toLowerCase();
+      const q = query(
+        collection(this.db, FirestoreCollection.SupportThreads),
+        where('status', 'in', [
+          SupportThreadStatus.Open,
+          SupportThreadStatus.Assigned,
+          SupportThreadStatus.WaitingOnMember,
+        ]),
+        limit(200),
+      );
+      this.badgeUnsub = onSnapshot(
+        q,
+        (snap) => {
+          let unassigned = 0;
+          let mine = 0;
+          for (const d of snap.docs) {
+            const t = d.data() as Partial<SupportThread>;
+            if (t.status === SupportThreadStatus.Open) unassigned++;
+            if (
+              t.assigneeEmail === myEmail &&
+              (t.status === SupportThreadStatus.Assigned || t.unreadByAdmin)
+            ) {
+              mine++;
+            }
+          }
+          this.adminUnassignedCount.set(unassigned);
+          this.adminMyActiveCount.set(mine);
+        },
+        () => {
+          // Silently ignore permission transient errors during auth transitions
+        },
+      );
+    });
+
+    this.destroyRef.onDestroy(() => {
+      this.badgeUnsub?.();
+    });
+  }
+
+  private requireDb() {
+    if (!this.db) throw new Error('Firestore is not initialized.');
+    return this.db;
+  }
+
+  private requireFunctions() {
+    if (!this.functions) throw new Error('Firebase Functions is not initialized.');
+    return this.functions;
+  }
+
+  private requireStorage() {
+    if (!this.storage) throw new Error('Firebase Storage is not initialized.');
+    return this.storage;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Real-Time Firestore Listeners
+  // ---------------------------------------------------------------------------
+
+  watchAdminThreads(
+    onData: (threads: SupportThread[]) => void,
+    onError?: (err: Error) => void,
+  ): Unsubscribe {
+    const q = query(
+      collection(this.requireDb(), FirestoreCollection.SupportThreads),
+      orderBy('lastMessageAt', 'desc'),
+      limit(200),
+    );
+    return onSnapshot(
+      q,
+      (snap) => {
+        onData(snap.docs.map((d) => firestoreDocToSupportThread(d)));
+      },
+      (err) => onError?.(err),
+    );
+  }
+
+  watchMyThreads(
+    email: string,
+    memberDocId: string | undefined,
+    onData: (threads: SupportThread[]) => void,
+    onError?: (err: Error) => void,
+  ): Unsubscribe {
+    const normalizedEmail = (email || '').trim().toLowerCase();
+    const byEmail = new Map<string, SupportThread>();
+    const byMember = new Map<string, SupportThread>();
+
+    const emitMerged = () => {
+      const merged = new Map<string, SupportThread>();
+      for (const [id, t] of byEmail) merged.set(id, t);
+      for (const [id, t] of byMember) merged.set(id, t);
+      const list = Array.from(merged.values()).sort((a, b) =>
+        (b.lastMessageAt || '').localeCompare(a.lastMessageAt || ''),
+      );
+      onData(list);
+    };
+
+    const unsubs: Unsubscribe[] = [];
+    const db = this.requireDb();
+
+    if (normalizedEmail) {
+      const qEmail = query(
+        collection(db, FirestoreCollection.SupportThreads),
+        where('requesterEmail', '==', normalizedEmail),
+        orderBy('lastMessageAt', 'desc'),
+        limit(100),
+      );
+      unsubs.push(
+        onSnapshot(
+          qEmail,
+          (snap) => {
+            byEmail.clear();
+            for (const d of snap.docs) {
+              byEmail.set(d.id, firestoreDocToSupportThread(d));
+            }
+            emitMerged();
+          },
+          (err) => onError?.(err),
+        ),
+      );
+    }
+
+    if (memberDocId) {
+      const qMember = query(
+        collection(db, FirestoreCollection.SupportThreads),
+        where('memberDocId', '==', memberDocId),
+        orderBy('lastMessageAt', 'desc'),
+        limit(100),
+      );
+      unsubs.push(
+        onSnapshot(
+          qMember,
+          (snap) => {
+            byMember.clear();
+            for (const d of snap.docs) {
+              byMember.set(d.id, firestoreDocToSupportThread(d));
+            }
+            emitMerged();
+          },
+          (err) => onError?.(err),
+        ),
+      );
+    }
+
+    return () => {
+      for (const u of unsubs) u();
+    };
+  }
+
+  watchThread(
+    threadId: string,
+    onData: (thread: SupportThread | null) => void,
+    onError?: (err: Error) => void,
+  ): Unsubscribe {
+    const docRef = doc(this.requireDb(), FirestoreCollection.SupportThreads, threadId);
+    return onSnapshot(
+      docRef,
+      (snap) => {
+        if (!snap.exists()) {
+          onData(null);
+          return;
+        }
+        onData(firestoreDocToSupportThread(snap));
+      },
+      (err) => onError?.(err),
+    );
+  }
+
+  watchMessages(
+    threadId: string,
+    onData: (messages: SupportMessage[]) => void,
+    onError?: (err: Error) => void,
+  ): Unsubscribe {
+    const q = query(
+      collection(
+        this.requireDb(),
+        FirestoreCollection.SupportThreads,
+        threadId,
+        FirestoreSubcollection.Messages,
+      ),
+      orderBy('createdAt', 'asc'),
+      limit(300),
+    );
+    return onSnapshot(
+      q,
+      (snap) => onData(snap.docs.map((d) => firestoreDocToSupportMessage(d))),
+      (err) => onError?.(err),
+    );
+  }
+
+  watchInternalNotes(
+    threadId: string,
+    onData: (notes: SupportInternalNote[]) => void,
+    onError?: (err: Error) => void,
+  ): Unsubscribe {
+    const q = query(
+      collection(
+        this.requireDb(),
+        FirestoreCollection.SupportThreads,
+        threadId,
+        FirestoreSubcollection.InternalNotes,
+      ),
+      orderBy('createdAt', 'asc'),
+      limit(300),
+    );
+    return onSnapshot(
+      q,
+      (snap) => onData(snap.docs.map((d) => firestoreDocToSupportInternalNote(d))),
+      (err) => onError?.(err),
+    );
+  }
+
+  watchAdminsDirectory(
+    onData: (admins: SupportAdminOption[]) => void,
+    onError?: (err: Error) => void,
+  ): Unsubscribe {
+    const q = query(
+      collection(this.requireDb(), FirestoreCollection.Acl),
+      where('isAdmin', '==', true),
+    );
+    return onSnapshot(
+      q,
+      (snap) => {
+        const list: SupportAdminOption[] = snap.docs
+          .map((d) => {
+            const acl = d.data() as ACL;
+            const memberDocIds = acl.memberDocIds || [];
+            let name = d.id;
+            for (const mId of memberDocIds) {
+              const m = this.dataManager?.members.get(mId);
+              if (m?.name?.trim()) {
+                name = m.name.trim();
+                break;
+              }
+            }
+            return { email: d.id, name, memberDocIds };
+          })
+          .sort((a, b) => a.name.localeCompare(b.name));
+        onData(list);
+      },
+      (err) => onError?.(err),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Callable Cloud Functions
+  // ---------------------------------------------------------------------------
+
+  async createThread(req: CreateSupportThreadRequest): Promise<CreateSupportThreadResponse> {
+    const fn = httpsCallable<CreateSupportThreadRequest, CreateSupportThreadResponse>(
+      this.requireFunctions(),
+      'createSupportThread',
+    );
+    return (await fn(req)).data;
+  }
+
+  async replyToThread(req: ReplyToSupportThreadRequest): Promise<ReplyToSupportThreadResponse> {
+    const fn = httpsCallable<ReplyToSupportThreadRequest, ReplyToSupportThreadResponse>(
+      this.requireFunctions(),
+      'replyToSupportThread',
+    );
+    return (await fn(req)).data;
+  }
+
+  async claimThread(req: ClaimSupportThreadRequest): Promise<ClaimSupportThreadResponse> {
+    const fn = httpsCallable<ClaimSupportThreadRequest, ClaimSupportThreadResponse>(
+      this.requireFunctions(),
+      'claimSupportThread',
+    );
+    return (await fn(req)).data;
+  }
+
+  async handoffThread(req: HandoffSupportThreadRequest): Promise<HandoffSupportThreadResponse> {
+    const fn = httpsCallable<HandoffSupportThreadRequest, HandoffSupportThreadResponse>(
+      this.requireFunctions(),
+      'handoffSupportThread',
+    );
+    return (await fn(req)).data;
+  }
+
+  async updateStatus(
+    req: UpdateSupportThreadStatusRequest,
+  ): Promise<UpdateSupportThreadStatusResponse> {
+    const fn = httpsCallable<UpdateSupportThreadStatusRequest, UpdateSupportThreadStatusResponse>(
+      this.requireFunctions(),
+      'updateSupportThreadStatus',
+    );
+    return (await fn(req)).data;
+  }
+
+  async addInternalNote(
+    req: AddSupportInternalNoteRequest,
+  ): Promise<AddSupportInternalNoteResponse> {
+    const fn = httpsCallable<AddSupportInternalNoteRequest, AddSupportInternalNoteResponse>(
+      this.requireFunctions(),
+      'addSupportInternalNote',
+    );
+    return (await fn(req)).data;
+  }
+
+  async linkMember(req: LinkSupportThreadMemberRequest): Promise<LinkSupportThreadMemberResponse> {
+    const fn = httpsCallable<LinkSupportThreadMemberRequest, LinkSupportThreadMemberResponse>(
+      this.requireFunctions(),
+      'linkSupportThreadMember',
+    );
+    return (await fn(req)).data;
+  }
+
+  async markRead(req: MarkSupportThreadReadRequest): Promise<MarkSupportThreadReadResponse> {
+    const fn = httpsCallable<MarkSupportThreadReadRequest, MarkSupportThreadReadResponse>(
+      this.requireFunctions(),
+      'markSupportThreadRead',
+    );
+    return (await fn(req)).data;
+  }
+
+  async manualSyncEmails(): Promise<SyncInboundSupportEmailsResponse> {
+    const fn = httpsCallable<void, SyncInboundSupportEmailsResponse>(
+      this.requireFunctions(),
+      'manualSyncSupportEmails',
+    );
+    return (await fn()).data;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Firebase Storage Attachment Helpers
+  // ---------------------------------------------------------------------------
+
+  async uploadAttachment(
+    file: File,
+    target: { threadId: string } | { pendingOwnerEmail: string },
+  ): Promise<SupportAttachment> {
+    if (file.size > MAX_UPLOAD_BYTES) {
+      throw new Error(`"${file.name}" exceeds the 10 MB file size limit.`);
+    }
+    if (!ALLOWED_UPLOAD_TYPES.has(file.type)) {
+      throw new Error(`Unsupported file type "${file.type}". Please attach PNG, JPG, WebP, GIF, or PDF.`);
+    }
+    const id = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const safeName = file.name.replace(/[^A-Za-z0-9._-]+/g, '_').slice(0, 120);
+    const storagePath =
+      'threadId' in target
+        ? `support/${target.threadId}/attachments/${id}_${safeName}`
+        : `support/pending/${target.pendingOwnerEmail.trim().toLowerCase()}/${id}_${safeName}`;
+
+    const storageRef = ref(this.requireStorage(), storagePath);
+    await uploadBytes(storageRef, file, { contentType: file.type });
+
+    return {
+      id,
+      fileName: file.name,
+      contentType: file.type,
+      sizeBytes: file.size,
+      storagePath,
+    };
+  }
+
+  async getAttachmentDownloadUrl(storagePath: string): Promise<string> {
+    const cached = this.urlCache.get(storagePath);
+    if (cached) return cached;
+    const url = await getDownloadURL(ref(this.requireStorage(), storagePath));
+    this.urlCache.set(storagePath, url);
+    return url;
+  }
+}

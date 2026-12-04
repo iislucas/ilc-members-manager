@@ -69,6 +69,14 @@ function notificationTitle(kind: NotificationKind): string {
       return 'Event registration confirmed ✅';
     case NotificationKind.EventVideoAvailable:
       return 'Event video recording ready 🎬';
+    case NotificationKind.SupportThreadNew:
+      return 'New support message 💬';
+    case NotificationKind.SupportThreadAssigned:
+      return 'Support thread handed off to you 📥';
+    case NotificationKind.SupportThreadMemberReplied:
+      return 'Member replied in Support Inbox 💬';
+    case NotificationKind.SupportThreadAdminReplied:
+      return 'New reply from ILC Support 💬';
     default:
       return 'I Liq Chuan';
   }

@@ -24,6 +24,7 @@ export enum FirestoreCollection {
   NewsPost = 'news-post',
   Mail = 'mail',
   DeletionLogs = 'deletion_logs',
+  SupportThreads = 'support_threads',
 }
 
 export enum FirestoreSubcollection {
@@ -39,4 +40,6 @@ export enum FirestoreSubcollection {
   Members = 'members',
   Deletions = 'deletions',
   VideoTimeRanges = 'videoTimeRanges',
+  Messages = 'messages',
+  InternalNotes = 'internal_notes',
 }

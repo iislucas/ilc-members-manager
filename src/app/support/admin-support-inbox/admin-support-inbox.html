@@ -1,0 +1,213 @@
+<div class="support-inbox-page">
+  <div class="inbox-header">
+    <div class="header-title">
+      <h1>Support Inbox</h1>
+      <p class="subtitle">
+        Manage member chat conversations and emails sent to <code>web-helper-team&#64;iliqchuan.com</code>.
+      </p>
+    </div>
+    <div class="header-actions">
+      <button
+        type="button"
+        class="btn-secondary"
+        [disabled]="isSyncing()"
+        (click)="syncEmailNow()"
+      >
+        <app-icon name="sync" width="18px" height="18px"></app-icon>
+        <span>{{ isSyncing() ? 'Syncing Email...' : 'Sync Email' }}</span>
+      </button>
+    </div>
+  </div>
+
+  @if (errorMessage()) {
+    <div class="banner banner-error" role="alert">
+      <app-icon name="error" width="18px" height="18px"></app-icon>
+      <span>{{ errorMessage() }}</span>
+    </div>
+  }
+  @if (statusMessage()) {
+    <div class="banner banner-info" role="status">
+      <app-icon name="info" width="18px" height="18px"></app-icon>
+      <span>{{ statusMessage() }}</span>
+    </div>
+  }
+
+  <div class="pill-tabs" role="tablist" aria-label="Support inbox queues">
+    <button
+      type="button"
+      role="tab"
+      class="pill-tab"
+      [class.active]="activeTab() === 'unassigned'"
+      [attr.aria-selected]="activeTab() === 'unassigned'"
+      (click)="selectTab('unassigned')"
+    >
+      Unassigned
+      @if (unassignedCount() > 0) {
+        <span class="tab-badge badge-urgent">{{ unassignedCount() }}</span>
+      }
+    </button>
+    <button
+      type="button"
+      role="tab"
+      class="pill-tab"
+      [class.active]="activeTab() === 'mine'"
+      [attr.aria-selected]="activeTab() === 'mine'"
+      (click)="selectTab('mine')"
+    >
+      Mine
+      @if (mineCount() > 0) {
+        <span class="tab-badge">{{ mineCount() }}</span>
+      }
+    </button>
+    <button
+      type="button"
+      role="tab"
+      class="pill-tab"
+      [class.active]="activeTab() === 'all'"
+      [attr.aria-selected]="activeTab() === 'all'"
+      (click)="selectTab('all')"
+    >
+      All Open
+      <span class="tab-badge muted">{{ allOpenCount() }}</span>
+    </button>
+    <button
+      type="button"
+      role="tab"
+      class="pill-tab"
+      [class.active]="activeTab() === 'completed'"
+      [attr.aria-selected]="activeTab() === 'completed'"
+      (click)="selectTab('completed')"
+    >
+      Completed
+      <span class="tab-badge muted">{{ completedCount() }}</span>
+    </button>
+    <button
+      type="button"
+      role="tab"
+      class="pill-tab"
+      [class.active]="activeTab() === 'archived'"
+      [attr.aria-selected]="activeTab() === 'archived'"
+      (click)="selectTab('archived')"
+    >
+      Archived
+      <span class="tab-badge muted">{{ archivedCount() }}</span>
+    </button>
+  </div>
+
+  <div class="filters-bar">
+    <div class="search-input-wrap">
+      <app-icon name="search" width="18px" height="18px"></app-icon>
+      <input
+        type="search"
+        placeholder="Search by name, email, member ID, or subject..."
+        [ngModel]="searchQuery()"
+        (ngModelChange)="searchQuery.set($event)"
+      />
+    </div>
+    <select
+      class="channel-select"
+      aria-label="Filter by channel"
+      [ngModel]="channelFilter()"
+      (ngModelChange)="channelFilter.set($event)"
+    >
+      <option value="all">All Channels</option>
+      <option [value]="SupportChannel.Email">Email (web-helper-team)</option>
+      <option [value]="SupportChannel.InApp">In-App Chat</option>
+    </select>
+  </div>
+
+  @if (isLoading()) {
+    <div class="loading-wrap">
+      <app-spinner>Loading support conversations...</app-spinner>
+    </div>
+  } @else if (filteredThreads().length === 0) {
+    <div class="empty-state">
+      <app-icon name="mail" width="40px" height="40px" fill="#9aa0a6"></app-icon>
+      @switch (activeTab()) {
+        @case ('unassigned') {
+          <h2>All caught up!</h2>
+          <p>No unassigned support messages waiting to be accepted.</p>
+        }
+        @case ('mine') {
+          <h2>No conversations assigned to you</h2>
+          <p>Accept an unassigned conversation or ask a teammate to hand one off to you.</p>
+        }
+        @default {
+          <h2>No conversations match your filters</h2>
+          <p>Try switching tabs or clearing your search query.</p>
+        }
+      }
+    </div>
+  } @else {
+    <div class="thread-list">
+      @for (thread of filteredThreads(); track thread.docId) {
+        <a
+          class="thread-card"
+          [class.unread]="thread.unreadByAdmin"
+          [href]="threadHref(thread.docId)"
+        >
+          <div class="thread-main">
+            <div class="thread-top">
+              <div class="subject-row">
+                @if (thread.unreadByAdmin) {
+                  <span class="unread-dot" aria-label="Unread"></span>
+                }
+                <span class="channel-chip" [class.channel-email]="thread.channel === SupportChannel.Email">
+                  <app-icon
+                    [name]="thread.channel === SupportChannel.Email ? 'mail' : 'notifications'"
+                    width="14px"
+                    height="14px"
+                  ></app-icon>
+                  {{ thread.channel === SupportChannel.Email ? 'Email' : 'In-App' }}
+                </span>
+                <span class="thread-subject">{{ thread.subject }}</span>
+              </div>
+              <span class="thread-time">{{ thread.lastMessageAt | date: 'short' }}</span>
+            </div>
+
+            <div class="requester-row">
+              <span class="requester-name">{{ thread.requesterName }}</span>
+              <span class="requester-email">&lt;{{ thread.requesterEmail }}&gt;</span>
+              @if (thread.memberId) {
+                <span class="member-id-chip">{{ thread.memberId }}</span>
+              }
+              <span class="category-chip">{{ categoryLabels[thread.category] || 'General' }}</span>
+              @if (thread.hasAttachments) {
+                <span class="meta-chip" title="Has attachments">
+                  <app-icon name="image" width="14px" height="14px"></app-icon>
+                  Attachments
+                </span>
+              }
+              @if (thread.internalNoteCount > 0) {
+                <span class="meta-chip notes-chip" title="Internal admin notes">
+                  {{ thread.internalNoteCount }} internal
+                </span>
+              }
+            </div>
+
+            <p class="thread-preview">{{ thread.lastMessagePreview }}</p>
+
+            <div class="thread-footer">
+              <span class="status-pill status-{{ thread.status }}">
+                {{ statusLabel(thread) }}
+              </span>
+              <span class="msg-count">
+                {{ thread.messageCount }} {{ thread.messageCount === 1 ? 'message' : 'messages' }}
+              </span>
+              @if (thread.status === SupportThreadStatus.Open) {
+                <button
+                  type="button"
+                  class="btn-accept"
+                  [disabled]="claimingThreadId() === thread.docId"
+                  (click)="quickAccept($event, thread)"
+                >
+                  {{ claimingThreadId() === thread.docId ? 'Accepting...' : 'Accept' }}
+                </button>
+              }
+            </div>
+          </div>
+        </a>
+      }
+    </div>
+  }
+</div>

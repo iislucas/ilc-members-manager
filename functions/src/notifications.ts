@@ -157,7 +157,27 @@ export function generateBackendNotificationDocId(
     return `${uploadDocId}_upload`;
   }
 
-  // 6. Member Profile Transitions & Default Fallback:
+  // 6. Support thread notifications
+  const supportThreadId = data['threadId'] as string | undefined;
+  if (supportThreadId) {
+    const supportMessageId = data['messageId'] as string | undefined;
+    switch (kind) {
+      case NotificationKind.SupportThreadNew:
+        return `${supportThreadId}_support_new`;
+      case NotificationKind.SupportThreadAssigned:
+        return `${supportThreadId}_${safeTimestamp}_support_assigned`;
+      case NotificationKind.SupportThreadMemberReplied:
+        return supportMessageId
+          ? `${supportThreadId}_${supportMessageId}_support_member_replied`
+          : `${supportThreadId}_${safeTimestamp}_support_member_replied`;
+      case NotificationKind.SupportThreadAdminReplied:
+        return supportMessageId
+          ? `${supportThreadId}_${supportMessageId}_support_admin_replied`
+          : `${supportThreadId}_${safeTimestamp}_support_admin_replied`;
+    }
+  }
+
+  // 7. Member Profile Transitions & Default Fallback:
   // Postfix with notification type string: e.g. ${newDocId}_membership_activated
   return `${newDocId}_${toSnakeCase(kind)}`;
 }

@@ -2971,5 +2971,134 @@ describe('Firestore Rules', () => {
       });
     });
   });
+
+  describe('Support Threads (/support_threads)', () => {
+    const ADMIN_EMAIL = 'support-admin@example.com';
+    const REQUESTER_EMAIL = 'member-requester@example.com';
+    const LINKED_ALT_EMAIL = 'member-alt@example.com';
+    const OTHER_EMAIL = 'other-member@example.com';
+
+    beforeEach(async () => {
+      await testEnv.withSecurityRulesDisabled(async (context) => {
+        const db = context.firestore();
+        await setupAdmin(db, ADMIN_EMAIL);
+        await db.collection('acl').doc(REQUESTER_EMAIL).set({
+          isAdmin: false,
+          memberDocIds: ['mem-support-1'],
+          schoolDocIds: [],
+        });
+        await db.collection('acl').doc(LINKED_ALT_EMAIL).set({
+          isAdmin: false,
+          memberDocIds: ['mem-support-1'],
+          schoolDocIds: [],
+        });
+        await db.collection('acl').doc(OTHER_EMAIL).set({
+          isAdmin: false,
+          memberDocIds: ['mem-support-other'],
+          schoolDocIds: [],
+        });
+
+        await db.collection('support_threads').doc('thread-1').set({
+          docId: 'thread-1',
+          subject: 'Need help with videos',
+          status: 'open',
+          channel: 'in_app',
+          requesterEmail: REQUESTER_EMAIL,
+          requesterName: 'Test Member',
+          memberDocId: 'mem-support-1',
+        });
+        await db
+          .collection('support_threads').doc('thread-1')
+          .collection('messages').doc('msg-1')
+          .set({
+            docId: 'msg-1',
+            threadId: 'thread-1',
+            authorRole: 'member',
+            authorEmail: REQUESTER_EMAIL,
+            bodyText: 'Public message',
+          });
+        await db
+          .collection('support_threads').doc('thread-1')
+          .collection('internal_notes').doc('note-1')
+          .set({
+            docId: 'note-1',
+            threadId: 'thread-1',
+            kind: 'note',
+            authorEmail: ADMIN_EMAIL,
+            bodyText: 'Strictly admin-only internal note',
+          });
+      });
+    });
+
+    it('allows the requester (by email or linked memberDocId) to read their thread and public messages', async () => {
+      const requesterDb = testEnv.authenticatedContext('req-1', { email: REQUESTER_EMAIL }).firestore();
+      await assertSucceeds(requesterDb.collection('support_threads').doc('thread-1').get());
+      await assertSucceeds(
+        requesterDb.collection('support_threads').doc('thread-1').collection('messages').doc('msg-1').get(),
+      );
+
+      // Alternate email linked to the same memberDocId can also read the thread and messages
+      const altDb = testEnv.authenticatedContext('req-alt', { email: LINKED_ALT_EMAIL }).firestore();
+      await assertSucceeds(altDb.collection('support_threads').doc('thread-1').get());
+      await assertSucceeds(
+        altDb.collection('support_threads').doc('thread-1').collection('messages').doc('msg-1').get(),
+      );
+    });
+
+    it('denies the requester from reading admin-only internal_notes even on their own thread', async () => {
+      const requesterDb = testEnv.authenticatedContext('req-1', { email: REQUESTER_EMAIL }).firestore();
+      await assertFails(
+        requesterDb.collection('support_threads').doc('thread-1').collection('internal_notes').doc('note-1').get(),
+      );
+      await assertFails(
+        requesterDb.collection('support_threads').doc('thread-1').collection('internal_notes').get(),
+      );
+    });
+
+    it('denies another member or unauthenticated user from reading threads, messages, or internal_notes', async () => {
+      const otherDb = testEnv.authenticatedContext('other-1', { email: OTHER_EMAIL }).firestore();
+      const unauthDb = testEnv.unauthenticatedContext().firestore();
+      for (const db of [otherDb, unauthDb]) {
+        await assertFails(db.collection('support_threads').doc('thread-1').get());
+        await assertFails(
+          db.collection('support_threads').doc('thread-1').collection('messages').doc('msg-1').get(),
+        );
+        await assertFails(
+          db.collection('support_threads').doc('thread-1').collection('internal_notes').doc('note-1').get(),
+        );
+      }
+    });
+
+    it('allows admins to read threads, messages, and internal_notes', async () => {
+      const adminDb = testEnv.authenticatedContext('admin-1', { email: ADMIN_EMAIL }).firestore();
+      await assertSucceeds(adminDb.collection('support_threads').doc('thread-1').get());
+      await assertSucceeds(
+        adminDb.collection('support_threads').doc('thread-1').collection('messages').doc('msg-1').get(),
+      );
+      await assertSucceeds(
+        adminDb.collection('support_threads').doc('thread-1').collection('internal_notes').doc('note-1').get(),
+      );
+    });
+
+    it('denies direct client writes to support_threads, messages, and internal_notes for both members and admins', async () => {
+      const requesterDb = testEnv.authenticatedContext('req-1', { email: REQUESTER_EMAIL }).firestore();
+      const adminDb = testEnv.authenticatedContext('admin-1', { email: ADMIN_EMAIL }).firestore();
+      for (const db of [requesterDb, adminDb]) {
+        await assertFails(
+          db.collection('support_threads').doc('thread-new').set({ subject: 'Bypass' }),
+        );
+        await assertFails(
+          db.collection('support_threads').doc('thread-1').update({ status: 'completed' }),
+        );
+        await assertFails(
+          db.collection('support_threads').doc('thread-1').collection('messages').doc('msg-2').set({ bodyText: 'Bypass' }),
+        );
+        await assertFails(
+          db.collection('support_threads').doc('thread-1').collection('internal_notes').doc('note-2').set({ bodyText: 'Bypass' }),
+        );
+      }
+    });
+  });
 });
+
 

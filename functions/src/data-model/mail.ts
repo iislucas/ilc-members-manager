@@ -69,12 +69,16 @@ export enum TransactionalEmailKey {
   StudentSelectedInstructor = 'studentSelectedInstructor',
   StudentSelectedSchool = 'studentSelectedSchool',
   StudentMembershipActivated = 'studentMembershipActivated',
+  // Support inbox emails
+  SupportAdminReply = 'supportAdminReply',
+  SupportThreadReceived = 'supportThreadReceived',
 }
 
 export interface MailQueueDoc {
   docId?: string;
   to: string | string[];
   from?: string;
+  fromName?: string;
   replyTo?: string;
   subject?: string;
   text?: string;
@@ -130,6 +134,8 @@ export const ALL_TRANSACTIONAL_EMAIL_KEYS: TransactionalEmailKey[] = [
   TransactionalEmailKey.StudentSelectedInstructor,
   TransactionalEmailKey.StudentSelectedSchool,
   TransactionalEmailKey.StudentMembershipActivated,
+  TransactionalEmailKey.SupportAdminReply,
+  TransactionalEmailKey.SupportThreadReceived,
 ];
 
 export enum MailSendingStatus {

@@ -266,6 +266,32 @@ service firebase.storage {
         request.resource.contentType.matches('image/(jpeg|png|webp|gif)');
     }
 
+    // Support thread attachments (screenshots, receipts, PDFs).
+    // Readable and uploadable by admins or the authenticated thread requester.
+    // Pending uploads for a new thread can be staged under support/pending/{email}/{fileId}
+    // by the verified owner before thread creation, then referenced on the message.
+    match /support/{threadId}/attachments/{fileId} {
+      function isSupportThreadRequester() {
+        let email = getUserEmail();
+        let threadPath = /databases/(default)/documents/support_threads/$(threadId);
+        return email != '' && firestore.exists(threadPath) && (
+          firestore.get(threadPath).data.get('requesterEmail', '') == email.lower() ||
+          firestore.get(threadPath).data.get('memberDocId', '') in getUserMemberDocIds()
+        );
+      }
+      allow read: if isAdmin() || isSupportThreadRequester();
+      allow write: if (isAdmin() || isSupportThreadRequester()) &&
+        request.resource.size < 10 * 1024 * 1024 &&
+        request.resource.contentType.matches('(image/(jpeg|png|webp|gif)|application/pdf)');
+    }
+
+    match /support/pending/{ownerEmail}/{fileId} {
+      allow read: if isAdmin() || (getUserEmail() != '' && getUserEmail().lower() == ownerEmail.lower());
+      allow write: if (isAdmin() || (getUserEmail() != '' && getUserEmail().lower() == ownerEmail.lower())) &&
+        request.resource.size < 10 * 1024 * 1024 &&
+        request.resource.contentType.matches('(image/(jpeg|png|webp|gif)|application/pdf)');
+    }
+
     match /{allPaths=**} {
       // Deny by default
       allow read, write: if false;
