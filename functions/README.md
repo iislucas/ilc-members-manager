@@ -83,3 +83,15 @@ which you then store:
 ```sh
 firebase functions:secrets:set STRIPE_WEBHOOK_SECRET
 ```
+
+### Support Inbox inbound email secret (`GMAIL_SUPPORT_CREDENTIALS`)
+
+`syncInboundSupportEmails` and `manualSyncSupportEmails` read the `GMAIL_SUPPORT_CREDENTIALS` secret from Cloud Secret Manager to import `web-helper-team@iliqchuan.com` emails via the Gmail API.
+
+To **deploy in-app Support Chat first and wire Gmail sync later**, store `{}` as a placeholder so `firebase deploy` succeeds while keeping inbound email sync cleanly in no-op mode:
+
+```sh
+printf '{}' | firebase functions:secrets:set GMAIL_SUPPORT_CREDENTIALS
+```
+
+When ready to enable live inbound email sync, replace `{}` with a Google Workspace Service Account JSON key (with Domain-Wide Delegation for `https://www.googleapis.com/auth/gmail.modify`) or an OAuth2 refresh token JSON. See [SETUP.md](../SETUP.md#511-support-inbox--inbound-email-sync-gmail_support_credentials) for full step-by-step instructions.

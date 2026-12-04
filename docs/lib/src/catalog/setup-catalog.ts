@@ -114,13 +114,15 @@ export const SETUP_CATALOG: SetupGuideEntry[] = [
       'Administrator account for accessing /email-notifications',
     ],
     commands: [
-      { command: 'firebase functions:secrets:set GMAIL_SMTP_APP_PASSWORD', explanation: 'Stores Google Workspace 16-character App Password securely in GCP Secret Manager' },
+      { command: 'firebase functions:secrets:set SMTP_PASSWORD', explanation: 'Stores Google Workspace 16-character App Password securely in GCP Secret Manager' },
+      { command: "printf '{}' | firebase functions:secrets:set GMAIL_SUPPORT_CREDENTIALS", explanation: 'Sets a no-op placeholder so Support Inbox deploys in-app chat first; replace later with a Gmail API Service Account JSON key to enable inbound web-helper-team@ email sync' },
       { command: 'pnpm --prefix functions test functions/src/mail-processor.spec.ts', explanation: 'Runs local unit tests verifying zero-write Off enforcement, placeholder queuing, and adminTest bypass' },
       { command: 'pnpm --prefix functions test functions/src/unsubscribe-handler.spec.ts', explanation: 'Runs unit tests for RFC 8058 one-click unsubscribe and token verification' },
     ],
     commonGotchas: [
       { issue: 'Emails failing with invalid credentials (535-5.7.8)', resolution: 'Standard Google account passwords will not work. Generate a 16-character App Password in Google Workspace Security under 2-Step Verification.' },
       { issue: 'No emails delivered in development or staging', resolution: 'Check /email-notifications status banner. Default state is OFF (zero writes to /mail). Switch to PAUSED or ACTIVE, or send an Admin Test Email to bypass the OFF state.' },
+      { issue: 'Support Inbox functions failing to deploy due to missing GMAIL_SUPPORT_CREDENTIALS', resolution: "Create the secret with '{}' first (`printf '{}' | firebase functions:secrets:set GMAIL_SUPPORT_CREDENTIALS`) to deploy in-app chat immediately and wire Gmail API credentials later." },
       { issue: 'Hash symbols (#/) breaking email confirmation links', resolution: 'The client router uses HTML5 path routing without hash URLs. Ensure email templates never contain /# or #/.' },
       { issue: 'Unsubscribe token verification fails in local test suites', resolution: 'In production /system/mail-settings auto-generates a persistent 32-byte unsubscribeSecret; unit tests fall back to UNSUBSCRIBE_SECRET environment variable.' },
     ],
