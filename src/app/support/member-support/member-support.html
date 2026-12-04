@@ -169,7 +169,14 @@
           >
             {{ memberStatusLabel(t) }}
           </span>
-          <span class="support-meta">Started {{ t.createdAt | date: 'mediumDate' }}</span>
+          <span class="support-meta">
+            Last update: {{ lastUpdateAt(t) | date: 'mediumDate' }},
+            @if (lastReplyAuthorName(t); as authorName) {
+              reply by {{ authorName }}
+            } @else {
+              you replied
+            }
+          </span>
         </div>
       </div>
 
@@ -426,6 +433,13 @@
                 [class.tag-chip]="t.status === SupportThreadStatus.WaitingOnMember || t.status === SupportThreadStatus.Assigned"
               >
                 {{ memberStatusLabel(t) }}
+              </span>
+              <span class="support-meta">
+                @if (lastReplyAuthorName(t); as authorName) {
+                  Reply by {{ authorName }}
+                } @else {
+                  You replied
+                }
               </span>
             </div>
           </a>

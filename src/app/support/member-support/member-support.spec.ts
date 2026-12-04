@@ -149,8 +149,8 @@ describe('MemberSupportComponent', () => {
     expect(mockRouting.navigateTo).toHaveBeenCalledWith('support/thr_new');
   });
 
-  it('displays specific admin name in memberStatusLabel when accepted or replied', () => {
-    const thread: SupportThread = {
+  it('formats status label and last-update replier cleanly for admin and member replies', () => {
+    const adminRepliedThread: SupportThread = {
       docId: 'thr_1',
       subject: 'Test',
       status: SupportThreadStatus.WaitingOnMember,
@@ -167,8 +167,18 @@ describe('MemberSupportComponent', () => {
       hasAttachments: false,
       unreadByAdmin: false,
       unreadByMember: true,
-      createdAt: '2026-11-29T12:00:00.000Z',
+      createdAt: '2026-11-28T10:00:00.000Z',
     };
-    expect(component.memberStatusLabel(thread)).toBe('Replied by Lucas Dixon');
+    expect(component.memberStatusLabel(adminRepliedThread)).toBe('Waiting for your reply');
+    expect(component.lastReplyAuthorName(adminRepliedThread)).toBe('Lucas Dixon');
+    expect(component.lastUpdateAt(adminRepliedThread)).toBe('2026-11-29T12:00:00.000Z');
+
+    const memberRepliedThread: SupportThread = {
+      ...adminRepliedThread,
+      status: SupportThreadStatus.Open,
+      lastMessageRole: SupportMessageAuthorRole.Member,
+    };
+    expect(component.memberStatusLabel(memberRepliedThread)).toBe('Waiting for an admin');
+    expect(component.lastReplyAuthorName(memberRepliedThread)).toBeNull();
   });
 });
