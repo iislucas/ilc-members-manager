@@ -4,6 +4,7 @@ import {
   computed,
   DestroyRef,
   effect,
+  HostListener,
   inject,
   input,
   output,
@@ -91,7 +92,6 @@ export class AdminSupportThreadComponent {
   readonly isLoading = signal(true);
   readonly isBusy = signal(false);
   readonly errorMessage = signal('');
-  readonly statusMessage = signal('');
 
   // Composer state
   readonly composerMode = signal<'reply' | 'note'>('reply');
@@ -101,13 +101,29 @@ export class AdminSupportThreadComponent {
   readonly pendingAttachments = signal<SupportAttachment[]>([]);
   readonly isUploading = signal(false);
 
-  // Handoff state
+  // Handoff & Member Context dropdown state
   readonly showHandoffPanel = signal(false);
   readonly handoffTargetEmail = signal('');
   readonly handoffNote = signal('');
+  readonly showMemberContext = signal(false);
 
   // Link member state
   readonly linkMemberQuery = signal('');
+
+  @HostListener('document:keydown.escape')
+  onEscape(): void {
+    if (this.showMemberContext()) {
+      this.showMemberContext.set(false);
+    }
+  }
+
+  toggleMemberContext(): void {
+    this.showMemberContext.update((open) => !open);
+  }
+
+  closeMemberContext(): void {
+    this.showMemberContext.set(false);
+  }
 
   readonly currentAdminEmail = computed(() =>
     (this.firebaseState.user()?.firebaseUser.email || '').trim().toLowerCase(),
@@ -160,8 +176,8 @@ export class AdminSupportThreadComponent {
 
       this.isLoading.set(true);
       this.errorMessage.set('');
-      this.statusMessage.set('');
       this.showHandoffPanel.set(false);
+      this.showMemberContext.set(false);
 
       this.unsubs.push(
         this.supportService.watchThread(
@@ -259,10 +275,8 @@ export class AdminSupportThreadComponent {
     if (!t) return;
     this.isBusy.set(true);
     this.errorMessage.set('');
-    this.statusMessage.set('');
     try {
-      const res = await this.supportService.claimThread({ threadId: t.docId, force });
-      this.statusMessage.set(`Accepted — assigned to ${res.assigneeName}.`);
+      await this.supportService.claimThread({ threadId: t.docId, force });
     } catch (err: unknown) {
       this.errorMessage.set(err instanceof Error ? err.message : 'Failed to accept conversation.');
     } finally {
@@ -284,14 +298,12 @@ export class AdminSupportThreadComponent {
     if (!t || !targetEmail) return;
     this.isBusy.set(true);
     this.errorMessage.set('');
-    this.statusMessage.set('');
     try {
-      const res = await this.supportService.handoffThread({
+      await this.supportService.handoffThread({
         threadId: t.docId,
         targetAdminEmail: targetEmail,
         note: this.handoffNote().trim() || undefined,
       });
-      this.statusMessage.set(`Handed off to ${res.assigneeName}.`);
       this.handoffNote.set('');
       this.showHandoffPanel.set(false);
     } catch (err: unknown) {
@@ -306,16 +318,8 @@ export class AdminSupportThreadComponent {
     if (!t) return;
     this.isBusy.set(true);
     this.errorMessage.set('');
-    this.statusMessage.set('');
     try {
       await this.supportService.updateStatus({ threadId: t.docId, action });
-      const labels: Record<SupportStatusAction, string> = {
-        complete: 'Marked conversation as complete.',
-        reopen: 'Reopened conversation.',
-        release: 'Released back to the unassigned queue.',
-        archive: 'Archived conversation.',
-      };
-      this.statusMessage.set(labels[action]);
     } catch (err: unknown) {
       this.errorMessage.set(err instanceof Error ? err.message : 'Failed to update status.');
     } finally {
@@ -356,27 +360,20 @@ export class AdminSupportThreadComponent {
 
     this.isBusy.set(true);
     this.errorMessage.set('');
-    this.statusMessage.set('');
     try {
       if (this.composerMode() === 'note') {
         await this.supportService.addInternalNote({
           threadId: t.docId,
           bodyText: text,
         });
-        this.statusMessage.set('Internal admin note added.');
       } else {
-        const res = await this.supportService.replyToThread({
+        await this.supportService.replyToThread({
           threadId: t.docId,
           bodyText: text,
           attachments: this.pendingAttachments(),
           sendEmail: this.sendEmailCopy(),
         });
         this.pendingAttachments.set([]);
-        this.statusMessage.set(
-          res.mailQueueDocId
-            ? 'Reply sent to portal chat and queued for email delivery.'
-            : 'Reply posted to portal chat.',
-        );
       }
       this.draftText.set('');
       this.draftResetKey.update((k) => k + 1);
@@ -398,7 +395,6 @@ export class AdminSupportThreadComponent {
         memberDocId: member.docId,
       });
       this.linkMemberQuery.set('');
-      this.statusMessage.set(`Linked thread to ${member.name || member.memberId}.`);
     } catch (err: unknown) {
       this.errorMessage.set(err instanceof Error ? err.message : 'Failed to link member.');
     } finally {
@@ -413,7 +409,6 @@ export class AdminSupportThreadComponent {
     this.errorMessage.set('');
     try {
       await this.supportService.linkMember({ threadId: t.docId, memberDocId: '' });
-      this.statusMessage.set('Unlinked member profile.');
     } catch (err: unknown) {
       this.errorMessage.set(err instanceof Error ? err.message : 'Failed to unlink member.');
     } finally {

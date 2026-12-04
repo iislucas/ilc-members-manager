@@ -177,8 +177,8 @@
         @for (msg of messages(); track msg.docId) {
           <div
             class="support-message"
-            [class.from-admin]="msg.authorRole === SupportMessageAuthorRole.Admin"
-            [class.from-me]="msg.authorRole !== SupportMessageAuthorRole.Admin"
+            [class.from-them]="msg.authorRole === SupportMessageAuthorRole.Admin"
+            [class.from-us]="msg.authorRole !== SupportMessageAuthorRole.Admin"
           >
             <div class="message-header">
               <span class="message-author">

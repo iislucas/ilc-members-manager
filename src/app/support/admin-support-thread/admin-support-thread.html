@@ -23,39 +23,144 @@
       </div>
     }
 
-    @if (statusMessage()) {
-      <div class="note-box" role="status">
-        <div class="note-header">
-          <app-icon name="check" width="20px" height="20px"></app-icon>
-          <p>{{ statusMessage() }}</p>
-        </div>
-      </div>
-    }
-
-    <!-- Thread summary header + actions (uses permanent row-highlight matching member-details) -->
-    <div class="thread-summary-header">
-      <div class="level-info">
-        <span
-          class="identifier-chip"
-          [class.status-issue]="t.status === SupportThreadStatus.Open"
-          [class.tag-chip]="t.status === SupportThreadStatus.Assigned || t.status === SupportThreadStatus.WaitingOnMember"
-        >
-          @switch (t.status) {
-            @case (SupportThreadStatus.Open) { Unassigned }
-            @case (SupportThreadStatus.Assigned) { Accepted }
-            @case (SupportThreadStatus.WaitingOnMember) { Waiting on Member }
-            @case (SupportThreadStatus.Completed) { Completed }
-            @case (SupportThreadStatus.Archived) { Archived }
+    <!-- Flat thread toolbar header (distinct from message bubbles below) -->
+    <div class="thread-toolbar-header">
+      <div class="toolbar-meta-row">
+        <div class="level-info">
+          <span
+            class="identifier-chip"
+            [class.status-issue]="t.status === SupportThreadStatus.Open"
+            [class.tag-chip]="t.status === SupportThreadStatus.Assigned || t.status === SupportThreadStatus.WaitingOnMember"
+          >
+            @switch (t.status) {
+              @case (SupportThreadStatus.Open) { Unassigned }
+              @case (SupportThreadStatus.Assigned) { Accepted }
+              @case (SupportThreadStatus.WaitingOnMember) { Waiting on Member }
+              @case (SupportThreadStatus.Completed) { Completed }
+              @case (SupportThreadStatus.Archived) { Archived }
+            }
+          </span>
+          <strong>{{ t.requesterName }}</strong>
+          <span class="email-chip">{{ t.requesterEmail }}</span>
+          <span class="identifier-chip">
+            {{ t.channel === SupportChannel.Email ? 'Via Email' : 'Via Portal Chat' }}
+          </span>
+          @if (t.assigneeName) {
+            <span class="tag-chip">Owner: {{ t.assigneeName }}</span>
           }
-        </span>
-        <strong>{{ t.requesterName }}</strong>
-        <span class="email-chip">{{ t.requesterEmail }}</span>
-        <span class="identifier-chip">
-          {{ t.channel === SupportChannel.Email ? 'Via Email' : 'Via Portal Chat' }}
-        </span>
-        @if (t.assigneeName) {
-          <span class="tag-chip">Owner: {{ t.assigneeName }}</span>
-        }
+        </div>
+
+        <!-- Member Context Dropdown anchored to row header -->
+        <div class="member-context-wrap">
+          <button
+            type="button"
+            class="subtle-button member-context-trigger"
+            aria-haspopup="true"
+            [attr.aria-expanded]="showMemberContext()"
+            (click)="toggleMemberContext()"
+          >
+            <app-icon name="person" width="18px" height="18px"></app-icon>
+            @if (linkedMember(); as m) {
+              <span>Member Context</span>
+              @if (m.memberId) {
+                <span class="identifier-chip">{{ m.memberId }}</span>
+              }
+            } @else {
+              <span>Link Member</span>
+            }
+            <app-icon
+              name="chevron_right"
+              width="16px"
+              height="16px"
+              class="context-chevron"
+              [class.open]="showMemberContext()"
+            ></app-icon>
+          </button>
+
+          @if (showMemberContext()) {
+            <div class="menu-overlay transparent" (click)="closeMemberContext()"></div>
+            <div class="member-context-dropdown" role="region" aria-label="Member Context">
+              @if (linkedMember(); as m) {
+                <div class="member-summary">
+                  <div class="member-summary-top">
+                    <strong>{{ m.name || 'Unnamed Member' }}</strong>
+                    <div class="level-info">
+                      @if (m.memberId) {
+                        <span class="identifier-chip">{{ m.memberId }}</span>
+                      }
+                      <span class="tag-chip">{{ m.membershipType }}</span>
+                    </div>
+                  </div>
+                  <dl class="member-kv">
+                    @if (m.currentMembershipExpires) {
+                      <dt>Membership Expires</dt>
+                      <dd>{{ m.currentMembershipExpires }}</dd>
+                    }
+                    @if (m.studentLevel) {
+                      <dt>Student Level</dt>
+                      <dd>{{ m.studentLevel }}</dd>
+                    }
+                    @if (m.applicationLevel) {
+                      <dt>Application Level</dt>
+                      <dd>{{ m.applicationLevel }}</dd>
+                    }
+                    @if (m.instructorId) {
+                      <dt>Instructor ID</dt>
+                      <dd>{{ m.instructorId }}</dd>
+                    }
+                    <dt>Emails</dt>
+                    <dd>{{ m.emails.join(', ') }}</dd>
+                  </dl>
+
+                  <div class="dropdown-sep"></div>
+
+                  <div class="quick-links">
+                    <a class="menu-item" [href]="memberProfileHref(m)" (click)="closeMemberContext()">
+                      <app-icon name="person" width="18px" height="18px"></app-icon>
+                      <span>View Member Profile</span>
+                    </a>
+                    <a class="menu-item" [href]="memberOrdersHref(t.requesterEmail)" (click)="closeMemberContext()">
+                      <app-icon name="receipt_long" width="18px" height="18px"></app-icon>
+                      <span>View Orders</span>
+                    </a>
+                    <a class="menu-item" [href]="memberGradingsHref(m.docId)" (click)="closeMemberContext()">
+                      <app-icon name="mountain" width="18px" height="18px"></app-icon>
+                      <span>View Gradings</span>
+                    </a>
+                    <a class="menu-item" [href]="manageVodHref()" (click)="closeMemberContext()">
+                      <app-icon name="live_tv" width="18px" height="18px"></app-icon>
+                      <span>Manage VOD &amp; Grants</span>
+                    </a>
+                  </div>
+
+                  <div class="dropdown-sep"></div>
+
+                  <button
+                    type="button"
+                    class="delete-button unlink-btn"
+                    [disabled]="isBusy()"
+                    (click)="unlinkMember()"
+                  >
+                    Unlink Member
+                  </button>
+                </div>
+              } @else {
+                <div class="member-summary">
+                  <p class="thread-meta">
+                    No member record matched <strong>{{ t.requesterEmail }}</strong>. Search below to link:
+                  </p>
+                  <app-member-selector
+                    [value]="linkMemberQuery()"
+                    (valueChange)="linkMemberQuery.set($event)"
+                    (memberSelected)="onLinkMemberSelected($event)"
+                    placeholder="Search member to link..."
+                    [disabled]="isBusy()"
+                  ></app-member-selector>
+                </div>
+              }
+            </div>
+          }
+        </div>
       </div>
 
       <div class="thread-action-row">
@@ -175,274 +280,198 @@
       }
     </div>
 
-    <div class="workspace-grid">
-      <!-- Left: Conversation Timeline + Composer -->
-      <div class="conversation-column">
-        <div class="support-timeline">
-          @for (item of timeline(); track item.id) {
-            @if (item.kind === 'internal_note') {
-              @if (item.note.kind === SupportInternalNoteKind.StatusChange) {
-                <div class="system-event">
-                  <span>{{ item.note.bodyText }}</span>
-                  <time class="thread-meta">{{ item.note.createdAt | date: 'short' }}</time>
-                </div>
-              } @else {
-                <div class="note-box internal-note">
-                  <div class="message-header">
-                    <div class="level-info">
-                      <span class="admin-chip">
-                        {{ item.note.kind === SupportInternalNoteKind.Handoff ? 'Handoff Note (Admins Only)' : 'Internal Note (Admins Only)' }}
-                      </span>
-                      <strong>{{ item.note.authorName }}</strong>
-                    </div>
-                    <time class="thread-meta">{{ item.note.createdAt | date: 'short' }}</time>
-                  </div>
-                  <div class="message-body">
-                    <app-markdown-viewer [markdown]="item.note.bodyText"></app-markdown-viewer>
-                  </div>
-                </div>
-              }
+    <!-- Full-width Conversation Timeline + Composer -->
+    <div class="conversation-column">
+      <div class="support-timeline">
+        @for (item of timeline(); track item.id) {
+          @if (item.kind === 'internal_note') {
+            @if (item.note.kind === SupportInternalNoteKind.StatusChange) {
+              <div class="system-event">
+                <span>{{ item.note.bodyText }}</span>
+                <time class="thread-meta">{{ item.note.createdAt | date: 'short' }}</time>
+              </div>
             } @else {
-              @let msg = item.message;
-              <div
-                class="support-message"
-                [class.from-admin]="msg.authorRole === SupportMessageAuthorRole.Admin"
-                [class.from-member]="msg.authorRole !== SupportMessageAuthorRole.Admin"
-              >
+              <div class="support-message from-us internal-note">
                 <div class="message-header">
                   <div class="level-info">
-                    <strong>{{ msg.authorName }}</strong>
-                    @if (msg.authorRole === SupportMessageAuthorRole.Admin) {
-                      <span class="admin-chip">Admin</span>
-                    } @else if (msg.authorRole === SupportMessageAuthorRole.Guest) {
-                      <span class="identifier-chip">Guest</span>
-                    }
+                    <span class="admin-chip">
+                      {{ item.note.kind === SupportInternalNoteKind.Handoff ? 'Handoff Note (Admins Only)' : 'Internal Note (Admins Only)' }}
+                    </span>
+                    <strong>{{ item.note.authorName }}</strong>
                   </div>
-                  <span class="thread-meta">
-                    {{ msg.channel === SupportChannel.Email ? 'Email' : 'Portal' }} ·
-                    {{ msg.createdAt | date: 'short' }}
-                  </span>
+                  <time class="thread-meta">{{ item.note.createdAt | date: 'short' }}</time>
                 </div>
                 <div class="message-body">
-                  <app-markdown-viewer [markdown]="msg.bodyText"></app-markdown-viewer>
+                  <app-markdown-viewer [markdown]="item.note.bodyText"></app-markdown-viewer>
                 </div>
-
-                @if (msg.attachments.length > 0) {
-                  <div class="attachments-grid">
-                    @for (att of msg.attachments; track att.id) {
-                      @let url = attachmentUrls()[att.storagePath];
-                      @if (isImageAttachment(att) && url) {
-                        <a class="attachment-image-link" [href]="url" target="_blank" rel="noopener noreferrer">
-                          <img [src]="url" [alt]="att.fileName" loading="lazy" />
-                          <span>{{ att.fileName }}</span>
-                        </a>
-                      } @else {
-                        <a
-                          class="button subtle-button"
-                          [href]="url || '#'"
-                          target="_blank"
-                          rel="noopener noreferrer"
-                        >
-                          <app-icon name="download" width="16px" height="16px"></app-icon>
-                          <span>{{ att.fileName }}</span>
-                        </a>
-                      }
-                    }
-                  </div>
-                }
-
-                @if (msg.mailQueueDocId) {
-                  <div class="delivery-foot">
-                    <app-icon name="mail" width="14px" height="14px"></app-icon>
-                    <span>Email copy queued to {{ t.requesterEmail }}</span>
-                  </div>
-                }
               </div>
             }
-          }
-        </div>
-
-        <!-- Dual-mode Composer using global pill-tabs + standard MarkdownEditor -->
-        <div class="support-composer">
-          <div class="pill-tabs" role="tablist" aria-label="Composer mode">
-            <button
-              type="button"
-              role="tab"
-              class="pill-tab"
-              [class.active]="composerMode() === 'reply'"
-              [attr.aria-selected]="composerMode() === 'reply'"
-              (click)="composerMode.set('reply')"
+          } @else {
+            @let msg = item.message;
+            <div
+              class="support-message"
+              [class.from-us]="msg.authorRole === SupportMessageAuthorRole.Admin"
+              [class.from-them]="msg.authorRole !== SupportMessageAuthorRole.Admin"
             >
-              Reply to {{ t.requesterName }}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              class="pill-tab"
-              [class.active]="composerMode() === 'note'"
-              [attr.aria-selected]="composerMode() === 'note'"
-              (click)="composerMode.set('note')"
-            >
-              Internal Note (Admins Only)
-            </button>
-          </div>
-
-          @if (composerMode() === 'note') {
-            <div class="note-box">
-              <div class="note-header">
-                <app-icon name="lock" width="18px" height="18px"></app-icon>
-                <p>Private admin note — visible only to administrators and never emailed to the member.</p>
-              </div>
-            </div>
-          }
-
-          <div class="markdown-editor-slot">
-            @for (k of [draftResetKey()]; track k) {
-              <app-markdown-editor
-                [initialValue]="''"
-                [enabledFeatures]="editorFeatures"
-                [bordered]="true"
-                [autoHeight]="true"
-                (changed)="draftText.set($event)"
-              ></app-markdown-editor>
-            }
-          </div>
-
-          @if (composerMode() === 'reply' && pendingAttachments().length > 0) {
-            <div class="active-tag-filter">
-              @for (att of pendingAttachments(); track att.id) {
-                <span class="active-tag-chip">
-                  {{ att.fileName }}
-                  <button
-                    type="button"
-                    class="tag-clear-btn"
-                    (click)="removePendingAttachment(att.id)"
-                    aria-label="Remove attachment"
-                  >
-                    <app-icon name="close"></app-icon>
-                  </button>
+              <div class="message-header">
+                <div class="level-info">
+                  <strong>{{ msg.authorName }}</strong>
+                  @if (msg.authorRole === SupportMessageAuthorRole.Admin) {
+                    <span class="admin-chip">Admin</span>
+                  } @else if (msg.authorRole === SupportMessageAuthorRole.Guest) {
+                    <span class="identifier-chip">Guest</span>
+                  }
+                </div>
+                <span class="thread-meta">
+                  {{ msg.channel === SupportChannel.Email ? 'Email' : 'Portal' }} ·
+                  {{ msg.createdAt | date: 'short' }}
                 </span>
+              </div>
+              <div class="message-body">
+                <app-markdown-viewer [markdown]="msg.bodyText"></app-markdown-viewer>
+              </div>
+
+              @if (msg.attachments.length > 0) {
+                <div class="attachments-grid">
+                  @for (att of msg.attachments; track att.id) {
+                    @let url = attachmentUrls()[att.storagePath];
+                    @if (isImageAttachment(att) && url) {
+                      <a class="attachment-image-link" [href]="url" target="_blank" rel="noopener noreferrer">
+                        <img [src]="url" [alt]="att.fileName" loading="lazy" />
+                        <span>{{ att.fileName }}</span>
+                      </a>
+                    } @else {
+                      <a
+                        class="button subtle-button"
+                        [href]="url || '#'"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        <app-icon name="download" width="16px" height="16px"></app-icon>
+                        <span>{{ att.fileName }}</span>
+                      </a>
+                    }
+                  }
+                </div>
+              }
+
+              @if (msg.mailQueueDocId) {
+                <div class="delivery-foot">
+                  <app-icon name="mail" width="14px" height="14px"></app-icon>
+                  <span>Email copy queued to {{ t.requesterEmail }}</span>
+                </div>
               }
             </div>
           }
-
-          <div class="form-actions">
-            @if (composerMode() === 'reply') {
-              <div class="composer-options">
-                @if (isUploading()) {
-                  <app-spinner>Uploading...</app-spinner>
-                } @else {
-                  <label class="button outlined-button file-upload-trigger">
-                    <app-icon name="upload_file" width="18px" height="18px"></app-icon>
-                    <span>Attach Image/PDF</span>
-                    <input
-                      type="file"
-                      accept="image/png,image/jpeg,image/webp,image/gif,application/pdf"
-                      multiple
-                      (change)="onFileSelected($event)"
-                    />
-                  </label>
-                }
-                <label class="email-toggle">
-                  <input
-                    type="checkbox"
-                    [ngModel]="sendEmailCopy()"
-                    (ngModelChange)="sendEmailCopy.set($event)"
-                  />
-                  <span>Also email {{ t.requesterEmail }}</span>
-                </label>
-              </div>
-            } @else {
-              <div></div>
-            }
-
-            @if (isBusy()) {
-              <app-spinner>Sending...</app-spinner>
-            } @else {
-              <button
-                type="button"
-                [class]="composerMode() === 'note' ? 'admin-button' : 'primary-button'"
-                [disabled]="isUploading() || !draftText().trim()"
-                (click)="submitComposer()"
-              >
-                {{ composerMode() === 'note' ? 'Add Internal Note' : 'Send Reply' }}
-              </button>
-            }
-          </div>
-        </div>
+        }
       </div>
 
-      <!-- Right: Member Context Sidebar -->
-      <aside class="context-sidebar">
-        <div class="sidebar-section">
-          <h3>Member Context</h3>
-          @if (linkedMember(); as m) {
-            <div class="member-summary">
-              <div class="member-name">{{ m.name || 'Unnamed Member' }}</div>
-              <div class="level-info">
-                @if (m.memberId) {
-                  <span class="identifier-chip">{{ m.memberId }}</span>
-                }
-                <span class="tag-chip">{{ m.membershipType }}</span>
-              </div>
-              <dl class="member-kv">
-                @if (m.currentMembershipExpires) {
-                  <dt>Membership Expires</dt>
-                  <dd>{{ m.currentMembershipExpires }}</dd>
-                }
-                @if (m.studentLevel) {
-                  <dt>Student Level</dt>
-                  <dd>{{ m.studentLevel }}</dd>
-                }
-                @if (m.applicationLevel) {
-                  <dt>Application Level</dt>
-                  <dd>{{ m.applicationLevel }}</dd>
-                }
-                @if (m.instructorId) {
-                  <dt>Instructor ID</dt>
-                  <dd>{{ m.instructorId }}</dd>
-                }
-                <dt>Emails</dt>
-                <dd>{{ m.emails.join(', ') }}</dd>
-              </dl>
+      <!-- Dual-mode Composer aligned and bordered like "us" messages above -->
+      <div class="support-composer" [class.is-note]="composerMode() === 'note'">
+        <div class="pill-tabs" role="tablist" aria-label="Composer mode">
+          <button
+            type="button"
+            role="tab"
+            class="pill-tab"
+            [class.active]="composerMode() === 'reply'"
+            [attr.aria-selected]="composerMode() === 'reply'"
+            (click)="composerMode.set('reply')"
+          >
+            Reply to {{ t.requesterName }}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="pill-tab"
+            [class.active]="composerMode() === 'note'"
+            [attr.aria-selected]="composerMode() === 'note'"
+            (click)="composerMode.set('note')"
+          >
+            Internal Note (Admins Only)
+          </button>
+        </div>
 
-              <div class="quick-links">
-                <a class="button subtle-button" [href]="memberProfileHref(m)">
-                  <app-icon name="person" width="18px" height="18px"></app-icon>
-                  <span>View Member Profile</span>
-                </a>
-                <a class="button subtle-button" [href]="memberOrdersHref(t.requesterEmail)">
-                  <app-icon name="receipt_long" width="18px" height="18px"></app-icon>
-                  <span>View Orders</span>
-                </a>
-                <a class="button subtle-button" [href]="memberGradingsHref(m.docId)">
-                  <app-icon name="mountain" width="18px" height="18px"></app-icon>
-                  <span>View Gradings</span>
-                </a>
-                <a class="button subtle-button" [href]="manageVodHref()">
-                  <app-icon name="live_tv" width="18px" height="18px"></app-icon>
-                  <span>Manage VOD &amp; Grants</span>
-                </a>
-              </div>
+        @if (composerMode() === 'note') {
+          <p class="composer-note-hint">
+            <app-icon name="lock" width="15px" height="15px"></app-icon>
+            <span>Private admin note — visible only to administrators and never emailed to the member.</span>
+          </p>
+        }
 
-              <button type="button" class="delete-button" [disabled]="isBusy()" (click)="unlinkMember()">
-                Unlink Member
-              </button>
-            </div>
-          } @else {
-            <p class="thread-meta">
-              No member record matched <strong>{{ t.requesterEmail }}</strong>. Link them below:
-            </p>
-            <app-member-selector
-              [value]="linkMemberQuery()"
-              (valueChange)="linkMemberQuery.set($event)"
-              (memberSelected)="onLinkMemberSelected($event)"
-              placeholder="Search member to link..."
-              [disabled]="isBusy()"
-            ></app-member-selector>
+        <div class="markdown-editor-slot">
+          @for (k of [draftResetKey()]; track k) {
+            <app-markdown-editor
+              [initialValue]="''"
+              [enabledFeatures]="editorFeatures"
+              [bordered]="true"
+              [autoHeight]="true"
+              (changed)="draftText.set($event)"
+            ></app-markdown-editor>
           }
         </div>
-      </aside>
+
+        @if (composerMode() === 'reply' && pendingAttachments().length > 0) {
+          <div class="active-tag-filter">
+            @for (att of pendingAttachments(); track att.id) {
+              <span class="active-tag-chip">
+                {{ att.fileName }}
+                <button
+                  type="button"
+                  class="tag-clear-btn"
+                  (click)="removePendingAttachment(att.id)"
+                  aria-label="Remove attachment"
+                >
+                  <app-icon name="close"></app-icon>
+                </button>
+              </span>
+            }
+          </div>
+        }
+
+        <div class="form-actions">
+          @if (composerMode() === 'reply') {
+            <div class="composer-options">
+              @if (isUploading()) {
+                <app-spinner>Uploading...</app-spinner>
+              } @else {
+                <label class="button outlined-button file-upload-trigger">
+                  <app-icon name="upload_file" width="18px" height="18px"></app-icon>
+                  <span>Attach Image/PDF</span>
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/gif,application/pdf"
+                    multiple
+                    (change)="onFileSelected($event)"
+                  />
+                </label>
+              }
+              <label class="email-toggle">
+                <input
+                  type="checkbox"
+                  [ngModel]="sendEmailCopy()"
+                  (ngModelChange)="sendEmailCopy.set($event)"
+                />
+                <span>Also email {{ t.requesterEmail }}</span>
+              </label>
+            </div>
+          } @else {
+            <div></div>
+          }
+
+          @if (isBusy()) {
+            <app-spinner>Sending...</app-spinner>
+          } @else {
+            <button
+              type="button"
+              [class]="composerMode() === 'note' ? 'admin-button' : 'primary-button'"
+              [disabled]="isUploading() || !draftText().trim()"
+              (click)="submitComposer()"
+            >
+              {{ composerMode() === 'note' ? 'Add Internal Note' : 'Send Reply' }}
+            </button>
+          }
+        </div>
+      </div>
     </div>
   }
 </div>
