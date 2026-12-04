@@ -1,112 +1,106 @@
 <div class="support-inbox-page">
-  <div class="inbox-header">
-    <div class="header-title">
-      <div class="title-with-rollout">
-        <h1>Support Inbox</h1>
-        <a
-          class="rollout-pill"
-          [attr.data-stage]="featureFlags.supportChatStage()"
-          [href]="featureSettingsHref()"
-          title="Manage who can access Support Chat"
-        >
-          Rollout: {{ rolloutStageLabels[featureFlags.supportChatStage()] }}
-        </a>
-      </div>
-      <p class="subtitle">
-        Manage member chat conversations and emails sent to <code>web-helper-team&#64;iliqchuan.com</code>.
-      </p>
-    </div>
-    <div class="header-actions">
-      <button
-        type="button"
-        class="btn-secondary"
-        [disabled]="isSyncing()"
-        (click)="syncEmailNow()"
-      >
-        <app-icon name="sync" width="18px" height="18px"></app-icon>
-        <span>{{ isSyncing() ? 'Syncing Email...' : 'Sync Email' }}</span>
-      </button>
-    </div>
-  </div>
-
-  @if (errorMessage()) {
-    <div class="banner banner-error" role="alert">
-      <app-icon name="error" width="18px" height="18px"></app-icon>
-      <span>{{ errorMessage() }}</span>
-    </div>
-  }
-  @if (statusMessage()) {
-    <div class="banner banner-info" role="status">
-      <app-icon name="info" width="18px" height="18px"></app-icon>
-      <span>{{ statusMessage() }}</span>
-    </div>
-  }
-
+  <!-- Standard global pill-tabs (from src/styles.scss) -->
   <div class="pill-tabs" role="tablist" aria-label="Support inbox queues">
     <button
       type="button"
       role="tab"
       class="pill-tab"
+      data-label="Unassigned"
       [class.active]="activeTab() === 'unassigned'"
       [attr.aria-selected]="activeTab() === 'unassigned'"
       (click)="selectTab('unassigned')"
     >
-      Unassigned
-      @if (unassignedCount() > 0) {
-        <span class="tab-badge badge-urgent">{{ unassignedCount() }}</span>
-      }
+      Unassigned ({{ unassignedCount() }})
     </button>
     <button
       type="button"
       role="tab"
       class="pill-tab"
+      data-label="Mine"
       [class.active]="activeTab() === 'mine'"
       [attr.aria-selected]="activeTab() === 'mine'"
       (click)="selectTab('mine')"
     >
-      Mine
-      @if (mineCount() > 0) {
-        <span class="tab-badge">{{ mineCount() }}</span>
-      }
+      Mine ({{ mineCount() }})
     </button>
     <button
       type="button"
       role="tab"
       class="pill-tab"
+      data-label="All Open"
       [class.active]="activeTab() === 'all'"
       [attr.aria-selected]="activeTab() === 'all'"
       (click)="selectTab('all')"
     >
-      All Open
-      <span class="tab-badge muted">{{ allOpenCount() }}</span>
+      All Open ({{ allOpenCount() }})
     </button>
     <button
       type="button"
       role="tab"
       class="pill-tab"
+      data-label="Completed"
       [class.active]="activeTab() === 'completed'"
       [attr.aria-selected]="activeTab() === 'completed'"
       (click)="selectTab('completed')"
     >
-      Completed
-      <span class="tab-badge muted">{{ completedCount() }}</span>
+      Completed ({{ completedCount() }})
     </button>
     <button
       type="button"
       role="tab"
       class="pill-tab"
+      data-label="Archived"
       [class.active]="activeTab() === 'archived'"
       [attr.aria-selected]="activeTab() === 'archived'"
       (click)="selectTab('archived')"
     >
-      Archived
-      <span class="tab-badge muted">{{ archivedCount() }}</span>
+      Archived ({{ archivedCount() }})
     </button>
   </div>
 
-  <div class="filters-bar">
-    <div class="search-input-wrap">
-      <app-icon name="search" width="18px" height="18px"></app-icon>
+  <!-- Compact toolbar: rollout stage link + Sync Email -->
+  <div class="inbox-toolbar">
+    <a
+      class="button subtle-button"
+      [href]="featureSettingsHref()"
+      title="Manage who can access Support Chat"
+    >
+      <span class="admin-chip">Rollout: {{ rolloutStageLabels[featureFlags.supportChatStage()] }}</span>
+      <span>Manage</span>
+    </a>
+
+    @if (isSyncing()) {
+      <app-spinner>Syncing email...</app-spinner>
+    } @else {
+      <button type="button" (click)="syncEmailNow()">
+        <app-icon name="sync" width="18px" height="18px"></app-icon>
+        <span>Sync Email</span>
+      </button>
+    }
+  </div>
+
+  @if (errorMessage()) {
+    <div class="error-container" role="alert">
+      <span class="error-message">{{ errorMessage() }}</span>
+      <button type="button" class="icon-only-button" (click)="errorMessage.set('')" aria-label="Dismiss">
+        <app-icon name="close"></app-icon>
+      </button>
+    </div>
+  }
+
+  @if (statusMessage()) {
+    <div class="note-box" role="status">
+      <div class="note-header">
+        <app-icon name="info" width="20px" height="20px"></app-icon>
+        <p>{{ statusMessage() }}</p>
+      </div>
+    </div>
+  }
+
+  <!-- Standard global search header -->
+  <div class="list-search-header">
+    <div class="search-box">
+      <app-icon name="search" class="search-icon"></app-icon>
       <input
         type="search"
         placeholder="Search by name, email, member ID, or subject..."
@@ -115,7 +109,6 @@
       />
     </div>
     <select
-      class="channel-select"
       aria-label="Filter by channel"
       [ngModel]="channelFilter()"
       (ngModelChange)="channelFilter.set($event)"
@@ -127,94 +120,93 @@
   </div>
 
   @if (isLoading()) {
-    <div class="loading-wrap">
-      <app-spinner>Loading support conversations...</app-spinner>
-    </div>
+    <app-spinner>Loading support conversations...</app-spinner>
   } @else if (filteredThreads().length === 0) {
-    <div class="empty-state">
-      <app-icon name="mail" width="40px" height="40px" fill="#9aa0a6"></app-icon>
-      @switch (activeTab()) {
-        @case ('unassigned') {
-          <h2>All caught up!</h2>
-          <p>No unassigned support messages waiting to be accepted.</p>
-        }
-        @case ('mine') {
-          <h2>No conversations assigned to you</h2>
-          <p>Accept an unassigned conversation or ask a teammate to hand one off to you.</p>
-        }
-        @default {
-          <h2>No conversations match your filters</h2>
-          <p>Try switching tabs or clearing your search query.</p>
-        }
-      }
+    <div class="note-box">
+      <div class="note-header">
+        <app-icon name="mail" width="24px" height="24px"></app-icon>
+        <div>
+          @switch (activeTab()) {
+            @case ('unassigned') {
+              <h3>All caught up</h3>
+              <p>No unassigned support messages waiting to be accepted.</p>
+            }
+            @case ('mine') {
+              <h3>No conversations assigned to you</h3>
+              <p>Accept an unassigned conversation or ask a teammate to hand one off to you.</p>
+            }
+            @default {
+              <h3>No conversations match your filters</h3>
+              <p>Try switching tabs or clearing your search query.</p>
+            }
+          }
+        </div>
+      </div>
     </div>
   } @else {
-    <div class="thread-list">
+    <div class="inbox-thread-list">
       @for (thread of filteredThreads(); track thread.docId) {
         <a
-          class="thread-card"
+          class="inbox-thread-row"
           [class.unread]="thread.unreadByAdmin"
           [href]="threadHref(thread.docId)"
         >
-          <div class="thread-main">
-            <div class="thread-top">
-              <div class="subject-row">
-                @if (thread.unreadByAdmin) {
-                  <span class="unread-dot" aria-label="Unread"></span>
-                }
-                <span class="channel-chip" [class.channel-email]="thread.channel === SupportChannel.Email">
-                  <app-icon
-                    [name]="thread.channel === SupportChannel.Email ? 'mail' : 'notifications'"
-                    width="14px"
-                    height="14px"
-                  ></app-icon>
-                  {{ thread.channel === SupportChannel.Email ? 'Email' : 'In-App' }}
-                </span>
-                <span class="thread-subject">{{ thread.subject }}</span>
-              </div>
-              <span class="thread-time">{{ thread.lastMessageAt | date: 'short' }}</span>
-            </div>
-
-            <div class="requester-row">
-              <span class="requester-name">{{ thread.requesterName }}</span>
-              <span class="requester-email">&lt;{{ thread.requesterEmail }}&gt;</span>
-              @if (thread.memberId) {
-                <span class="member-id-chip">{{ thread.memberId }}</span>
+          <div class="thread-top">
+            <span class="thread-subject">
+              @if (thread.unreadByAdmin) {
+                <span class="unread-dot" aria-label="Unread"></span>
               }
-              <span class="category-chip">{{ categoryLabels[thread.category] || 'General' }}</span>
-              @if (thread.hasAttachments) {
-                <span class="meta-chip" title="Has attachments">
-                  <app-icon name="image" width="14px" height="14px"></app-icon>
-                  Attachments
-                </span>
-              }
-              @if (thread.internalNoteCount > 0) {
-                <span class="meta-chip notes-chip" title="Internal admin notes">
-                  {{ thread.internalNoteCount }} internal
-                </span>
-              }
-            </div>
+              <span class="identifier-chip">
+                {{ thread.channel === SupportChannel.Email ? 'Email' : 'In-App' }}
+              </span>
+              <span>{{ thread.subject }}</span>
+            </span>
+            <span class="thread-meta">{{ thread.lastMessageAt | date: 'short' }}</span>
+          </div>
 
-            <p class="thread-preview">{{ thread.lastMessagePreview }}</p>
+          <div class="level-info">
+            <span class="requester-name">{{ thread.requesterName }}</span>
+            <span class="email-chip">{{ thread.requesterEmail }}</span>
+            @if (thread.memberId) {
+              <span class="identifier-chip">{{ thread.memberId }}</span>
+            }
+            @if (thread.hasAttachments) {
+              <span class="identifier-chip">Attachments</span>
+            }
+            @if (thread.internalNoteCount > 0) {
+              <span class="admin-chip">{{ thread.internalNoteCount }} internal</span>
+            }
+          </div>
 
-            <div class="thread-footer">
-              <span class="status-pill status-{{ thread.status }}">
+          <p class="thread-preview">{{ thread.lastMessagePreview }}</p>
+
+          <div class="thread-footer">
+            <div class="level-info">
+              <span
+                class="identifier-chip"
+                [class.status-issue]="thread.status === SupportThreadStatus.Open"
+                [class.tag-chip]="thread.status === SupportThreadStatus.Assigned || thread.status === SupportThreadStatus.WaitingOnMember"
+              >
                 {{ statusLabel(thread) }}
               </span>
-              <span class="msg-count">
+              <span class="thread-meta">
                 {{ thread.messageCount }} {{ thread.messageCount === 1 ? 'message' : 'messages' }}
               </span>
-              @if (thread.status === SupportThreadStatus.Open) {
+            </div>
+
+            @if (thread.status === SupportThreadStatus.Open) {
+              @if (claimingThreadId() === thread.docId) {
+                <app-spinner>Accepting...</app-spinner>
+              } @else {
                 <button
                   type="button"
-                  class="btn-accept"
-                  [disabled]="claimingThreadId() === thread.docId"
+                  class="primary-button"
                   (click)="quickAccept($event, thread)"
                 >
-                  {{ claimingThreadId() === thread.docId ? 'Accepting...' : 'Accept' }}
+                  Accept
                 </button>
               }
-            </div>
+            }
           </div>
         </a>
       }

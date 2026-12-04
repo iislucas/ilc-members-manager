@@ -122,7 +122,7 @@ describe('MemberSupportComponent', () => {
     expect(component.guestSubmittedEmail()).toBe('ottavio@example.com');
   });
 
-  it('creates a new thread for a signed-in member and navigates to it', async () => {
+  it('creates a new thread for a signed-in member using MarkdownEditor without a topic selector', async () => {
     userSignal.set({
       isAdmin: false,
       firebaseUser: { email: 'me@nik-orlov.com' },
@@ -130,17 +130,20 @@ describe('MemberSupportComponent', () => {
     });
     fixture.detectChanges();
 
-    component.newCategory.set(SupportCategory.Videos);
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelector('select[name="category"]')).toBeNull();
+    expect(el.querySelector('app-markdown-editor')).toBeTruthy();
+
     component.newSubject.set('Missing videos');
-    component.newBody.set('Please add Phoenix Eye.');
+    component.newBody.set('Please add **Phoenix Eye**.');
     expect(component.canSubmitMemberNew()).toBe(true);
 
     await component.submitMemberNewThread();
     expect(mockSupportService.createThread).toHaveBeenCalledWith(
       expect.objectContaining({
-        category: SupportCategory.Videos,
+        category: SupportCategory.Other,
         subject: 'Missing videos',
-        bodyText: 'Please add Phoenix Eye.',
+        bodyText: 'Please add **Phoenix Eye**.',
       }),
     );
     expect(mockRouting.navigateTo).toHaveBeenCalledWith('support/thr_new');

@@ -1,30 +1,28 @@
 <div class="feature-flags-container">
-  <div class="header-section">
-    <h2>Feature Rollouts</h2>
-    <p class="subtitle">
-      Control who can see and use new portal features without redeploying. Roll out progressively from
-      <strong>Fishfood (Admins)</strong> &rarr; <strong>Trusted Testers (Active Instructors)</strong> &rarr;
-      <strong>Active Members</strong> &rarr; <strong>Signed-In Users</strong> &rarr; <strong>Public</strong>,
-      and optionally enroll additional individual emails at any stage.
-    </p>
-  </div>
+  <p class="flags-intro">
+    Control who can see and use new portal features without redeploying. Roll out progressively from
+    <strong>Fishfood (Admins)</strong> &rarr; <strong>Trusted Testers (Active Instructors)</strong> &rarr;
+    <strong>Active Members</strong> &rarr; <strong>Signed-In Users</strong> &rarr; <strong>Public</strong>,
+    and optionally enroll additional individual emails at any stage.
+  </p>
 
   @if (statusMessage(); as msg) {
-    <div class="info-banner" role="status">
-      <app-icon name="check_circle" width="20px" height="20px"></app-icon>
-      <span>{{ msg }}</span>
-      <button type="button" class="close-btn" (click)="statusMessage.set(null)" aria-label="Dismiss">
-        <app-icon name="close" width="16px" height="16px"></app-icon>
-      </button>
+    <div class="note-box" role="status">
+      <div class="note-header">
+        <app-icon name="check" width="20px" height="20px"></app-icon>
+        <p>{{ msg }}</p>
+        <button type="button" class="icon-only-button dismiss-btn" (click)="statusMessage.set(null)" aria-label="Dismiss">
+          <app-icon name="close"></app-icon>
+        </button>
+      </div>
     </div>
   }
 
   @if (errorMessage(); as err) {
     <div class="error-container" role="alert">
-      <app-icon name="warning" width="20px" height="20px"></app-icon>
-      <span>{{ err }}</span>
-      <button type="button" class="close-btn" (click)="errorMessage.set(null)" aria-label="Dismiss">
-        <app-icon name="close" width="16px" height="16px"></app-icon>
+      <span class="error-message">{{ err }}</span>
+      <button type="button" class="icon-only-button" (click)="errorMessage.set(null)" aria-label="Dismiss">
+        <app-icon name="close"></app-icon>
       </button>
     </div>
   }
@@ -33,26 +31,30 @@
     @let stage = currentStage(def.key);
     @let testers = allowlistFor(def.key);
 
-    <section class="card feature-card">
-      <div class="feature-card-header">
+    <section class="feature-section">
+      <div class="feature-header">
         <div>
           <h3>{{ def.label }}</h3>
           <p class="feature-desc">{{ def.description }}</p>
         </div>
-        <span class="stage-pill" [attr.data-stage]="stage">
+        <span
+          class="identifier-chip"
+          [class.status-issue]="stage === FeatureRolloutStage.Off"
+          [class.admin-chip]="stage === FeatureRolloutStage.Fishfood"
+          [class.tag-chip]="stage !== FeatureRolloutStage.Off && stage !== FeatureRolloutStage.Fishfood"
+        >
           {{ stageLabels[stage] }}
         </span>
       </div>
 
       <div class="stage-picker-section">
         <div class="section-label">Rollout Stage</div>
-        <div class="stage-buttons" role="radiogroup" [attr.aria-label]="def.label + ' rollout stage'">
+        <div class="pill-tabs" role="radiogroup" [attr.aria-label]="def.label + ' rollout stage'">
           @for (s of stages; track s) {
             <button
               type="button"
-              class="stage-btn"
+              class="pill-tab"
               [class.active]="stage === s"
-              [attr.data-stage]="s"
               [disabled]="savingKey() === def.key"
               (click)="setStage(def.key, s)"
             >
@@ -60,17 +62,17 @@
             </button>
           }
         </div>
-        <p class="stage-hint">{{ stageDescriptions[stage] }}</p>
+        <p class="flags-hint">{{ stageDescriptions[stage] }}</p>
       </div>
 
       <div class="allowlist-section">
         <div class="section-label">
           Additional Manually Added Emails
           @if (testers.length > 0) {
-            <span class="count-badge">{{ testers.length }}</span>
+            <span class="identifier-chip">{{ testers.length }}</span>
           }
         </div>
-        <p class="allowlist-hint">
+        <p class="flags-hint">
           These emails get early access in every stage except <strong>Off</strong>. Stored privately so
           non-admins cannot see other testers' email addresses.
         </p>
@@ -88,7 +90,6 @@
           <form class="email-add-form" (ngSubmit)="addManualEmail(def.key)">
             <input
               type="email"
-              class="email-input"
               [(ngModel)]="emailInputs[def.key]"
               [name]="'allowlist-email-' + def.key"
               placeholder="person@example.com"
@@ -97,7 +98,7 @@
             />
             <button
               type="submit"
-              class="primary-btn"
+              class="primary-button"
               [disabled]="savingKey() === def.key || !(emailInputs[def.key] || '').trim()"
             >
               Add Email
@@ -106,24 +107,24 @@
         </div>
 
         @if (testers.length === 0) {
-          <div class="empty-testers">No manually added emails yet.</div>
+          <p class="flags-hint">No manually added emails yet.</p>
         } @else {
-          <ul class="tester-chips">
+          <div class="active-tag-filter">
             @for (entry of testers; track entry.email) {
-              <li class="tester-chip">
-                <span>{{ entry.email }}</span>
+              <span class="active-tag-chip">
+                {{ entry.email }}
                 <button
                   type="button"
-                  class="remove-chip-btn"
+                  class="tag-clear-btn"
                   [disabled]="savingKey() === def.key"
                   (click)="removeManualEmail(def.key, entry.email)"
                   [attr.aria-label]="'Remove ' + entry.email"
                 >
-                  &times;
+                  <app-icon name="close"></app-icon>
                 </button>
-              </li>
+              </span>
             }
-          </ul>
+          </div>
         }
       </div>
     </section>

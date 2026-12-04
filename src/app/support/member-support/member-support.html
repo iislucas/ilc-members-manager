@@ -1,224 +1,210 @@
-<div class="member-support-page">
+<div class="support-page">
   @if (!featureFlags.supportChatEnabled()) {
-    <div class="guest-card early-access-card">
-      <div class="guest-header">
-        <app-icon name="mail" width="32px" height="32px" fill="#1a73e8"></app-icon>
+    <div class="note-box early-access-card">
+      <div class="note-header">
+        <app-icon name="mail" width="24px" height="24px"></app-icon>
         <div>
-          <h1>ILC Support</h1>
+          <h3>In-App Support Chat (Early Access)</h3>
           <p>
-            In-app support chat is currently in early access. In the meantime, please email our
-            team at <a href="mailto:web-helper-team@iliqchuan.com">web-helper-team&#64;iliqchuan.com</a>.
+            In-app support chat is currently in early access. Please email our team at
+            <a href="mailto:web-helper-team@iliqchuan.com">web-helper-team&#64;iliqchuan.com</a>.
           </p>
         </div>
       </div>
       @if (!isSignedIn()) {
-        <div class="success-actions">
-          <a class="btn-primary" [href]="loginHref()">Sign In to Portal</a>
+        <div class="support-actions-row">
+          <a class="button primary-button" [href]="loginHref()">Sign In to Portal</a>
         </div>
       }
     </div>
   } @else if (!isSignedIn()) {
     <!-- Signed-out Guest Contact Support Form -->
-    <div class="guest-card">
-      <div class="guest-header">
-        <app-icon name="mail" width="32px" height="32px" fill="#1a73e8"></app-icon>
-        <div>
-          <h1>Contact ILC Support</h1>
-          <p>Need help with login, videos, membership, or events? Send a message to our admin team.</p>
-        </div>
-      </div>
+    <p class="support-intro">
+      Need help with login, videos, membership, or events? Send a message to our admin team.
+    </p>
 
-      @if (guestSubmittedEmail()) {
-        <div class="success-box" role="status">
-          <app-icon name="check_circle" width="24px" height="24px" fill="#137333"></app-icon>
+    @if (guestSubmittedEmail()) {
+      <div class="note-box" role="status">
+        <div class="note-header">
+          <app-icon name="check" width="24px" height="24px"></app-icon>
           <div>
-            <h2>Message sent!</h2>
+            <h3>Message sent</h3>
             <p>
               Our admin team has received your message and will reply to
-              <strong>{{ guestSubmittedEmail() }}</strong>.
-              If you sign in with that email address, you can also view and continue this conversation right here in the portal.
+              <span class="email-chip">{{ guestSubmittedEmail() }}</span>.
+              If you sign in with that email address, you can also view and continue this conversation in the portal.
             </p>
-            <div class="success-actions">
-              <a class="btn-primary" [href]="loginHref()">Sign In to Portal</a>
-              <button
-                type="button"
-                class="btn-secondary"
-                (click)="guestSubmittedEmail.set('')"
-              >
-                Send Another Message
-              </button>
-            </div>
           </div>
         </div>
-      } @else {
-        @if (errorMessage()) {
-          <div class="banner banner-error" role="alert">
-            <app-icon name="error" width="18px" height="18px"></app-icon>
-            <span>{{ errorMessage() }}</span>
-          </div>
-        }
+        <div class="support-actions-row">
+          <a class="button primary-button" [href]="loginHref()">Sign In to Portal</a>
+          <button type="button" (click)="guestSubmittedEmail.set('')">
+            Send Another Message
+          </button>
+        </div>
+      </div>
+    } @else {
+      @if (errorMessage()) {
+        <div class="error-container" role="alert">
+          <span class="error-message">{{ errorMessage() }}</span>
+          <button type="button" class="icon-only-button" (click)="errorMessage.set('')" aria-label="Dismiss">
+            <app-icon name="close"></app-icon>
+          </button>
+        </div>
+      }
 
-        <form class="support-form" (ngSubmit)="submitGuestRequest()">
-          <!-- Honeypot field for bots -->
+      <form class="support-form" (ngSubmit)="submitGuestRequest()">
+        <!-- Honeypot field for bots -->
+        <input
+          type="text"
+          name="website"
+          class="hp-field"
+          tabindex="-1"
+          autocomplete="off"
+          [ngModel]="guestWebsite()"
+          (ngModelChange)="guestWebsite.set($event)"
+        />
+
+        <div class="form-section">
+          <label for="guest-name">Your Name *</label>
           <input
+            id="guest-name"
             type="text"
-            name="website"
-            class="hp-field"
-            tabindex="-1"
-            autocomplete="off"
-            [ngModel]="guestWebsite()"
-            (ngModelChange)="guestWebsite.set($event)"
+            name="guestName"
+            required
+            placeholder="Jane Doe"
+            [ngModel]="guestName()"
+            (ngModelChange)="guestName.set($event)"
           />
 
-          <div class="form-row-2">
-            <label class="field">
-              <span>Your Name *</span>
-              <input
-                type="text"
-                name="guestName"
-                required
-                placeholder="Jane Doe"
-                [ngModel]="guestName()"
-                (ngModelChange)="guestName.set($event)"
-              />
-            </label>
-            <label class="field">
-              <span>Email Address *</span>
-              <input
-                type="email"
-                name="guestEmail"
-                required
-                placeholder="you@example.com"
-                [ngModel]="guestEmail()"
-                (ngModelChange)="guestEmail.set($event)"
-              />
-              @if (guestEmail().trim().length > 0 && !guestEmailValid()) {
-                <small class="field-error">Please enter a valid email address.</small>
-              }
-            </label>
-          </div>
-
-          <div class="form-row-2">
-            <label class="field">
-              <span>Topic</span>
-              <select
-                name="category"
-                [ngModel]="newCategory()"
-                (ngModelChange)="newCategory.set($event)"
-              >
-                @for (opt of categoryOptions; track opt.value) {
-                  <option [value]="opt.value">{{ opt.label }}</option>
-                }
-              </select>
-            </label>
-            <label class="field">
-              <span>Subject *</span>
-              <input
-                type="text"
-                name="subject"
-                required
-                maxlength="200"
-                placeholder="e.g., Missing Vimeo video or login issue"
-                [ngModel]="newSubject()"
-                (ngModelChange)="newSubject.set($event)"
-              />
-            </label>
-          </div>
-
-          <label class="field">
-            <span>How can we help? *</span>
-            <textarea
-              name="bodyText"
-              rows="5"
+          <label for="guest-email">Email Address *</label>
+          <div class="field-stack">
+            <input
+              id="guest-email"
+              type="email"
+              name="guestEmail"
               required
-              placeholder="Include any helpful details (video titles, order number, or email used on Vimeo)..."
-              [ngModel]="newBody()"
-              (ngModelChange)="newBody.set($event)"
-            ></textarea>
-          </label>
-
-          <div class="form-footer">
-            <span class="signin-hint">
-              Already have an account? <a [href]="loginHref()">Sign in</a> to attach screenshots and track all replies.
-            </span>
-            <button type="submit" class="btn-primary" [disabled]="!canSubmitGuest()">
-              {{ isSubmitting() ? 'Sending...' : 'Send Message' }}
-            </button>
+              placeholder="you@example.com"
+              [ngModel]="guestEmail()"
+              (ngModelChange)="guestEmail.set($event)"
+            />
+            @if (guestEmail().trim().length > 0 && !guestEmailValid()) {
+              <span class="inline-error">Please enter a valid email address.</span>
+            }
           </div>
-        </form>
-      }
-    </div>
+
+          <label for="guest-subject">Subject *</label>
+          <input
+            id="guest-subject"
+            type="text"
+            name="subject"
+            required
+            maxlength="200"
+            placeholder="e.g., Missing video or login issue"
+            [ngModel]="newSubject()"
+            (ngModelChange)="newSubject.set($event)"
+          />
+
+          <label>Message *</label>
+          <div class="markdown-editor-slot">
+            @for (k of [newBodyResetKey()]; track k) {
+              <app-markdown-editor
+                [initialValue]="''"
+                [enabledFeatures]="editorFeatures"
+                [bordered]="true"
+                [autoHeight]="true"
+                (changed)="newBody.set($event)"
+              ></app-markdown-editor>
+            }
+          </div>
+        </div>
+
+        <div class="form-actions">
+          <span class="support-hint">
+            Already have an account?
+            <a class="inline-link-button" [href]="loginHref()">Sign in</a>
+            to attach screenshots and track all replies.
+          </span>
+          @if (isSubmitting()) {
+            <app-spinner>Sending message...</app-spinner>
+          } @else {
+            <button type="submit" class="primary-button" [disabled]="!canSubmitGuest()">
+              Send Message
+            </button>
+          }
+        </div>
+      </form>
+    }
   } @else if (threadId()) {
     <!-- Signed-in Single Conversation View -->
-    <div class="top-nav-row">
-      <a class="back-link" [href]="listHref()">
-        <app-icon name="arrow_back" width="18px" height="18px"></app-icon>
-        <span>Back to My Support Messages</span>
-      </a>
-    </div>
-
     @if (isLoadingThread()) {
-      <div class="loading-box">
-        <app-spinner>Loading conversation...</app-spinner>
-      </div>
+      <app-spinner>Loading conversation...</app-spinner>
     } @else if (!activeThread()) {
-      <div class="empty-box">
-        <h2>Conversation not found</h2>
-        <p>We couldn't find this conversation or you don't have permission to view it.</p>
-        <a class="btn-primary" [href]="listHref()">Back to Help &amp; Support</a>
+      <div class="note-box">
+        <div class="note-header">
+          <app-icon name="info" width="24px" height="24px"></app-icon>
+          <div>
+            <h3>Conversation not found</h3>
+            <p>We couldn't find this conversation or you don't have permission to view it.</p>
+          </div>
+        </div>
       </div>
     } @else {
       @let t = activeThread()!;
 
       @if (errorMessage()) {
-        <div class="banner banner-error" role="alert">
-          <app-icon name="error" width="18px" height="18px"></app-icon>
-          <span>{{ errorMessage() }}</span>
+        <div class="error-container" role="alert">
+          <span class="error-message">{{ errorMessage() }}</span>
+          <button type="button" class="icon-only-button" (click)="errorMessage.set('')" aria-label="Dismiss">
+            <app-icon name="close"></app-icon>
+          </button>
         </div>
       }
 
-      <div class="thread-header-card">
-        <div class="title-row">
-          <h1>{{ t.subject }}</h1>
-          <span class="status-pill status-{{ t.status }}">{{ memberStatusLabel(t) }}</span>
-        </div>
-        <div class="meta-row">
-          <span>{{ categoryLabels[t.category] || 'General' }}</span>
-          <span>·</span>
-          <span>Started {{ t.createdAt | date: 'mediumDate' }}</span>
+      <div class="thread-summary-bar">
+        <div class="level-info">
+          <span
+            class="identifier-chip"
+            [class.tag-chip]="t.status === SupportThreadStatus.WaitingOnMember || t.status === SupportThreadStatus.Assigned"
+          >
+            {{ memberStatusLabel(t) }}
+          </span>
+          <span class="support-meta">Started {{ t.createdAt | date: 'mediumDate' }}</span>
         </div>
       </div>
 
-      <div class="timeline">
+      <div class="support-timeline">
         @for (msg of messages(); track msg.docId) {
           <div
-            class="message-bubble"
+            class="support-message"
             [class.from-admin]="msg.authorRole === SupportMessageAuthorRole.Admin"
             [class.from-me]="msg.authorRole !== SupportMessageAuthorRole.Admin"
           >
-            <div class="bubble-header">
-              <span class="author-name">
-                {{ msg.authorName }}
+            <div class="message-header">
+              <span class="message-author">
+                <strong>{{ msg.authorName }}</strong>
                 @if (msg.authorRole === SupportMessageAuthorRole.Admin) {
-                  <span class="admin-tag">ILC Support</span>
+                  <span class="admin-chip">ILC Support</span>
                 }
               </span>
-              <time>{{ msg.createdAt | date: 'short' }}</time>
+              <time class="support-meta">{{ msg.createdAt | date: 'short' }}</time>
             </div>
-            <div class="bubble-body">{{ msg.bodyText }}</div>
+            <div class="message-body">
+              <app-markdown-viewer [markdown]="msg.bodyText"></app-markdown-viewer>
+            </div>
 
             @if (msg.attachments.length > 0) {
               <div class="attachments-grid">
                 @for (att of msg.attachments; track att.id) {
                   @let url = attachmentUrls()[att.storagePath];
                   @if (isImageAttachment(att) && url) {
-                    <a class="attachment-image-card" [href]="url" target="_blank" rel="noopener noreferrer">
+                    <a class="attachment-image-link" [href]="url" target="_blank" rel="noopener noreferrer">
                       <img [src]="url" [alt]="att.fileName" loading="lazy" />
                       <span>{{ att.fileName }}</span>
                     </a>
                   } @else {
                     <a
-                      class="attachment-file-chip"
+                      class="button subtle-button"
                       [href]="url || '#'"
                       target="_blank"
                       rel="noopener noreferrer"
@@ -234,70 +220,95 @@
         }
       </div>
 
-      <div class="reply-card">
+      <div class="support-composer">
         @if (t.status === SupportThreadStatus.Completed) {
-          <div class="reopen-hint">
-            This conversation was marked resolved. Sending a new message below will automatically reopen it for our admin team.
+          <div class="note-box">
+            <div class="note-header">
+              <app-icon name="info" width="20px" height="20px"></app-icon>
+              <p>
+                This conversation was marked resolved. Sending a new message below will automatically reopen it for our admin team.
+              </p>
+            </div>
           </div>
         }
-        <textarea
-          rows="4"
-          placeholder="Write a reply..."
-          [ngModel]="replyText()"
-          (ngModelChange)="replyText.set($event)"
-        ></textarea>
+
+        <div class="markdown-editor-slot">
+          @for (k of [replyResetKey()]; track k) {
+            <app-markdown-editor
+              [initialValue]="''"
+              [enabledFeatures]="editorFeatures"
+              [bordered]="true"
+              [autoHeight]="true"
+              (changed)="replyText.set($event)"
+            ></app-markdown-editor>
+          }
+        </div>
 
         @if (replyAttachments().length > 0) {
-          <div class="pending-attachments">
+          <div class="active-tag-filter">
             @for (att of replyAttachments(); track att.id) {
-              <span class="pending-chip">
+              <span class="active-tag-chip">
                 {{ att.fileName }}
-                <button type="button" (click)="removeReplyAttachment(att.id)" aria-label="Remove attachment">×</button>
+                <button
+                  type="button"
+                  class="tag-clear-btn"
+                  (click)="removeReplyAttachment(att.id)"
+                  aria-label="Remove attachment"
+                >
+                  <app-icon name="close"></app-icon>
+                </button>
               </span>
             }
           </div>
         }
 
-        <div class="reply-footer">
-          <label class="attach-btn">
-            <app-icon name="upload_file" width="16px" height="16px"></app-icon>
-            <span>{{ isUploading() ? 'Uploading...' : 'Attach Screenshot / PDF' }}</span>
-            <input
-              type="file"
-              accept="image/png,image/jpeg,image/webp,image/gif,application/pdf"
-              multiple
-              [disabled]="isUploading()"
-              (change)="onReplyFileSelected($event)"
-            />
-          </label>
-          <button
-            type="button"
-            class="btn-primary"
-            [disabled]="isSubmitting() || isUploading() || !replyText().trim()"
-            (click)="submitReply()"
-          >
-            {{ isSubmitting() ? 'Sending...' : 'Send Reply' }}
-          </button>
+        <div class="form-actions">
+          @if (isUploading()) {
+            <app-spinner>Uploading attachment...</app-spinner>
+          } @else {
+            <label class="button outlined-button file-upload-trigger">
+              <app-icon name="upload_file" width="18px" height="18px"></app-icon>
+              <span>Attach Screenshot / PDF</span>
+              <input
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/gif,application/pdf"
+                multiple
+                (change)="onReplyFileSelected($event)"
+              />
+            </label>
+          }
+          @if (isSubmitting()) {
+            <app-spinner>Sending reply...</app-spinner>
+          } @else {
+            <button
+              type="button"
+              class="primary-button"
+              [disabled]="isUploading() || !replyText().trim()"
+              (click)="submitReply()"
+            >
+              Send Reply
+            </button>
+          }
         </div>
       </div>
     }
   } @else {
-    <!-- Signed-in Threads List + New Message Form -->
-    <div class="page-header">
-      <div>
-        <div class="title-with-rollout">
-          <h1>Help &amp; Support</h1>
+    <!-- Signed-in Threads List + Ask the Admin Team Form -->
+    <div class="support-toolbar">
+      <div class="support-toolbar-text">
+        <div class="level-info">
           @if (featureFlags.supportChatBadge(); as badge) {
-            <span class="rollout-badge">{{ badge }}</span>
+            <span class="tag-chip">{{ badge }}</span>
           }
+          <span class="support-intro">
+            Message the ILC admin team directly here — or email
+            <a href="mailto:web-helper-team@iliqchuan.com">web-helper-team&#64;iliqchuan.com</a>.
+          </span>
         </div>
-        <p class="subtitle">
-          Message the ILC admin team directly here — or email <code>web-helper-team&#64;iliqchuan.com</code> and your threads will appear here too.
-        </p>
       </div>
       <button
         type="button"
-        class="btn-primary"
+        [class]="showNewForm() ? '' : 'primary-button'"
         (click)="showNewForm.set(!showNewForm())"
       >
         <app-icon [name]="showNewForm() ? 'close' : 'add'" width="18px" height="18px"></app-icon>
@@ -306,111 +317,116 @@
     </div>
 
     @if (errorMessage()) {
-      <div class="banner banner-error" role="alert">
-        <app-icon name="error" width="18px" height="18px"></app-icon>
-        <span>{{ errorMessage() }}</span>
+      <div class="error-container" role="alert">
+        <span class="error-message">{{ errorMessage() }}</span>
+        <button type="button" class="icon-only-button" (click)="errorMessage.set('')" aria-label="Dismiss">
+          <app-icon name="close"></app-icon>
+        </button>
       </div>
     }
 
     @if (showNewForm() || (!isLoadingList() && threads().length === 0)) {
-      <div class="new-thread-card">
-        <h2>Ask the Admin Team</h2>
-        <form class="support-form" (ngSubmit)="submitMemberNewThread()">
-          <div class="form-row-2">
-            <label class="field">
-              <span>Topic</span>
-              <select
-                name="category"
-                [ngModel]="newCategory()"
-                (ngModelChange)="newCategory.set($event)"
-              >
-                @for (opt of categoryOptions; track opt.value) {
-                  <option [value]="opt.value">{{ opt.label }}</option>
-                }
-              </select>
-            </label>
-            <label class="field">
-              <span>Subject *</span>
-              <input
-                type="text"
-                name="subject"
-                required
-                maxlength="200"
-                placeholder="e.g., Missing Vimeo video or membership question"
-                [ngModel]="newSubject()"
-                (ngModelChange)="newSubject.set($event)"
-              />
-            </label>
+      <form class="support-form" (ngSubmit)="submitMemberNewThread()">
+        <div class="form-section">
+          <h3>Ask the Admin Team</h3>
+
+          <label for="member-subject">Subject *</label>
+          <input
+            id="member-subject"
+            type="text"
+            name="subject"
+            required
+            maxlength="200"
+            placeholder="e.g., Missing video or membership question"
+            [ngModel]="newSubject()"
+            (ngModelChange)="newSubject.set($event)"
+          />
+
+          <label>Message *</label>
+          <div class="markdown-editor-slot">
+            @for (k of [newBodyResetKey()]; track k) {
+              <app-markdown-editor
+                [initialValue]="''"
+                [enabledFeatures]="editorFeatures"
+                [bordered]="true"
+                [autoHeight]="true"
+                (changed)="newBody.set($event)"
+              ></app-markdown-editor>
+            }
           </div>
+        </div>
 
-          <label class="field">
-            <span>Message *</span>
-            <textarea
-              name="bodyText"
-              rows="5"
-              required
-              placeholder="Describe how we can help..."
-              [ngModel]="newBody()"
-              (ngModelChange)="newBody.set($event)"
-            ></textarea>
-          </label>
+        @if (newAttachments().length > 0) {
+          <div class="active-tag-filter">
+            @for (att of newAttachments(); track att.id) {
+              <span class="active-tag-chip">
+                {{ att.fileName }}
+                <button
+                  type="button"
+                  class="tag-clear-btn"
+                  (click)="removeNewAttachment(att.id)"
+                  aria-label="Remove attachment"
+                >
+                  <app-icon name="close"></app-icon>
+                </button>
+              </span>
+            }
+          </div>
+        }
 
-          @if (newAttachments().length > 0) {
-            <div class="pending-attachments">
-              @for (att of newAttachments(); track att.id) {
-                <span class="pending-chip">
-                  {{ att.fileName }}
-                  <button type="button" (click)="removeNewAttachment(att.id)" aria-label="Remove attachment">×</button>
-                </span>
-              }
-            </div>
-          }
-
-          <div class="form-footer">
-            <label class="attach-btn">
-              <app-icon name="upload_file" width="16px" height="16px"></app-icon>
-              <span>{{ isUploading() ? 'Uploading...' : 'Attach Screenshot / PDF' }}</span>
+        <div class="form-actions">
+          @if (isUploading()) {
+            <app-spinner>Uploading attachment...</app-spinner>
+          } @else {
+            <label class="button outlined-button file-upload-trigger">
+              <app-icon name="upload_file" width="18px" height="18px"></app-icon>
+              <span>Attach Screenshot / PDF</span>
               <input
                 type="file"
                 accept="image/png,image/jpeg,image/webp,image/gif,application/pdf"
                 multiple
-                [disabled]="isUploading()"
                 (change)="onNewFileSelected($event)"
               />
             </label>
-            <button type="submit" class="btn-primary" [disabled]="!canSubmitMemberNew()">
-              {{ isSubmitting() ? 'Sending...' : 'Send Message' }}
+          }
+          @if (isSubmitting()) {
+            <app-spinner>Sending message...</app-spinner>
+          } @else {
+            <button type="submit" class="primary-button" [disabled]="!canSubmitMemberNew()">
+              Send Message
             </button>
-          </div>
-        </form>
-      </div>
+          }
+        </div>
+      </form>
     }
 
     @if (isLoadingList()) {
-      <div class="loading-box">
-        <app-spinner>Loading your conversations...</app-spinner>
-      </div>
+      <app-spinner>Loading your conversations...</app-spinner>
     } @else if (threads().length > 0) {
-      <div class="thread-list">
+      <div class="support-thread-list">
         @for (t of threads(); track t.docId) {
           <a
-            class="thread-card"
+            class="support-thread-row"
             [class.unread]="t.unreadByMember"
             [href]="threadHref(t.docId)"
           >
-            <div class="thread-top">
-              <div class="subject-line">
+            <div class="thread-row-top">
+              <span class="thread-subject">
                 @if (t.unreadByMember) {
                   <span class="unread-dot" aria-label="New reply"></span>
                 }
-                <span class="thread-subject">{{ t.subject }}</span>
-              </div>
-              <span class="thread-date">{{ t.lastMessageAt | date: 'short' }}</span>
+                {{ t.subject }}
+              </span>
+              <span class="support-meta">{{ t.lastMessageAt | date: 'short' }}</span>
             </div>
             <p class="thread-preview">{{ t.lastMessagePreview }}</p>
-            <div class="thread-footer">
-              <span class="status-pill status-{{ t.status }}">{{ memberStatusLabel(t) }}</span>
-              <span class="cat-label">{{ categoryLabels[t.category] || 'General' }}</span>
+            <div class="level-info">
+              <span
+                class="identifier-chip"
+                [class.tag-chip]="t.status === SupportThreadStatus.WaitingOnMember || t.status === SupportThreadStatus.Assigned"
+              >
+                {{ memberStatusLabel(t) }}
+              </span>
             </div>
           </a>
         }
