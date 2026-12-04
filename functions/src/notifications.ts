@@ -157,23 +157,16 @@ export function generateBackendNotificationDocId(
     return `${uploadDocId}_upload`;
   }
 
-  // 6. Support thread notifications
+  // 6. Support thread notifications — one live notification per thread per
+  // recipient, updated in-place with the latest status and message snippet.
   const supportThreadId = data['threadId'] as string | undefined;
   if (supportThreadId) {
-    const supportMessageId = data['messageId'] as string | undefined;
     switch (kind) {
       case NotificationKind.SupportThreadNew:
-        return `${supportThreadId}_support_new`;
       case NotificationKind.SupportThreadAssigned:
-        return `${supportThreadId}_${safeTimestamp}_support_assigned`;
       case NotificationKind.SupportThreadMemberReplied:
-        return supportMessageId
-          ? `${supportThreadId}_${supportMessageId}_support_member_replied`
-          : `${supportThreadId}_${safeTimestamp}_support_member_replied`;
       case NotificationKind.SupportThreadAdminReplied:
-        return supportMessageId
-          ? `${supportThreadId}_${supportMessageId}_support_admin_replied`
-          : `${supportThreadId}_${safeTimestamp}_support_admin_replied`;
+        return `${supportThreadId}_support`;
     }
   }
 

@@ -233,6 +233,47 @@ function validateCategory(raw?: SupportCategory | string): SupportCategory {
   return SupportCategory.Other;
 }
 
+const ADMIN_SUPPORT_NOTIFICATION_KINDS = new Set<NotificationKind>([
+  NotificationKind.SupportThreadNew,
+  NotificationKind.SupportThreadAssigned,
+  NotificationKind.SupportThreadMemberReplied,
+]);
+
+/**
+ * Produces a clean plain-text single-line snippet safe for inline quotation in
+ * notification markdown (strips markdown syntax, collapses whitespace, replaces
+ * double quotes with single quotes, and truncates cleanly).
+ */
+export function makeSupportNotificationSnippet(text: string, maxLen = 120): string {
+  const plain = (text || '')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/[*_`~#>]/g, '')
+    .replace(/"/g, "'");
+  return makeSupportPreview(plain, maxLen);
+}
+
+/**
+ * Resolves all active memberDocIds for a thread's assigned admin (or returns []
+ * when unassigned or no longer an active admin).
+ */
+export async function resolveAssigneeMemberDocIds(
+  db: admin.firestore.Firestore,
+  thread: Pick<SupportThread, 'assigneeEmail' | 'assigneeMemberDocId'>,
+): Promise<string[]> {
+  const assigneeEmail = normalizeEmail(thread.assigneeEmail);
+  if (!assigneeEmail) return [];
+  const aclSnap = await db.collection(FirestoreCollection.Acl).doc(assigneeEmail).get();
+  if (!aclSnap.exists || aclSnap.data()?.isAdmin !== true) {
+    return [];
+  }
+  const acl = aclSnap.data() as ACL;
+  const ids = Array.isArray(acl.memberDocIds)
+    ? acl.memberDocIds.filter((id): id is string => Boolean(id))
+    : [];
+  if (ids.length > 0) return Array.from(new Set(ids));
+  return thread.assigneeMemberDocId ? [thread.assigneeMemberDocId] : [];
+}
+
 /**
  * Fans out a notification to a set of member doc IDs (deduplicated).
  */
@@ -254,17 +295,19 @@ export async function notifyMemberDocIds(
 }
 
 /**
- * Best-effort dismissal of `SupportThreadNew` notifications for all admins except
- * the claiming admin so the queue stays tidy once someone takes responsibility.
+ * Best-effort dismissal of active admin support notifications for all admins
+ * except `keepMemberDocIds` so only the assigned owner keeps an active alert.
+ * Dismisses both the unified `${threadId}_support` doc (when it holds an
+ * admin-side kind) and the legacy `${threadId}_support_new` doc.
  */
-async function dismissNewThreadNotificationsForOtherAdmins(
+async function dismissAdminNotificationsForOtherAdmins(
   db: admin.firestore.Firestore,
   threadId: string,
-  claimingMemberDocIds: string[],
+  keepMemberDocIds: string[],
 ): Promise<void> {
   const admins = await getActiveAdmins(db);
-  const exclude = new Set(claimingMemberDocIds);
-  const notifDocId = `${threadId}_support_new`;
+  const exclude = new Set(keepMemberDocIds);
+  const candidateDocIds = [`${threadId}_support`, `${threadId}_support_new`];
   const targetMemberIds = new Set<string>();
   for (const a of admins) {
     for (const id of a.memberDocIds) {
@@ -273,18 +316,25 @@ async function dismissNewThreadNotificationsForOtherAdmins(
   }
   await Promise.all(
     Array.from(targetMemberIds).map(async (mId) => {
-      try {
-        const ref = db
-          .collection(FirestoreCollection.Members)
-          .doc(mId)
-          .collection(FirestoreSubcollection.Notifications)
-          .doc(notifDocId);
-        const snap = await ref.get();
-        if (snap.exists && snap.data()?.dismissed !== true) {
-          await ref.update({ dismissed: true });
+      for (const notifDocId of candidateDocIds) {
+        try {
+          const ref = db
+            .collection(FirestoreCollection.Members)
+            .doc(mId)
+            .collection(FirestoreSubcollection.Notifications)
+            .doc(notifDocId);
+          const snap = await ref.get();
+          const data = snap.data();
+          if (
+            snap.exists &&
+            data?.dismissed !== true &&
+            ADMIN_SUPPORT_NOTIFICATION_KINDS.has(data?.kind as NotificationKind)
+          ) {
+            await ref.update({ dismissed: true });
+          }
+        } catch (err) {
+          logger.warn(`Failed to dismiss ${notifDocId} notification for member ${mId}:`, err);
         }
-      } catch (err) {
-        logger.warn(`Failed to dismiss support_new notification for member ${mId}:`, err);
       }
     }),
   );
@@ -550,10 +600,11 @@ export async function createSupportThreadCore(
   const admins = await getActiveAdmins(db);
   const adminMemberDocIds = admins.flatMap((a) => a.memberDocIds);
   const memberBadge = memberId ? ` (${memberId})` : '';
+  const snippet = makeSupportNotificationSnippet(bodyText);
   await notifyMemberDocIds(db, adminMemberDocIds, {
     kind: NotificationKind.SupportThreadNew,
     audience: NotificationAudience.Admin,
-    markdown: `New support message from **${requesterName}${memberBadge}**: [${subject}](/admin/support/${threadRef.id})`,
+    markdown: `New support message: [${subject}](/admin/support/${threadRef.id}) — **${requesterName}${memberBadge}**: "${snippet}"`,
     createdAt: nowIso,
     dismissed: false,
     data: {
@@ -561,6 +612,8 @@ export async function createSupportThreadCore(
       subject,
       messageId: messageRef.id,
       requesterName,
+      actorName: requesterName,
+      latestSnippet: snippet,
     },
   });
 
@@ -716,8 +769,31 @@ export async function replyToSupportThreadCore(
 
     await batch.commit();
 
+    const replySnippet = makeSupportNotificationSnippet(bodyText);
+
     if (autoClaimed) {
-      await dismissNewThreadNotificationsForOtherAdmins(db, threadId, caller.memberDocIds);
+      await dismissAdminNotificationsForOtherAdmins(db, threadId, caller.memberDocIds);
+    } else if (thread.assigneeEmail && normalizeEmail(thread.assigneeEmail) !== callerEmail) {
+      // Another admin replied on an assigned thread: update only the assigned owner
+      const assigneeIds = (await resolveAssigneeMemberDocIds(db, thread)).filter(
+        (id) => !caller.memberDocIds.includes(id),
+      );
+      if (assigneeIds.length > 0) {
+        await notifyMemberDocIds(db, assigneeIds, {
+          kind: NotificationKind.SupportThreadAssigned,
+          audience: NotificationAudience.You,
+          markdown: `Reply in [${thread.subject}](/admin/support/${threadId}) — **${adminName}**: "${replySnippet}"`,
+          createdAt: nowIso,
+          dismissed: false,
+          data: {
+            threadId,
+            subject: thread.subject,
+            messageId: messageRef.id,
+            actorName: adminName,
+            latestSnippet: replySnippet,
+          },
+        });
+      }
     }
 
     // Notify the member in-app (+ Web Push if opted in)
@@ -725,7 +801,7 @@ export async function replyToSupportThreadCore(
       await notifyMemberDocIds(db, [thread.memberDocId], {
         kind: NotificationKind.SupportThreadAdminReplied,
         audience: NotificationAudience.You,
-        markdown: `**${adminName}** replied to [${thread.subject}](/support/${threadId})`,
+        markdown: `Reply in [${thread.subject}](/support/${threadId}) — **${adminName}**: "${replySnippet}"`,
         createdAt: nowIso,
         dismissed: false,
         data: {
@@ -733,6 +809,7 @@ export async function replyToSupportThreadCore(
           subject: thread.subject,
           messageId: messageRef.id,
           actorName: adminName,
+          latestSnippet: replySnippet,
         },
       });
     }
@@ -750,6 +827,7 @@ export async function replyToSupportThreadCore(
   // Member reply path (auto-reopens completed / waiting threads back to owner or queue)
   const memberName = thread.requesterName || caller.displayName || callerEmail;
   const wasCompleted = thread.status === SupportThreadStatus.Completed;
+  const assigneeIds = await resolveAssigneeMemberDocIds(db, thread);
   const ownerStillAdmin =
     Boolean(thread.assigneeEmail) && (await isActiveAdminEmail(db, thread.assigneeEmail!));
 
@@ -811,21 +889,26 @@ export async function replyToSupportThreadCore(
   }
   await batch.commit();
 
-  // Notify assigned admin (or all admins if unassigned)
-  if (ownerStillAdmin && thread.assigneeMemberDocId) {
-    await notifyMemberDocIds(db, [thread.assigneeMemberDocId], {
-      kind: NotificationKind.SupportThreadMemberReplied,
-      audience: NotificationAudience.You,
-      markdown: `**${memberName}** replied in [${thread.subject}](/admin/support/${threadId})`,
-      createdAt: nowIso,
-      dismissed: false,
-      data: {
-        threadId,
-        subject: thread.subject,
-        messageId: messageRef.id,
-        requesterName: memberName,
-      },
-    });
+  // Notify ONLY the assigned admin when assigned; otherwise notify all admins
+  const memberSnippet = makeSupportNotificationSnippet(bodyText);
+  if (ownerStillAdmin) {
+    if (assigneeIds.length > 0) {
+      await notifyMemberDocIds(db, assigneeIds, {
+        kind: NotificationKind.SupportThreadMemberReplied,
+        audience: NotificationAudience.You,
+        markdown: `New reply in [${thread.subject}](/admin/support/${threadId}) — **${memberName}**: "${memberSnippet}"`,
+        createdAt: nowIso,
+        dismissed: false,
+        data: {
+          threadId,
+          subject: thread.subject,
+          messageId: messageRef.id,
+          requesterName: memberName,
+          actorName: memberName,
+          latestSnippet: memberSnippet,
+        },
+      });
+    }
   } else {
     const admins = await getActiveAdmins(db);
     await notifyMemberDocIds(
@@ -834,7 +917,7 @@ export async function replyToSupportThreadCore(
       {
         kind: NotificationKind.SupportThreadMemberReplied,
         audience: NotificationAudience.Admin,
-        markdown: `**${memberName}** replied in unassigned thread [${thread.subject}](/admin/support/${threadId})`,
+        markdown: `New reply in unassigned thread [${thread.subject}](/admin/support/${threadId}) — **${memberName}**: "${memberSnippet}"`,
         createdAt: nowIso,
         dismissed: false,
         data: {
@@ -842,6 +925,8 @@ export async function replyToSupportThreadCore(
           subject: thread.subject,
           messageId: messageRef.id,
           requesterName: memberName,
+          actorName: memberName,
+          latestSnippet: memberSnippet,
         },
       },
     );
@@ -920,7 +1005,7 @@ export async function claimSupportThreadCore(
     return { status: nextStatus };
   });
 
-  await dismissNewThreadNotificationsForOtherAdmins(db, threadId, adminCaller.memberDocIds);
+  await dismissAdminNotificationsForOtherAdmins(db, threadId, adminCaller.memberDocIds);
 
   return {
     success: true,
@@ -1000,12 +1085,23 @@ export async function handoffSupportThreadCore(
   batch.set(noteRef, note);
   await batch.commit();
 
+  // Dismiss admin notifications for everyone except the new assignee
+  await dismissAdminNotificationsForOtherAdmins(db, threadId, targetMemberDocIds);
+
   if (targetMemberDocIds.length > 0) {
-    const noteSuffix = handoffNoteText ? ` — "${makeSupportPreview(handoffNoteText, 120)}"` : '';
+    const noteSnippet = handoffNoteText ? makeSupportNotificationSnippet(handoffNoteText) : '';
+    const previewSnippet = !noteSnippet && thread.lastMessagePreview
+      ? makeSupportNotificationSnippet(thread.lastMessagePreview)
+      : '';
+    const snippetSuffix = noteSnippet
+      ? ` — **${adminName}**: "${noteSnippet}"`
+      : previewSnippet
+        ? ` — "${previewSnippet}"`
+        : '';
     await notifyMemberDocIds(db, targetMemberDocIds, {
       kind: NotificationKind.SupportThreadAssigned,
       audience: NotificationAudience.You,
-      markdown: `**${adminName}** handed off [${thread.subject}](/admin/support/${threadId}) to you${noteSuffix}`,
+      markdown: `**${adminName}** handed off [${thread.subject}](/admin/support/${threadId}) to you${snippetSuffix}`,
       createdAt: nowIso,
       dismissed: false,
       data: {
@@ -1013,6 +1109,7 @@ export async function handoffSupportThreadCore(
         subject: thread.subject,
         requesterName: thread.requesterName,
         actorName: adminName,
+        ...(noteSnippet || previewSnippet ? { latestSnippet: noteSnippet || previewSnippet } : {}),
       },
     });
   }
@@ -1111,6 +1208,90 @@ export async function updateSupportThreadStatusCore(
   batch.set(noteRef, note);
   await batch.commit();
 
+  if (req.action === 'complete' || req.action === 'archive') {
+    await dismissAdminNotificationsForOtherAdmins(db, threadId, []);
+  } else if (req.action === 'release') {
+    const admins = await getActiveAdmins(db);
+    const noteSnippet = extraNote ? makeSupportNotificationSnippet(extraNote) : '';
+    const previewSnippet = !noteSnippet && thread.lastMessagePreview
+      ? makeSupportNotificationSnippet(thread.lastMessagePreview)
+      : '';
+    const snippetSuffix = noteSnippet
+      ? ` — **${adminName}**: "${noteSnippet}"`
+      : previewSnippet
+        ? ` — "${previewSnippet}"`
+        : '';
+    await notifyMemberDocIds(
+      db,
+      admins.flatMap((a) => a.memberDocIds),
+      {
+        kind: NotificationKind.SupportThreadNew,
+        audience: NotificationAudience.Admin,
+        markdown: `Released to queue by **${adminName}**: [${thread.subject}](/admin/support/${threadId})${snippetSuffix}`,
+        createdAt: nowIso,
+        dismissed: false,
+        data: {
+          threadId,
+          subject: thread.subject,
+          requesterName: thread.requesterName,
+          actorName: adminName,
+          ...(noteSnippet || previewSnippet ? { latestSnippet: noteSnippet || previewSnippet } : {}),
+        },
+      },
+    );
+  } else if (req.action === 'reopen') {
+    const noteSnippet = extraNote ? makeSupportNotificationSnippet(extraNote) : '';
+    const previewSnippet = !noteSnippet && thread.lastMessagePreview
+      ? makeSupportNotificationSnippet(thread.lastMessagePreview)
+      : '';
+    const snippetSuffix = noteSnippet
+      ? ` — **${adminName}**: "${noteSnippet}"`
+      : previewSnippet
+        ? ` — "${previewSnippet}"`
+        : '';
+    if (thread.assigneeEmail) {
+      const assigneeIds = (await resolveAssigneeMemberDocIds(db, thread)).filter(
+        (id) => !adminCaller.memberDocIds.includes(id),
+      );
+      if (assigneeIds.length > 0) {
+        await notifyMemberDocIds(db, assigneeIds, {
+          kind: NotificationKind.SupportThreadAssigned,
+          audience: NotificationAudience.You,
+          markdown: `Reopened by **${adminName}**: [${thread.subject}](/admin/support/${threadId})${snippetSuffix}`,
+          createdAt: nowIso,
+          dismissed: false,
+          data: {
+            threadId,
+            subject: thread.subject,
+            requesterName: thread.requesterName,
+            actorName: adminName,
+            ...(noteSnippet || previewSnippet ? { latestSnippet: noteSnippet || previewSnippet } : {}),
+          },
+        });
+      }
+    } else {
+      const admins = await getActiveAdmins(db);
+      await notifyMemberDocIds(
+        db,
+        admins.flatMap((a) => a.memberDocIds),
+        {
+          kind: NotificationKind.SupportThreadNew,
+          audience: NotificationAudience.Admin,
+          markdown: `Reopened by **${adminName}**: [${thread.subject}](/admin/support/${threadId})${snippetSuffix}`,
+          createdAt: nowIso,
+          dismissed: false,
+          data: {
+            threadId,
+            subject: thread.subject,
+            requesterName: thread.requesterName,
+            actorName: adminName,
+            ...(noteSnippet || previewSnippet ? { latestSnippet: noteSnippet || previewSnippet } : {}),
+          },
+        },
+      );
+    }
+  }
+
   return {
     success: true,
     threadId,
@@ -1140,6 +1321,7 @@ export async function addSupportInternalNoteCore(
   if (!threadSnap.exists) {
     throw new HttpsError('not-found', 'Support thread not found.');
   }
+  const thread = threadSnap.data() as SupportThread;
 
   const adminEmail = normalizeEmail(adminCaller.email);
   const adminName = adminCaller.displayName || adminEmail;
@@ -1163,6 +1345,30 @@ export async function addSupportInternalNoteCore(
     lastUpdated: admin.firestore.FieldValue.serverTimestamp(),
   });
   await batch.commit();
+
+  // If the thread is assigned to another active admin, update ONLY that assignee
+  if (thread.assigneeEmail && normalizeEmail(thread.assigneeEmail) !== adminEmail) {
+    const assigneeIds = (await resolveAssigneeMemberDocIds(db, thread)).filter(
+      (id) => !adminCaller.memberDocIds.includes(id),
+    );
+    if (assigneeIds.length > 0) {
+      const noteSnippet = makeSupportNotificationSnippet(bodyText);
+      await notifyMemberDocIds(db, assigneeIds, {
+        kind: NotificationKind.SupportThreadAssigned,
+        audience: NotificationAudience.You,
+        markdown: `Internal note in [${thread.subject}](/admin/support/${threadId}) — **${adminName}**: "${noteSnippet}"`,
+        createdAt: nowIso,
+        dismissed: false,
+        data: {
+          threadId,
+          subject: thread.subject,
+          requesterName: thread.requesterName,
+          actorName: adminName,
+          latestSnippet: noteSnippet,
+        },
+      });
+    }
+  }
 
   return {
     success: true,

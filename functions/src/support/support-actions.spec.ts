@@ -266,11 +266,13 @@ describe('support-actions', () => {
     expect(thread?.unreadByAdmin).toBe(true);
     expect(thread?.messageCount).toBe(1);
 
-    // Both admins receive SupportThreadNew notification
-    const lucasNotif = mem.getDoc(`members/admin_lucas/notifications/${res.threadId}_support_new`);
-    const yenNotif = mem.getDoc(`members/admin_yen/notifications/${res.threadId}_support_new`);
+    // Both admins receive a single SupportThreadNew notification with speaker + snippet
+    const lucasNotif = mem.getDoc(`members/admin_lucas/notifications/${res.threadId}_support`);
+    const yenNotif = mem.getDoc(`members/admin_yen/notifications/${res.threadId}_support`);
     expect(lucasNotif?.kind).toBe(NotificationKind.SupportThreadNew);
     expect(yenNotif?.kind).toBe(NotificationKind.SupportThreadNew);
+    expect(String(lucasNotif?.markdown)).toContain('Nik Orlov');
+    expect(String(lucasNotif?.markdown)).toContain('Hi, I am missing 13 videos from Vimeo.');
   });
 
   it('allows a signed-out guest with a valid email, auto-links matching member, and blocks honeypot/invalid email', async () => {
@@ -316,7 +318,7 @@ describe('support-actions', () => {
     expect(claim.status).toBe(SupportThreadStatus.Assigned);
 
     // Yen's SupportThreadNew notification is auto-dismissed
-    const yenNotif = mem.getDoc(`members/admin_yen/notifications/${created.threadId}_support_new`);
+    const yenNotif = mem.getDoc(`members/admin_yen/notifications/${created.threadId}_support`);
     expect(yenNotif?.dismissed).toBe(true);
 
     // Second admin trying to claim without force fails with conflict
@@ -623,5 +625,89 @@ describe('support-actions', () => {
         asRole: 'member',
       }),
     ).rejects.toThrow(/thread requester/i);
+  });
+
+  it('maintains one notification per thread updated in-place with latest speaker/snippet and notifies only the assigned admin on updates', async () => {
+    // 1. Member creates thread -> both admins get 1 notification with speaker + snippet
+    const created = await createSupportThreadCore(db, memberNik, {
+      subject: 'Order help',
+      bodyText: 'First message from Nik.',
+    });
+    expect(mem.listCollection('members/admin_lucas/notifications').length).toBe(1);
+    expect(mem.listCollection('members/admin_yen/notifications').length).toBe(1);
+
+    // 2. Lucas claims thread -> Yen's notification is dismissed
+    await claimSupportThreadCore(db, adminLucas, { threadId: created.threadId });
+    expect(
+      mem.getDoc(`members/admin_yen/notifications/${created.threadId}_support`)?.dismissed,
+    ).toBe(true);
+
+    // 3. Member sends two follow-up replies -> ONLY Lucas is notified, still only 1 notification doc, updated with latest snippet
+    await replyToSupportThreadCore(db, memberNik, {
+      threadId: created.threadId,
+      bodyText: 'Second message from Nik.',
+      asRole: 'member',
+    });
+    await replyToSupportThreadCore(db, memberNik, {
+      threadId: created.threadId,
+      bodyText: 'Third latest message from Nik!',
+      asRole: 'member',
+    });
+
+    const lucasNotifs = mem.listCollection('members/admin_lucas/notifications');
+    expect(lucasNotifs.length).toBe(1);
+    expect(lucasNotifs[0].id).toBe(`${created.threadId}_support`);
+    expect(lucasNotifs[0].data.dismissed).toBe(false);
+    expect(String(lucasNotifs[0].data.markdown)).toContain('Nik Orlov');
+    expect(String(lucasNotifs[0].data.markdown)).toContain('Third latest message from Nik!');
+
+    // Yen was NOT re-notified while assigned to Lucas
+    const yenNotifs = mem.listCollection('members/admin_yen/notifications');
+    expect(yenNotifs.length).toBe(1);
+    expect(yenNotifs[0].data.dismissed).toBe(true);
+
+    // 4. Yen adds an internal note -> ONLY Lucas (assigned owner) gets his single notification updated
+    await addSupportInternalNoteCore(db, adminYen, {
+      threadId: created.threadId,
+      bodyText: 'Checked Stripe, looks paid.',
+    });
+    const lucasAfterNote = mem.listCollection('members/admin_lucas/notifications');
+    expect(lucasAfterNote.length).toBe(1);
+    expect(String(lucasAfterNote[0].data.markdown)).toContain('Yen Lee Chin');
+    expect(String(lucasAfterNote[0].data.markdown)).toContain('Checked Stripe, looks paid.');
+
+    // 5. Lucas replies twice to Nik -> Nik still has only 1 notification doc with latest reply snippet
+    await replyToSupportThreadCore(db, adminLucas, {
+      threadId: created.threadId,
+      bodyText: 'First admin reply.',
+      sendEmail: false,
+      asRole: 'admin',
+    });
+    await replyToSupportThreadCore(db, adminLucas, {
+      threadId: created.threadId,
+      bodyText: 'Second latest admin reply!',
+      sendEmail: false,
+      asRole: 'admin',
+    });
+    const nikNotifs = mem.listCollection('members/mem_nik/notifications');
+    expect(nikNotifs.length).toBe(1);
+    expect(nikNotifs[0].id).toBe(`${created.threadId}_support`);
+    expect(String(nikNotifs[0].data.markdown)).toContain('Lucas Dixon');
+    expect(String(nikNotifs[0].data.markdown)).toContain('Second latest admin reply!');
+
+    // 6. Lucas hands off to Yen -> Lucas's notification is dismissed, Yen gets updated single notification
+    await handoffSupportThreadCore(db, adminLucas, {
+      threadId: created.threadId,
+      targetAdminEmail: 'yen@iliqchuan.com',
+      note: 'Please verify shipping address.',
+    });
+    expect(
+      mem.getDoc(`members/admin_lucas/notifications/${created.threadId}_support`)?.dismissed,
+    ).toBe(true);
+    const yenAfterHandoff = mem.listCollection('members/admin_yen/notifications');
+    expect(yenAfterHandoff.length).toBe(1);
+    expect(yenAfterHandoff[0].data.dismissed).toBe(false);
+    expect(String(yenAfterHandoff[0].data.markdown)).toContain('Lucas Dixon');
+    expect(String(yenAfterHandoff[0].data.markdown)).toContain('Please verify shipping address.');
   });
 });

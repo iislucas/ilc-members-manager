@@ -271,6 +271,29 @@ describe('backend notifications helper', () => {
         ),
       ).toBe('random_uuid_789_primary_instructor_removed');
     });
+
+    it('maps all support thread notification kinds to a single deterministic doc ID per thread', () => {
+      const kinds = [
+        NotificationKind.SupportThreadNew,
+        NotificationKind.SupportThreadAssigned,
+        NotificationKind.SupportThreadMemberReplied,
+        NotificationKind.SupportThreadAdminReplied,
+      ] as const;
+      for (const kind of kinds) {
+        expect(
+          generateBackendNotificationDocId(
+            {
+              kind,
+              markdown: 'Update',
+              createdAt: '2026-12-04T12:00:00Z',
+              dismissed: false,
+              data: { threadId: 'thr_abc', subject: 'Help', messageId: 'msg_99' },
+            },
+            'fallback_id',
+          ),
+        ).toBe('thr_abc_support');
+      }
+    });
   });
 
   describe('createMemberNotification', () => {
