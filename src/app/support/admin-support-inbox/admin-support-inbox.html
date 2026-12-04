@@ -1,7 +1,17 @@
 <div class="support-inbox-page">
   <div class="inbox-header">
     <div class="header-title">
-      <h1>Support Inbox</h1>
+      <div class="title-with-rollout">
+        <h1>Support Inbox</h1>
+        <a
+          class="rollout-pill"
+          [attr.data-stage]="featureFlags.supportChatStage()"
+          [href]="featureSettingsHref()"
+          title="Manage who can access Support Chat"
+        >
+          Rollout: {{ rolloutStageLabels[featureFlags.supportChatStage()] }}
+        </a>
+      </div>
       <p class="subtitle">
         Manage member chat conversations and emails sent to <code>web-helper-team&#64;iliqchuan.com</code>.
       </p>

@@ -4,8 +4,10 @@ import { signal } from '@angular/core';
 import { MemberSupportComponent } from './member-support';
 import { SupportService } from '../support.service';
 import { FirebaseStateService } from '../../firebase-state.service';
+import { FeatureFlagsService } from '../../feature-flags.service';
 import { RoutingService } from '../../routing.service';
 import { Views } from '../../app.config';
+import { FeatureRolloutStage } from '../../../../functions/src/data-model/feature-flags';
 import {
   SupportCategory,
   SupportChannel,
@@ -18,6 +20,8 @@ describe('MemberSupportComponent', () => {
   let fixture: ComponentFixture<MemberSupportComponent>;
   let component: MemberSupportComponent;
   let userSignal: ReturnType<typeof signal<unknown>>;
+  let supportEnabledSignal: ReturnType<typeof signal<boolean>>;
+  let supportBadgeSignal: ReturnType<typeof signal<string | null>>;
   let mockSupportService: {
     watchMyThreads: ReturnType<typeof vi.fn>;
     watchThread: ReturnType<typeof vi.fn>;
@@ -35,6 +39,8 @@ describe('MemberSupportComponent', () => {
 
   beforeEach(async () => {
     userSignal = signal<unknown>(null);
+    supportEnabledSignal = signal<boolean>(true);
+    supportBadgeSignal = signal<string | null>(null);
     mockSupportService = {
       watchMyThreads: vi.fn((_e, _m, cb: (list: SupportThread[]) => void) => {
         cb([]);
@@ -68,6 +74,14 @@ describe('MemberSupportComponent', () => {
       providers: [
         { provide: SupportService, useValue: mockSupportService },
         { provide: FirebaseStateService, useValue: { user: userSignal } },
+        {
+          provide: FeatureFlagsService,
+          useValue: {
+            supportChatEnabled: supportEnabledSignal,
+            supportChatBadge: supportBadgeSignal,
+            supportChatStage: signal(FeatureRolloutStage.Public),
+          },
+        },
         { provide: RoutingService, useValue: mockRouting },
       ],
     }).compileComponents();
@@ -75,6 +89,15 @@ describe('MemberSupportComponent', () => {
     fixture = TestBed.createComponent(MemberSupportComponent);
     component = fixture.componentInstance;
     fixture.detectChanges();
+  });
+
+  it('shows early-access email fallback when supportChat is disabled for the current user', () => {
+    supportEnabledSignal.set(false);
+    fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelector('.early-access-card')).toBeTruthy();
+    expect(el.textContent).toContain('early access');
+    expect(el.textContent).toContain('web-helper-team@iliqchuan.com');
   });
 
   it('validates guest email format and submits a signed-out support message', async () => {

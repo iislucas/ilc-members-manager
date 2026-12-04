@@ -18,6 +18,12 @@ import {
   SupportThreadStatus,
 } from '../data-model/support';
 import { NotificationKind } from '../data-model/notifications';
+import {
+  FEATURE_FLAGS_ALLOWLISTS_SUBCOLLECTION,
+  FEATURE_FLAGS_DOC_PATH,
+  FeatureKey,
+  FeatureRolloutStage,
+} from '../data-model/feature-flags';
 
 // ---------------------------------------------------------------------------
 // Minimal Nested-Subcollection In-Memory Firestore for Support Action Tests
@@ -233,6 +239,14 @@ describe('support-actions', () => {
 
     mem.seed('acl/me@nik-orlov.com', { isAdmin: false, memberDocIds: ['mem_nik'] });
     mem.seed('members/mem_nik', { name: 'Nik Orlov', memberId: 'HK10', emails: ['me@nik-orlov.com'] });
+
+    // Existing lifecycle tests exercise signed-in members and guests; dedicated
+    // rollout tests below override this doc to verify Fishfood/TrustedTesters/etc.
+    mem.seed(FEATURE_FLAGS_DOC_PATH, {
+      flags: {
+        [FeatureKey.SupportChat]: { stage: FeatureRolloutStage.Public },
+      },
+    });
   });
 
   it('creates a thread for a signed-in member and notifies all admins', async () => {
@@ -445,5 +459,95 @@ describe('support-actions', () => {
     // Mark read as admin
     await markSupportThreadReadCore(db, adminLucas, { threadId: created.threadId });
     expect(mem.getDoc(`support_threads/${created.threadId}`)?.unreadByAdmin).toBe(false);
+  });
+
+  it('enforces rollout stages (Fishfood, TrustedTesters, ActiveMembers) and manual allowlists', async () => {
+    // Default (no feature-flags doc) = Fishfood (admins + allowlist only)
+    mem.docs.delete(FEATURE_FLAGS_DOC_PATH);
+
+    // Non-admin member & guest blocked in Fishfood
+    await expect(
+      createSupportThreadCore(db, memberNik, { subject: 'Help', bodyText: 'Blocked' }),
+    ).rejects.toThrow(/early access/i);
+    await expect(
+      createSupportThreadCore(db, null, {
+        subject: 'Help',
+        bodyText: 'Blocked guest',
+        guestEmail: 'guest@example.com',
+      }),
+    ).rejects.toThrow(/early access/i);
+
+    // Admin succeeds in Fishfood
+    const adminRes = await createSupportThreadCore(db, adminLucas, {
+      subject: 'Admin fishfood test',
+      bodyText: 'Testing support chat',
+    });
+    expect(adminRes.success).toBe(true);
+
+    // Manually allowlisted email succeeds even in Fishfood
+    mem.seed(
+      `${FEATURE_FLAGS_DOC_PATH}/${FEATURE_FLAGS_ALLOWLISTS_SUBCOLLECTION}/me@nik-orlov.com`,
+      { email: 'me@nik-orlov.com', features: [FeatureKey.SupportChat] },
+    );
+    const allowRes = await createSupportThreadCore(db, memberNik, {
+      subject: 'Manual tester test',
+      bodyText: 'I am on the allowlist!',
+    });
+    expect(allowRes.success).toBe(true);
+
+    // Remove allowlist and switch to TrustedTesters (active instructors)
+    mem.docs.delete(
+      `${FEATURE_FLAGS_DOC_PATH}/${FEATURE_FLAGS_ALLOWLISTS_SUBCOLLECTION}/me@nik-orlov.com`,
+    );
+    mem.seed(FEATURE_FLAGS_DOC_PATH, {
+      flags: { [FeatureKey.SupportChat]: { stage: FeatureRolloutStage.TrustedTesters } },
+    });
+
+    // Regular active member without instructor license is still blocked
+    mem.seed('acl/me@nik-orlov.com', {
+      isAdmin: false,
+      memberDocIds: ['mem_nik'],
+      membershipExpires: 'life',
+      instructorLicenseExpires: '',
+    });
+    await expect(
+      createSupportThreadCore(db, memberNik, { subject: 'Help', bodyText: 'Not instructor' }),
+    ).rejects.toThrow(/early access/i);
+
+    // Active instructor succeeds in TrustedTesters
+    mem.seed('acl/me@nik-orlov.com', {
+      isAdmin: false,
+      memberDocIds: ['mem_nik'],
+      membershipExpires: 'life',
+      instructorLicenseExpires: '2099-01-01',
+    });
+    const instRes = await createSupportThreadCore(db, memberNik, {
+      subject: 'Instructor feedback',
+      bodyText: 'Looks great!',
+    });
+    expect(instRes.success).toBe(true);
+
+    // Switch to ActiveMembers: active non-instructor succeeds, guest still blocked
+    mem.seed(FEATURE_FLAGS_DOC_PATH, {
+      flags: { [FeatureKey.SupportChat]: { stage: FeatureRolloutStage.ActiveMembers } },
+    });
+    mem.seed('acl/me@nik-orlov.com', {
+      isAdmin: false,
+      memberDocIds: ['mem_nik'],
+      membershipExpires: 'life',
+      instructorLicenseExpires: '',
+    });
+    const activeMemberRes = await createSupportThreadCore(db, memberNik, {
+      subject: 'Member question',
+      bodyText: 'Hi support!',
+    });
+    expect(activeMemberRes.success).toBe(true);
+    await expect(
+      createSupportThreadCore(db, null, {
+        subject: 'Guest question',
+        bodyText: 'Still blocked',
+        guestEmail: 'guest@example.com',
+      }),
+    ).rejects.toThrow(/early access/i);
   });
 });

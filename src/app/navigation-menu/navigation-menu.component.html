@@ -199,10 +199,12 @@
               <span>Schools</span>
             </div>
           }
-          <div class="menu-item submenu-item" (click)="onSelect(Views.MySupport)">
-            <app-icon name="mail" width="24px" height="24px"></app-icon>
-            <span>Help &amp; Support</span>
-          </div>
+          @if (featureFlags.supportChatEnabled()) {
+            <div class="menu-item submenu-item" (click)="onSelect(Views.MySupport)">
+              <app-icon name="mail" width="24px" height="24px"></app-icon>
+              <span>Help &amp; Support</span>
+            </div>
+          }
         </div>
       </div>
     </div>
@@ -228,13 +230,15 @@
         </div>
         <div class="submenu-accordion" [class.open]="selectedArea() === 'admin'">
           <div class="submenu-inner">
-            <div class="menu-item submenu-item" (click)="onSelect(Views.AdminSupportInbox)">
-              <app-icon name="mail" width="24px" height="24px"></app-icon>
-              <span>Support Inbox</span>
-              @if (supportService.adminUnassignedCount() > 0) {
-                <span class="nav-count-badge">{{ supportService.adminUnassignedCount() }}</span>
-              }
-            </div>
+            @if (featureFlags.supportChatAdminEnabled()) {
+              <div class="menu-item submenu-item" (click)="onSelect(Views.AdminSupportInbox)">
+                <app-icon name="mail" width="24px" height="24px"></app-icon>
+                <span>Support Inbox</span>
+                @if (supportService.adminUnassignedCount() > 0) {
+                  <span class="nav-count-badge">{{ supportService.adminUnassignedCount() }}</span>
+                }
+              </div>
+            }
             <div class="menu-item submenu-item" (click)="onSelect(Views.ManageMembers)">
               <app-icon name="admin" width="24px" height="24px"></app-icon>
               <span>Members</span>

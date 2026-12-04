@@ -22,6 +22,16 @@ import { normalizeEmail } from '../data-model/email';
 import { Member } from '../data-model/members';
 import { ACL } from '../data-model/system';
 import {
+  FEATURE_FLAGS_ALLOWLISTS_SUBCOLLECTION,
+  FEATURE_FLAGS_DOC_PATH,
+  FeatureFlagAllowlistEntry,
+  FeatureFlagsDoc,
+  FeatureKey,
+  isAclActiveInstructor,
+  isAclActiveMember,
+  isFeatureEnabled,
+} from '../data-model/feature-flags';
+import {
   MailDeliveryState,
   MailQueueDoc,
   TransactionalEmailKey,
@@ -367,6 +377,56 @@ export async function queueSupportReplyEmail(
 // Core Testable Action Implementations
 // ---------------------------------------------------------------------------
 
+/**
+ * Enforces the `supportChat` feature rollout stage (from `/system/feature-flags`
+ * and `/system/feature-flags/allowlists/{email}`) before allowing a new thread
+ * to be created via the app.
+ */
+export async function assertSupportChatEnabledForCaller(
+  db: admin.firestore.Firestore,
+  caller: SupportCallerContext | null,
+): Promise<void> {
+  const flagsSnap = await db.doc(FEATURE_FLAGS_DOC_PATH).get();
+  const flagsDoc = flagsSnap.exists ? (flagsSnap.data() as Partial<FeatureFlagsDoc>) : null;
+
+  let isAdmin = false;
+  let isActiveInstructor = false;
+  let isActiveMember = false;
+  let isAllowlisted = false;
+
+  if (caller) {
+    const email = normalizeEmail(caller.email);
+    const [aclSnap, allowSnap] = await Promise.all([
+      db.collection(FirestoreCollection.Acl).doc(email).get(),
+      db.doc(`${FEATURE_FLAGS_DOC_PATH}/${FEATURE_FLAGS_ALLOWLISTS_SUBCOLLECTION}/${email}`).get(),
+    ]);
+    const acl = aclSnap.exists ? (aclSnap.data() as Partial<ACL>) : null;
+    const allow = allowSnap.exists
+      ? (allowSnap.data() as Partial<FeatureFlagAllowlistEntry>)
+      : null;
+
+    isAdmin = caller.isAdmin || acl?.isAdmin === true;
+    isActiveInstructor = isAclActiveInstructor(acl);
+    isActiveMember = isAclActiveMember(acl);
+    isAllowlisted = Array.isArray(allow?.features) && allow.features.includes(FeatureKey.SupportChat);
+  }
+
+  const allowed = isFeatureEnabled(FeatureKey.SupportChat, flagsDoc, {
+    isSignedIn: Boolean(caller),
+    isAdmin,
+    isActiveInstructor,
+    isActiveMember,
+    isAllowlisted,
+  });
+
+  if (!allowed) {
+    throw new HttpsError(
+      'permission-denied',
+      'In-app support chat is currently in early access. Please email web-helper-team@iliqchuan.com for assistance.',
+    );
+  }
+}
+
 export async function createSupportThreadCore(
   db: admin.firestore.Firestore,
   caller: SupportCallerContext | null,
@@ -376,6 +436,8 @@ export async function createSupportThreadCore(
   if (req.website && req.website.trim().length > 0) {
     throw new HttpsError('invalid-argument', 'Invalid submission.');
   }
+
+  await assertSupportChatEnabledForCaller(db, caller);
 
   const subject = (req.subject || '').trim();
   const bodyText = (req.bodyText || '').trim();

@@ -1,0 +1,131 @@
+<div class="feature-flags-container">
+  <div class="header-section">
+    <h2>Feature Rollouts</h2>
+    <p class="subtitle">
+      Control who can see and use new portal features without redeploying. Roll out progressively from
+      <strong>Fishfood (Admins)</strong> &rarr; <strong>Trusted Testers (Active Instructors)</strong> &rarr;
+      <strong>Active Members</strong> &rarr; <strong>Signed-In Users</strong> &rarr; <strong>Public</strong>,
+      and optionally enroll additional individual emails at any stage.
+    </p>
+  </div>
+
+  @if (statusMessage(); as msg) {
+    <div class="info-banner" role="status">
+      <app-icon name="check_circle" width="20px" height="20px"></app-icon>
+      <span>{{ msg }}</span>
+      <button type="button" class="close-btn" (click)="statusMessage.set(null)" aria-label="Dismiss">
+        <app-icon name="close" width="16px" height="16px"></app-icon>
+      </button>
+    </div>
+  }
+
+  @if (errorMessage(); as err) {
+    <div class="error-container" role="alert">
+      <app-icon name="warning" width="20px" height="20px"></app-icon>
+      <span>{{ err }}</span>
+      <button type="button" class="close-btn" (click)="errorMessage.set(null)" aria-label="Dismiss">
+        <app-icon name="close" width="16px" height="16px"></app-icon>
+      </button>
+    </div>
+  }
+
+  @for (def of definitions; track def.key) {
+    @let stage = currentStage(def.key);
+    @let testers = allowlistFor(def.key);
+
+    <section class="card feature-card">
+      <div class="feature-card-header">
+        <div>
+          <h3>{{ def.label }}</h3>
+          <p class="feature-desc">{{ def.description }}</p>
+        </div>
+        <span class="stage-pill" [attr.data-stage]="stage">
+          {{ stageLabels[stage] }}
+        </span>
+      </div>
+
+      <div class="stage-picker-section">
+        <div class="section-label">Rollout Stage</div>
+        <div class="stage-buttons" role="radiogroup" [attr.aria-label]="def.label + ' rollout stage'">
+          @for (s of stages; track s) {
+            <button
+              type="button"
+              class="stage-btn"
+              [class.active]="stage === s"
+              [attr.data-stage]="s"
+              [disabled]="savingKey() === def.key"
+              (click)="setStage(def.key, s)"
+            >
+              {{ stageLabels[s] }}
+            </button>
+          }
+        </div>
+        <p class="stage-hint">{{ stageDescriptions[stage] }}</p>
+      </div>
+
+      <div class="allowlist-section">
+        <div class="section-label">
+          Additional Manually Added Emails
+          @if (testers.length > 0) {
+            <span class="count-badge">{{ testers.length }}</span>
+          }
+        </div>
+        <p class="allowlist-hint">
+          These emails get early access in every stage except <strong>Off</strong>. Stored privately so
+          non-admins cannot see other testers' email addresses.
+        </p>
+
+        <div class="add-tester-controls">
+          <div class="member-picker-wrap">
+            <app-member-selector
+              [value]="memberPickerValues[def.key] || ''"
+              (valueChange)="memberPickerValues[def.key] = $event"
+              (memberSelected)="onMemberPicked(def.key, $event)"
+              placeholder="Optional: pick a member to fill email..."
+              [showNoneSelected]="false"
+            ></app-member-selector>
+          </div>
+          <form class="email-add-form" (ngSubmit)="addManualEmail(def.key)">
+            <input
+              type="email"
+              class="email-input"
+              [(ngModel)]="emailInputs[def.key]"
+              [name]="'allowlist-email-' + def.key"
+              placeholder="person@example.com"
+              autocomplete="off"
+              [disabled]="savingKey() === def.key"
+            />
+            <button
+              type="submit"
+              class="primary-btn"
+              [disabled]="savingKey() === def.key || !(emailInputs[def.key] || '').trim()"
+            >
+              Add Email
+            </button>
+          </form>
+        </div>
+
+        @if (testers.length === 0) {
+          <div class="empty-testers">No manually added emails yet.</div>
+        } @else {
+          <ul class="tester-chips">
+            @for (entry of testers; track entry.email) {
+              <li class="tester-chip">
+                <span>{{ entry.email }}</span>
+                <button
+                  type="button"
+                  class="remove-chip-btn"
+                  [disabled]="savingKey() === def.key"
+                  (click)="removeManualEmail(def.key, entry.email)"
+                  [attr.aria-label]="'Remove ' + entry.email"
+                >
+                  &times;
+                </button>
+              </li>
+            }
+          </ul>
+        }
+      </div>
+    </section>
+  }
+</div>

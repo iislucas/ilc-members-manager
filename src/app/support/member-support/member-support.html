@@ -1,5 +1,23 @@
 <div class="member-support-page">
-  @if (!isSignedIn()) {
+  @if (!featureFlags.supportChatEnabled()) {
+    <div class="guest-card early-access-card">
+      <div class="guest-header">
+        <app-icon name="mail" width="32px" height="32px" fill="#1a73e8"></app-icon>
+        <div>
+          <h1>ILC Support</h1>
+          <p>
+            In-app support chat is currently in early access. In the meantime, please email our
+            team at <a href="mailto:web-helper-team@iliqchuan.com">web-helper-team&#64;iliqchuan.com</a>.
+          </p>
+        </div>
+      </div>
+      @if (!isSignedIn()) {
+        <div class="success-actions">
+          <a class="btn-primary" [href]="loginHref()">Sign In to Portal</a>
+        </div>
+      }
+    </div>
+  } @else if (!isSignedIn()) {
     <!-- Signed-out Guest Contact Support Form -->
     <div class="guest-card">
       <div class="guest-header">
@@ -267,7 +285,12 @@
     <!-- Signed-in Threads List + New Message Form -->
     <div class="page-header">
       <div>
-        <h1>Help &amp; Support</h1>
+        <div class="title-with-rollout">
+          <h1>Help &amp; Support</h1>
+          @if (featureFlags.supportChatBadge(); as badge) {
+            <span class="rollout-badge">{{ badge }}</span>
+          }
+        </div>
         <p class="subtitle">
           Message the ILC admin team directly here — or email <code>web-helper-team&#64;iliqchuan.com</code> and your threads will appear here too.
         </p>

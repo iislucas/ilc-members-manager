@@ -3,6 +3,7 @@ import { environment } from '../../environments/environment';
 import { CommonModule } from '@angular/common';
 import { RoutingService } from '../routing.service';
 import { FirebaseStateService } from '../firebase-state.service';
+import { FeatureFlagsService } from '../feature-flags.service';
 import { NotificationsListComponent } from '../notifications-list/notifications-list';
 import { AppPathPatterns, Views } from '../app.config';
 import { IconComponent } from '../icons/icon.component';
@@ -22,6 +23,7 @@ export type HomeTab = 'learn' | 'practice' | 'buy' | 'me' | 'admin';
 export class HomeComponent {
   protected routingService: RoutingService<AppPathPatterns> = inject(RoutingService);
   private firebaseService = inject(FirebaseStateService);
+  protected featureFlags = inject(FeatureFlagsService);
   protected user = this.firebaseService.user;
   protected Views = Views;
 

@@ -7,6 +7,7 @@ import { AppPathPatterns, Views } from '../app.config';
 import { IconComponent } from '../icons/icon.component';
 import { FindInstructorsService } from '../find-instructors.service';
 import { SupportService } from '../support/support.service';
+import { FeatureFlagsService } from '../feature-flags.service';
 import { ExpiryStatus, hasActiveMembership } from '../../../functions/src/data-model/members';
 import { getMemberExpiryStatus, getInstructorExpiryStatus } from '../member-tags';
 
@@ -24,6 +25,7 @@ export class NavigationMenuComponent {
   public routingService: RoutingService<AppPathPatterns> = inject(RoutingService);
   public findInstructorsService = inject(FindInstructorsService);
   public supportService = inject(SupportService);
+  public featureFlags = inject(FeatureFlagsService);
 
   public closeMenu = output<void>();
   public currentView = this.routingService.matchedPatternId;
