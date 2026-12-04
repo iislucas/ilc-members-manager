@@ -19,8 +19,9 @@ import { RoutingService } from '../../routing.service';
 import { AppPathPatterns, Views } from '../../app.config';
 import { IconComponent } from '../../icons/icon.component';
 import { SpinnerComponent } from '../../spinner/spinner.component';
+import { MarkdownEditor, MarkdownFeature } from '../../markdown-editor/markdown-editor';
+import { MarkdownViewer } from '../../markdown-editor/markdown-viewer';
 import {
-  SUPPORT_CATEGORY_LABELS,
   SupportAttachment,
   SupportCategory,
   SupportMessage,
@@ -34,7 +35,14 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 @Component({
   selector: 'app-member-support',
   standalone: true,
-  imports: [CommonModule, FormsModule, IconComponent, SpinnerComponent],
+  imports: [
+    CommonModule,
+    FormsModule,
+    IconComponent,
+    SpinnerComponent,
+    MarkdownEditor,
+    MarkdownViewer,
+  ],
   templateUrl: './member-support.html',
   styleUrl: './member-support.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -53,16 +61,18 @@ export class MemberSupportComponent {
   readonly Views = Views;
   readonly SupportThreadStatus = SupportThreadStatus;
   readonly SupportMessageAuthorRole = SupportMessageAuthorRole;
-  readonly SupportCategory = SupportCategory;
-  readonly categoryOptions: Array<{ value: SupportCategory; label: string }> = [
-    { value: SupportCategory.Videos, label: SUPPORT_CATEGORY_LABELS[SupportCategory.Videos] },
-    { value: SupportCategory.Membership, label: SUPPORT_CATEGORY_LABELS[SupportCategory.Membership] },
-    { value: SupportCategory.Events, label: SUPPORT_CATEGORY_LABELS[SupportCategory.Events] },
-    { value: SupportCategory.Gradings, label: SUPPORT_CATEGORY_LABELS[SupportCategory.Gradings] },
-    { value: SupportCategory.Login, label: SUPPORT_CATEGORY_LABELS[SupportCategory.Login] },
-    { value: SupportCategory.Other, label: SUPPORT_CATEGORY_LABELS[SupportCategory.Other] },
+
+  // Standard rich-text subset for support messages (file attachments use the
+  // dedicated Storage uploader below the editor).
+  readonly editorFeatures: MarkdownFeature[] = [
+    'bold',
+    'italic',
+    'heading',
+    'bulletList',
+    'orderedList',
+    'indent',
+    'link',
   ];
-  readonly categoryLabels = SUPPORT_CATEGORY_LABELS;
 
   readonly user = this.firebaseState.user;
   readonly isSignedIn = computed(() => Boolean(this.user()));
@@ -72,34 +82,34 @@ export class MemberSupportComponent {
   readonly isLoadingList = signal(false);
   readonly showNewForm = signal(false);
 
-  // Active thread state
+  // Single thread state
   readonly activeThread = signal<SupportThread | null>(null);
   readonly messages = signal<SupportMessage[]>([]);
   readonly isLoadingThread = signal(false);
   readonly attachmentUrls = signal<Record<string, string>>({});
 
-  // Shared feedback
-  readonly isSubmitting = signal(false);
-  readonly isUploading = signal(false);
-  readonly errorMessage = signal('');
-  readonly successMessage = signal('');
-
-  // New conversation / guest form state
+  // New message / Guest contact form state
   readonly guestName = signal('');
   readonly guestEmail = signal('');
-  readonly guestWebsite = signal(''); // honeypot
-  readonly newCategory = signal<SupportCategory>(SupportCategory.Videos);
+  readonly guestWebsite = signal(''); // Honeypot
   readonly newSubject = signal('');
   readonly newBody = signal('');
+  readonly newBodyResetKey = signal(0);
   readonly newAttachments = signal<SupportAttachment[]>([]);
   readonly guestSubmittedEmail = signal('');
 
   // Reply state
   readonly replyText = signal('');
+  readonly replyResetKey = signal(0);
   readonly replyAttachments = signal<SupportAttachment[]>([]);
 
-  readonly guestEmailValid = computed(() => EMAIL_RE.test(this.guestEmail().trim()));
+  // UI feedback
+  readonly isSubmitting = signal(false);
+  readonly isUploading = signal(false);
+  readonly errorMessage = signal('');
+  readonly successMessage = signal('');
 
+  readonly guestEmailValid = computed(() => EMAIL_RE.test(this.guestEmail().trim()));
   readonly canSubmitGuest = computed(
     () =>
       !this.isSubmitting() &&
@@ -108,7 +118,6 @@ export class MemberSupportComponent {
       this.newSubject().trim().length >= 2 &&
       this.newBody().trim().length >= 1,
   );
-
   readonly canSubmitMemberNew = computed(
     () =>
       !this.isSubmitting() &&
@@ -117,23 +126,19 @@ export class MemberSupportComponent {
       this.newBody().trim().length >= 1,
   );
 
-  private listUnsub: Unsubscribe | null = null;
-  private threadUnsubs: Unsubscribe[] = [];
+  private unsubList: Unsubscribe | null = null;
+  private unsubThread: Unsubscribe | null = null;
+  private unsubMessages: Unsubscribe | null = null;
 
   constructor() {
-    this.destroyRef.onDestroy(() => {
-      this.listUnsub?.();
-      this.clearThreadListeners();
-    });
-
-    // Subscribe to member's thread list when signed in
+    // Watch signed-in member's own threads
     effect(() => {
-      const u = this.user();
-      this.listUnsub?.();
-      this.listUnsub = null;
+      this.unsubList?.();
+      this.unsubList = null;
 
-      if (!u) {
-        this.threads.set([]);
+      const u = this.user();
+      const tid = this.threadId();
+      if (!u || tid) {
         this.isLoadingList.set(false);
         return;
       }
@@ -141,7 +146,7 @@ export class MemberSupportComponent {
       const email = (u.firebaseUser.email || '').trim().toLowerCase();
       const memberDocId = u.member?.docId;
       this.isLoadingList.set(true);
-      this.listUnsub = this.supportService.watchMyThreads(
+      this.unsubList = this.supportService.watchMyThreads(
         email,
         memberDocId,
         (list) => {
@@ -149,19 +154,22 @@ export class MemberSupportComponent {
           this.isLoadingList.set(false);
         },
         (err) => {
-          this.errorMessage.set(`Failed to load your messages: ${err.message}`);
+          this.errorMessage.set(`Failed to load conversations: ${err.message}`);
           this.isLoadingList.set(false);
         },
       );
     });
 
-    // Subscribe to single active thread when threadId is set and signed in
+    // Watch active thread & messages when viewing /support/:threadId
     effect(() => {
-      const id = this.threadId();
-      const u = this.user();
-      this.clearThreadListeners();
+      this.unsubThread?.();
+      this.unsubMessages?.();
+      this.unsubThread = null;
+      this.unsubMessages = null;
 
-      if (!id || !u) {
+      const u = this.user();
+      const tid = this.threadId();
+      if (!u || !tid) {
         this.activeThread.set(null);
         this.messages.set([]);
         this.isLoadingThread.set(false);
@@ -170,52 +178,54 @@ export class MemberSupportComponent {
 
       this.isLoadingThread.set(true);
       this.errorMessage.set('');
-      this.threadUnsubs.push(
-        this.supportService.watchThread(
-          id,
-          (t) => {
-            this.activeThread.set(t);
-            this.isLoadingThread.set(false);
-            if (t?.subject) {
-              this.titleLoaded.emit(t.subject);
+
+      this.unsubThread = this.supportService.watchThread(
+        tid,
+        (t) => {
+          this.activeThread.set(t);
+          this.isLoadingThread.set(false);
+          if (t) {
+            this.titleLoaded.emit(t.subject);
+            if (t.unreadByMember) {
+              this.supportService.markRead({ threadId: t.docId }).catch(() => {});
             }
-            if (t?.unreadByMember) {
-              this.supportService.markRead({ threadId: id }).catch(() => {});
-            }
-          },
-          (err) => {
-            this.errorMessage.set(`Could not load conversation: ${err.message}`);
-            this.isLoadingThread.set(false);
-          },
-        ),
-        this.supportService.watchMessages(id, (msgs) => {
+          }
+        },
+        (err) => {
+          this.errorMessage.set(`Could not open conversation: ${err.message}`);
+          this.isLoadingThread.set(false);
+        },
+      );
+
+      this.unsubMessages = this.supportService.watchMessages(
+        tid,
+        (msgs) => {
           this.messages.set(msgs);
           this.resolveAttachmentUrls(msgs);
-        }),
+        },
+        (err) => {
+          this.errorMessage.set(`Could not load messages: ${err.message}`);
+        },
       );
+    });
+
+    this.destroyRef.onDestroy(() => {
+      this.unsubList?.();
+      this.unsubThread?.();
+      this.unsubMessages?.();
     });
   }
 
-  private clearThreadListeners(): void {
-    for (const u of this.threadUnsubs) u();
-    this.threadUnsubs = [];
-  }
-
   private async resolveAttachmentUrls(msgs: SupportMessage[]): Promise<void> {
-    const current = this.attachmentUrls();
-    const toFetch: SupportAttachment[] = [];
-    for (const m of msgs) {
-      for (const att of m.attachments || []) {
-        if (att.storagePath && !current[att.storagePath]) {
-          toFetch.push(att);
-        }
-      }
-    }
-    if (toFetch.length === 0) return;
+    const existing = this.attachmentUrls();
+    const missing = msgs
+      .flatMap((m) => m.attachments || [])
+      .filter((a) => a.storagePath && !existing[a.storagePath]);
+    if (missing.length === 0) return;
 
     const updates: Record<string, string> = {};
     await Promise.all(
-      toFetch.map(async (att) => {
+      missing.map(async (att) => {
         try {
           updates[att.storagePath] = await this.supportService.getAttachmentDownloadUrl(
             att.storagePath,
@@ -326,13 +336,14 @@ export class MemberSupportComponent {
         guestName: this.guestName().trim(),
         guestEmail: email,
         website: this.guestWebsite(),
-        category: this.newCategory(),
+        category: SupportCategory.Other,
         subject: this.newSubject().trim(),
         bodyText: this.newBody().trim(),
       });
       this.guestSubmittedEmail.set(email);
       this.newSubject.set('');
       this.newBody.set('');
+      this.newBodyResetKey.update((k) => k + 1);
     } catch (err: unknown) {
       this.errorMessage.set(
         err instanceof Error ? err.message : 'Could not send message. Please try again.',
@@ -349,13 +360,14 @@ export class MemberSupportComponent {
     this.successMessage.set('');
     try {
       const res = await this.supportService.createThread({
-        category: this.newCategory(),
+        category: SupportCategory.Other,
         subject: this.newSubject().trim(),
         bodyText: this.newBody().trim(),
         attachments: this.newAttachments(),
       });
       this.newSubject.set('');
       this.newBody.set('');
+      this.newBodyResetKey.update((k) => k + 1);
       this.newAttachments.set([]);
       this.showNewForm.set(false);
       this.routingService.navigateTo(`support/${res.threadId}`);
@@ -381,6 +393,7 @@ export class MemberSupportComponent {
         attachments: this.replyAttachments(),
       });
       this.replyText.set('');
+      this.replyResetKey.update((k) => k + 1);
       this.replyAttachments.set([]);
     } catch (err: unknown) {
       this.errorMessage.set(err instanceof Error ? err.message : 'Could not send reply.');

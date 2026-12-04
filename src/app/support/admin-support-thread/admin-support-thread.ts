@@ -20,6 +20,8 @@ import { AppPathPatterns, Views } from '../../app.config';
 import { IconComponent } from '../../icons/icon.component';
 import { SpinnerComponent } from '../../spinner/spinner.component';
 import { MemberSelectorComponent } from '../../member-selector/member-selector';
+import { MarkdownEditor, MarkdownFeature } from '../../markdown-editor/markdown-editor';
+import { MarkdownViewer } from '../../markdown-editor/markdown-viewer';
 import { Member } from '../../../../functions/src/data-model/members';
 import {
   SUPPORT_CATEGORY_LABELS,
@@ -41,7 +43,15 @@ export type SupportTimelineItem =
 @Component({
   selector: 'app-admin-support-thread',
   standalone: true,
-  imports: [CommonModule, FormsModule, IconComponent, SpinnerComponent, MemberSelectorComponent],
+  imports: [
+    CommonModule,
+    FormsModule,
+    IconComponent,
+    SpinnerComponent,
+    MemberSelectorComponent,
+    MarkdownEditor,
+    MarkdownViewer,
+  ],
   templateUrl: './admin-support-thread.html',
   styleUrl: './admin-support-thread.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -62,6 +72,15 @@ export class AdminSupportThreadComponent {
   readonly SupportMessageAuthorRole = SupportMessageAuthorRole;
   readonly SupportInternalNoteKind = SupportInternalNoteKind;
   readonly categoryLabels = SUPPORT_CATEGORY_LABELS;
+  readonly editorFeatures: MarkdownFeature[] = [
+    'bold',
+    'italic',
+    'heading',
+    'bulletList',
+    'orderedList',
+    'indent',
+    'link',
+  ];
 
   readonly thread = signal<SupportThread | null>(null);
   readonly messages = signal<SupportMessage[]>([]);
@@ -77,6 +96,7 @@ export class AdminSupportThreadComponent {
   // Composer state
   readonly composerMode = signal<'reply' | 'note'>('reply');
   readonly draftText = signal('');
+  readonly draftResetKey = signal(0);
   readonly sendEmailCopy = signal(true);
   readonly pendingAttachments = signal<SupportAttachment[]>([]);
   readonly isUploading = signal(false);
@@ -359,6 +379,7 @@ export class AdminSupportThreadComponent {
         );
       }
       this.draftText.set('');
+      this.draftResetKey.update((k) => k + 1);
     } catch (err: unknown) {
       this.errorMessage.set(err instanceof Error ? err.message : 'Failed to send message.');
     } finally {
