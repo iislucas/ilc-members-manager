@@ -1,0 +1,317 @@
+@use "../../../scss_variables" as v;
+
+.attendance-admin-page {
+  display: flex;
+  flex-direction: column;
+  gap: 1.1rem;
+  padding: 0.75rem 0 2rem;
+}
+
+.admin-owner-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.75rem;
+  padding-bottom: 0.75rem;
+  border-bottom: 1px solid v.$border-color-light;
+}
+
+.owner-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+
+  h2 {
+    margin: 0;
+  }
+}
+
+.admin-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+
+  button,
+  a {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+  }
+}
+
+.status-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.qr-poster-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 0.75rem;
+  background: #ffffff;
+
+  h3 {
+    margin: 0 0 0.25rem;
+    color: v.$heading-accent-color;
+  }
+
+  p {
+    margin: 0;
+    max-width: 560px;
+    color: v.$text-secondary;
+  }
+}
+
+.class-qrs-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+
+  h3 {
+    margin: 0;
+    color: v.$heading-accent-color;
+  }
+}
+
+.section-header-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+
+  button {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+  }
+}
+
+.class-qr-split {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr;
+  gap: 1rem;
+  align-items: start;
+}
+
+.class-picker-list {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid v.$row-border-color;
+}
+
+.class-picker-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.7rem 0.65rem;
+  border-bottom: 1px solid v.$row-border-color;
+  cursor: pointer;
+  @include v.row-highlight-base;
+
+  &:hover,
+  &.selected {
+    @include v.row-highlight-active;
+  }
+}
+
+.class-picker-main {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.class-badges-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.selected-class-qr-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 0.5rem;
+  background: #ffffff;
+
+  h4 {
+    margin: 0;
+    color: v.$text-primary;
+  }
+}
+
+.selected-class-qr-links {
+  margin-top: 0.25rem;
+
+  button {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+  }
+}
+
+.stats-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.stat-pill {
+  display: flex;
+  flex-direction: column;
+  padding: 0.6rem 1rem;
+  border: 1px solid v.$border-color-light;
+  border-radius: 6px;
+  background: v.$separator-color;
+  min-width: 110px;
+}
+
+.stat-num {
+  font-size: 1.35rem;
+  font-weight: 700;
+  color: v.$text-primary;
+}
+
+.stat-label {
+  font-size: 0.8rem;
+  color: v.$text-secondary;
+}
+
+.roster-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.75rem;
+}
+
+.filter-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+
+  label {
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: v.$text-secondary;
+  }
+}
+
+.class-filter {
+  flex: 1 1 240px;
+}
+
+.search-filter {
+  flex: 1 1 190px;
+}
+
+.roster-toolbar-btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+
+  button {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+  }
+}
+
+.manual-checkin-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.75rem 0;
+  border-top: 1px solid v.$border-color-light;
+  border-bottom: 1px solid v.$border-color-light;
+
+  h3 {
+    margin: 0;
+    color: v.$heading-accent-color;
+  }
+}
+
+.manual-checkin-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+
+  button {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+  }
+}
+
+.manual-member-picker {
+  flex: 1 1 260px;
+}
+
+.roster-list {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid v.$row-border-color;
+}
+
+.roster-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.7rem 0.5rem;
+  border-bottom: 1px solid v.$row-border-color;
+  @include v.row-highlight-base;
+
+  &:hover {
+    @include v.row-highlight-active;
+  }
+}
+
+.roster-student {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.roster-student-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.roster-row-actions {
+  flex-shrink: 0;
+}
+
+@media (max-width: 600px) {
+  .class-qr-split {
+    grid-template-columns: 1fr;
+  }
+
+  .roster-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+
+@media print {
+  .no-print,
+  .admin-header-actions {
+    display: none;
+  }
+
+  .qr-poster-card {
+    border: none;
+    padding: 2rem 1rem;
+  }
+}

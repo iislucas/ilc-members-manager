@@ -1,0 +1,112 @@
+@use "../../../scss_variables" as v;
+
+.class-specific-checkin-page {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+  padding: 0.75rem 0 2rem;
+}
+
+.class-detail-header {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  @include v.row-highlight-base;
+  @include v.row-highlight-active;
+
+  h2 {
+    margin: 0.15rem 0;
+  }
+}
+
+.class-badges-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.live-badge {
+  border-color: v.$heading-accent-color;
+  color: v.$heading-accent-color;
+  font-weight: 600;
+}
+
+.class-meta-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.meta-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  color: v.$text-secondary;
+  font-size: 0.95rem;
+}
+
+.class-description {
+  margin: 0.35rem 0 0;
+  color: v.$text-secondary;
+  white-space: pre-line;
+}
+
+.auth-checkin-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+
+  h3 {
+    margin: 0;
+    color: v.$heading-accent-color;
+  }
+}
+
+.profile-picker-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+
+  label {
+    font-weight: 600;
+  }
+}
+
+.checkin-cta-block {
+  display: flex;
+  align-items: center;
+}
+
+.checkin-cta-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 1.05rem;
+  padding: 0.75rem 1.4rem;
+}
+
+.checkin-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+.secondary-links-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid v.$border-color-light;
+
+  button,
+  a {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+  }
+}

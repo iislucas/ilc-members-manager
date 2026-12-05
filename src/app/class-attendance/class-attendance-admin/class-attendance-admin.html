@@ -1,0 +1,402 @@
+<div class="attendance-admin-page">
+  @if (!featureFlags.classCheckInEnabled()) {
+    <div class="note-box">
+      <div class="banner-header">
+        <app-icon name="qr_code_2" width="24px" height="24px"></app-icon>
+        <div>
+          <h3>Class Attendance &amp; QR Codes (Early Access)</h3>
+          <p>This feature is currently in Fishfood / Early Access rollout.</p>
+        </div>
+      </div>
+    </div>
+  } @else if (!ownerMeta()) {
+    <app-spinner>Loading calendar details...</app-spinner>
+  } @else if (!canManage()) {
+    <div class="error-container" role="alert">
+      <span class="error-message">
+        You do not have permission to manage class attendance for this calendar.
+      </span>
+    </div>
+  } @else if (ownerMeta(); as owner) {
+    <div class="admin-owner-header">
+      <div>
+        <div class="owner-title-row">
+          <h2>{{ owner.ownerName }}</h2>
+          <span class="identifier-chip">{{ owner.ownerId }}</span>
+        </div>
+        @if (!owner.calendarId) {
+          <p class="note">
+            No Google Class Calendar is configured yet. Add a Class Calendar ID in
+            {{ owner.ownerType === ClassCalendarOwnerType.School ? 'school settings' : 'your profile' }}
+            to enable check-in QR codes.
+          </p>
+        }
+      </div>
+
+      @if (owner.calendarId) {
+        <div class="admin-header-actions">
+          <a
+            class="subtle-button"
+            [href]="attendanceService.calendarCheckInPath(owner.ownerType, owner.ownerId)"
+          >
+            <app-icon name="how_to_reg" width="16px" height="16px"></app-icon>
+            <span>Preview Student Check-In</span>
+          </a>
+          @if (syncingIndex()) {
+            <app-spinner>Syncing index...</app-spinner>
+          } @else {
+            <button type="button" (click)="syncIndexNow()">
+              <app-icon name="sync" width="16px" height="16px"></app-icon>
+              <span>Refresh Nearby Index</span>
+            </button>
+          }
+        </div>
+      }
+    </div>
+
+    @if (errorMessage(); as err) {
+      <div class="error-container" role="alert">
+        <span class="error-message">{{ err }}</span>
+        <button
+          type="button"
+          class="icon-only-button"
+          (click)="errorMessage.set(null)"
+          aria-label="Dismiss error"
+        >
+          <app-icon name="close"></app-icon>
+        </button>
+      </div>
+    }
+
+    @if (statusMessage(); as msg) {
+      <div class="note-box status-banner" role="status">
+        <div class="banner-header">
+          <app-icon name="check_circle" width="20px" height="20px"></app-icon>
+          <span>{{ msg }}</span>
+        </div>
+        <button
+          type="button"
+          class="icon-only-button"
+          (click)="statusMessage.set(null)"
+          aria-label="Dismiss message"
+        >
+          <app-icon name="close"></app-icon>
+        </button>
+      </div>
+    }
+
+    @if (owner.calendarId) {
+      <div class="pill-tabs no-print" role="tablist" aria-label="Attendance Management Tabs">
+        <button
+          type="button"
+          role="tab"
+          class="pill-tab"
+          [class.active]="activeTab() === AttendanceAdminTab.QrCodes"
+          [attr.aria-selected]="activeTab() === AttendanceAdminTab.QrCodes"
+          (click)="setActiveTab(AttendanceAdminTab.QrCodes)"
+        >
+          QR Codes
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="pill-tab"
+          [class.active]="activeTab() === AttendanceAdminTab.Roster"
+          [attr.aria-selected]="activeTab() === AttendanceAdminTab.Roster"
+          (click)="setActiveTab(AttendanceAdminTab.Roster)"
+        >
+          Attendance Roster
+        </button>
+      </div>
+
+      @switch (activeTab()) {
+        @case (AttendanceAdminTab.QrCodes) {
+          <section class="qr-poster-section">
+            <div class="qr-poster-card card">
+              <div class="poster-copy">
+                <h3>Calendar Check-In QR Code</h3>
+                <p>
+                  Display or print this permanent QR code at your training hall. Students who scan it see the most relevant class happening right now or next on
+                  <strong>{{ owner.ownerName }}</strong>'s calendar, and can save it to their phone as a standalone Check-In app.
+                </p>
+              </div>
+              <app-qr-code
+                [value]="calendarQrUrl()"
+                [label]="owner.ownerName + ' Class Check-In'"
+                subtitle="Scan to check in to class"
+                [filename]="owner.ownerId + '-calendar-checkin'"
+                [showPrint]="true"
+              ></app-qr-code>
+            </div>
+          </section>
+
+          <section class="class-qrs-section no-print">
+            <div class="section-header-row">
+              <h3>Class-Specific QR Codes</h3>
+              <button type="button" class="subtle-button" (click)="loadData()">
+                <app-icon name="refresh" width="16px" height="16px"></app-icon>
+                <span>Refresh Schedule</span>
+              </button>
+            </div>
+            <p class="note">
+              Pick a specific class below to generate a direct check-in QR code for that exact session.
+            </p>
+
+            @if (classesLoading()) {
+              <app-spinner>Loading classes...</app-spinner>
+            } @else if (classesError(); as err) {
+              <div class="error-container">
+                <span class="error-message">{{ err }}</span>
+              </div>
+            } @else if (rankedClasses().length === 0) {
+              <p class="note">No recent or upcoming classes found on this calendar.</p>
+            } @else {
+              <div class="class-qr-split">
+                <div class="class-picker-list">
+                  @for (proposal of rankedClasses(); track proposal.entry.calendarEventId) {
+                    @let count = checkInCountByEventId().get(proposal.entry.calendarEventId) || 0;
+                    <div
+                      class="class-picker-row"
+                      [class.selected]="
+                        activeQrClass()?.calendarEventId === proposal.entry.calendarEventId
+                      "
+                      (click)="activeQrClass.set(proposal.entry)"
+                      role="button"
+                      tabindex="0"
+                      (keydown.enter)="activeQrClass.set(proposal.entry)"
+                    >
+                      <div class="class-picker-main">
+                        <div class="class-badges-row">
+                          <span class="tag-chip">{{ proposal.timeLabel }}</span>
+                          @if (count > 0) {
+                            <span class="level-chip">{{ count }} checked in</span>
+                          }
+                        </div>
+                        <strong>{{ proposal.entry.summary }}</strong>
+                        <span class="note">
+                          {{ proposal.entry.startTime | date: 'EEE, MMM d · shortTime' }}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        class="subtle-button"
+                        (click)="$event.stopPropagation(); openClassRoster(proposal.entry)"
+                      >
+                        Roster
+                      </button>
+                    </div>
+                  }
+                </div>
+
+                @if (activeQrClass(); as selectedClass) {
+                  <div class="card selected-class-qr-card">
+                    <h4>{{ selectedClass.summary }}</h4>
+                    <p class="note">
+                      {{ selectedClass.startTime | date: 'fullDate' }} ·
+                      {{ selectedClass.startTime | date: 'shortTime' }}
+                    </p>
+                    <app-qr-code
+                      [value]="selectedClassQrUrl()"
+                      [label]="selectedClass.summary"
+                      [subtitle]="owner.ownerName"
+                      [filename]="owner.ownerId + '-' + selectedClass.classDate + '-class-qr'"
+                      [compact]="true"
+                      [showPrint]="true"
+                    ></app-qr-code>
+                    <div class="selected-class-qr-links">
+                      <button
+                        type="button"
+                        class="subtle-button"
+                        (click)="openClassRoster(selectedClass)"
+                      >
+                        <app-icon name="group" width="16px" height="16px"></app-icon>
+                        <span>View Class Roster</span>
+                      </button>
+                    </div>
+                  </div>
+                }
+              </div>
+            }
+          </section>
+        }
+
+        @case (AttendanceAdminTab.Roster) {
+          <div class="stats-strip">
+            <div class="stat-pill">
+              <span class="stat-num">{{ rosterStats().totalCheckIns }}</span>
+              <span class="stat-label">Check-Ins</span>
+            </div>
+            <div class="stat-pill">
+              <span class="stat-num">{{ rosterStats().uniqueStudents }}</span>
+              <span class="stat-label">Unique Students</span>
+            </div>
+            <div class="stat-pill">
+              <span class="stat-num">{{ rosterStats().uniqueClasses }}</span>
+              <span class="stat-label">Classes</span>
+            </div>
+          </div>
+
+          <div class="roster-filters">
+            <div class="filter-field class-filter">
+              <label for="roster-class-select">Class</label>
+              <select
+                id="roster-class-select"
+                [ngModel]="selectedEventId()"
+                (ngModelChange)="selectEventFilter($event)"
+              >
+                <option value="">All classes</option>
+                @for (opt of classOptions(); track opt.calendarEventId) {
+                  <option [value]="opt.calendarEventId">
+                    {{ opt.startTime | date: 'MMM d, shortTime' }} — {{ opt.summary }}
+                  </option>
+                }
+              </select>
+            </div>
+
+            <div class="filter-field">
+              <label for="roster-from">From</label>
+              <input
+                type="date"
+                id="roster-from"
+                [ngModel]="fromDate()"
+                (ngModelChange)="fromDate.set($event)"
+              />
+            </div>
+
+            <div class="filter-field">
+              <label for="roster-to">To</label>
+              <input
+                type="date"
+                id="roster-to"
+                [ngModel]="toDate()"
+                (ngModelChange)="toDate.set($event)"
+              />
+            </div>
+
+            <div class="filter-field search-filter">
+              <label for="roster-search">Student</label>
+              <input
+                type="text"
+                id="roster-search"
+                placeholder="Search name, ID, or email..."
+                [ngModel]="searchQuery()"
+                (ngModelChange)="searchQuery.set($event)"
+              />
+            </div>
+
+            <div class="roster-toolbar-btns">
+              <button type="button" (click)="loadData()">
+                <app-icon name="refresh" width="16px" height="16px"></app-icon>
+                <span>Refresh</span>
+              </button>
+              <button
+                type="button"
+                [disabled]="filteredCheckIns().length === 0"
+                (click)="exportCsv()"
+              >
+                <app-icon name="download" width="16px" height="16px"></app-icon>
+                <span>Export CSV</span>
+              </button>
+            </div>
+          </div>
+
+          <section class="manual-checkin-panel">
+            <h3>Manual Student Check-In</h3>
+            @if (!selectedEventId()) {
+              <p class="note">
+                Select a specific class above to manually check in a student who forgot their phone.
+              </p>
+            } @else {
+              <div class="manual-checkin-row">
+                <div class="manual-member-picker">
+                  <app-autocomplete
+                    [searchableSet]="selectableMembersSet"
+                    [displayFns]="memberDisplayFns"
+                    [inputBoxIsChip]="false"
+                    placeholder="Search student by name, member ID, or email..."
+                    (itemSelected)="manualMember.set($event)"
+                  ></app-autocomplete>
+                </div>
+                @if (manualSubmitting()) {
+                  <app-spinner>Recording...</app-spinner>
+                } @else {
+                  <button
+                    type="button"
+                    class="primary-button"
+                    [disabled]="!manualMember()"
+                    (click)="recordManualCheckIn()"
+                  >
+                    <app-icon name="how_to_reg" width="16px" height="16px"></app-icon>
+                    <span>Record Check-In</span>
+                  </button>
+                }
+              </div>
+            }
+          </section>
+
+          @if (checkInsLoading()) {
+            <app-spinner>Loading attendance roster...</app-spinner>
+          } @else if (checkInsError(); as err) {
+            <div class="error-container">
+              <span class="error-message">{{ err }}</span>
+            </div>
+          } @else if (filteredCheckIns().length === 0) {
+            <div class="note-box">
+              <p>No check-ins recorded for the selected filters yet.</p>
+            </div>
+          } @else {
+            <div class="roster-list">
+              @for (ci of filteredCheckIns(); track ci.docId) {
+                <div class="roster-row">
+                  <div class="roster-student">
+                    <div class="roster-student-top">
+                      <strong>{{ ci.memberName }}</strong>
+                      @if (ci.memberId) {
+                        <span class="identifier-chip">{{ ci.memberId }}</span>
+                      }
+                      <span class="tag-chip">{{ methodLabel(ci.method) }}</span>
+                    </div>
+                    <div class="note">
+                      {{ ci.classSummary }} · {{ ci.classStartTime | date: 'EEE, MMM d · shortTime' }}
+                      · Checked in {{ ci.checkedInAt | date: 'shortTime' }}
+                    </div>
+                  </div>
+
+                  <div class="roster-row-actions">
+                    @if (confirmCancelDocId() === ci.docId) {
+                      <div class="inline-confirm-box">
+                        <span>Remove?</span>
+                        <button
+                          type="button"
+                          class="confirm-danger-btn"
+                          (click)="cancelCheckIn(ci)"
+                        >
+                          Confirm Remove
+                        </button>
+                        <button
+                          type="button"
+                          class="subtle-button"
+                          (click)="confirmCancelDocId.set(null)"
+                        >
+                          Keep
+                        </button>
+                      </div>
+                    } @else {
+                      <button
+                        type="button"
+                        class="delete-button"
+                        (click)="confirmCancelDocId.set(ci.docId)"
+                      >
+                        Remove
+                      </button>
+                    }
+                  </div>
+                </div>
+              }
+            </div>
+          }
+        }
+      }
+    }
+  }
+</div>

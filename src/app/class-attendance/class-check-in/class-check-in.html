@@ -1,0 +1,607 @@
+<div
+  class="class-checkin-page"
+  [class.has-header-tabs]="featureFlags.classCheckInEnabled()"
+>
+  @if (!featureFlags.classCheckInEnabled()) {
+    <div class="note-box">
+      <div class="banner-header">
+        <app-icon name="how_to_reg" width="24px" height="24px"></app-icon>
+        <div>
+          <h3>Class Check-In (Early Access)</h3>
+          <p>
+            Class check-in is currently in early access. Sign in with an enrolled account or ask your school instructor for access.
+          </p>
+        </div>
+      </div>
+      @if (!isSignedIn()) {
+        <div class="checkin-actions-row">
+          <a class="button primary-button" [href]="loginHref()">Sign In to Portal</a>
+        </div>
+      }
+    </div>
+  } @else {
+    <div class="header-extension-tabs">
+      <div class="pill-tabs" role="tablist" aria-label="Class Check-In Views">
+        <button
+          type="button"
+          role="tab"
+          class="pill-tab"
+          [attr.data-label]="'Favorites' + (attendanceService.preferences().favorites.length > 0 ? ' (' + attendanceService.preferences().favorites.length + ')' : '')"
+          [class.active]="activeTab() === ClassCheckInTab.Favorites"
+          [attr.aria-selected]="activeTab() === ClassCheckInTab.Favorites"
+          (click)="setActiveTab(ClassCheckInTab.Favorites)"
+        >
+          Favorites
+          @if (attendanceService.preferences().favorites.length > 0) {
+            <span class="tab-count">({{ attendanceService.preferences().favorites.length }})</span>
+          }
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="pill-tab"
+          data-label="Check-In Now"
+          [class.active]="activeTab() === ClassCheckInTab.Now"
+          [attr.aria-selected]="activeTab() === ClassCheckInTab.Now"
+          (click)="setActiveTab(ClassCheckInTab.Now)"
+        >
+          Check-In Now
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="pill-tab"
+          data-label="Settings"
+          [class.active]="activeTab() === ClassCheckInTab.Settings"
+          [attr.aria-selected]="activeTab() === ClassCheckInTab.Settings"
+          (click)="setActiveTab(ClassCheckInTab.Settings)"
+        >
+          Settings
+        </button>
+      </div>
+    </div>
+
+    <app-password-setup [framed]="true" />
+
+    @if (actionError(); as err) {
+      <div class="error-container" role="alert">
+        <span class="error-message">{{ err }}</span>
+        <button
+          type="button"
+          class="icon-only-button"
+          (click)="actionError.set(null)"
+          aria-label="Dismiss error"
+        >
+          <app-icon name="close"></app-icon>
+        </button>
+      </div>
+    }
+
+    @if (actionSuccess(); as msg) {
+      <div class="note-box checkin-status-banner" role="status">
+        <div class="banner-header">
+          <app-icon name="check_circle" width="22px" height="22px"></app-icon>
+          <span>{{ msg }}</span>
+        </div>
+        <button
+          type="button"
+          class="icon-only-button"
+          (click)="actionSuccess.set(null)"
+          aria-label="Dismiss message"
+        >
+          <app-icon name="close"></app-icon>
+        </button>
+      </div>
+    }
+
+    @switch (activeTab()) {
+      @case (ClassCheckInTab.Favorites) {
+        @if (favoritePreviews().length === 0) {
+          <div class="note-box">
+            <div class="banner-header">
+              <app-icon name="star_border" width="24px" height="24px"></app-icon>
+              <div>
+                <h3>No favorite calendars yet</h3>
+                <p>
+                  Add the schools or instructors you train with regularly in Settings to get one-tap check-in cards here.
+                </p>
+              </div>
+            </div>
+            <div class="checkin-actions-row">
+              <button
+                type="button"
+                class="primary-button"
+                (click)="setActiveTab(ClassCheckInTab.Settings)"
+              >
+                Add Favorite Schools &amp; Instructors
+              </button>
+              <button
+                type="button"
+                (click)="setActiveTab(ClassCheckInTab.Now)"
+              >
+                Find Classes Nearby
+              </button>
+            </div>
+          </div>
+        } @else {
+          <div class="favorites-grid">
+            @for (item of favoritePreviews(); track item.favorite.key) {
+              <div class="card favorite-subcard">
+                <div class="favorite-header">
+                  <div>
+                    <a
+                      class="favorite-title-link"
+                      [href]="
+                        attendanceService.calendarCheckInPath(
+                          item.favorite.ownerType,
+                          item.favorite.ownerId
+                        )
+                      "
+                    >
+                      <h3>{{ item.favorite.ownerName }}</h3>
+                    </a>
+                    <span class="identifier-chip">
+                      {{
+                        item.favorite.ownerType === ClassCalendarOwnerType.School
+                          ? 'School'
+                          : 'Instructor'
+                      }}
+                      · {{ item.favorite.ownerId }}
+                    </span>
+                  </div>
+                  <a
+                    class="subtle-button"
+                    [href]="
+                      attendanceService.calendarCheckInPath(
+                        item.favorite.ownerType,
+                        item.favorite.ownerId
+                      )
+                    "
+                    title="Open calendar check-in page"
+                  >
+                    <app-icon name="calendar_today" width="16px" height="16px"></app-icon>
+                    <span>Calendar</span>
+                  </a>
+                </div>
+
+                @if (item.loading) {
+                  <app-spinner>Checking schedule...</app-spinner>
+                } @else if (item.topProposal; as top) {
+                  <div class="favorite-next-class">
+                    <div class="class-badges-row">
+                      <span
+                        class="tag-chip"
+                        [class.live-badge]="
+                          top.proximity === ClassTimeProximity.HappeningNow ||
+                          top.proximity === ClassTimeProximity.StartingSoon
+                        "
+                      >
+                        {{ top.timeLabel }}
+                      </span>
+                      <span class="class-time-text">
+                        {{ top.entry.startTime | date: 'EEE, MMM d · shortTime' }}
+                      </span>
+                    </div>
+                    <a
+                      class="inline-link-button class-summary-link"
+                      [href]="
+                        attendanceService.classCheckInPath(
+                          top.entry.ownerType,
+                          top.entry.ownerId,
+                          top.entry.calendarEventId
+                        )
+                      "
+                    >
+                      {{ top.entry.summary }}
+                    </a>
+                    @if (top.entry.location) {
+                      <div class="class-location-line">
+                        <app-icon name="location_on" width="14px" height="14px"></app-icon>
+                        <span>{{ top.entry.location }}</span>
+                      </div>
+                    }
+                    <div class="favorite-card-actions">
+                      @if (isCheckedIn(top.entry)) {
+                        <span class="level-chip checked-in-chip">
+                          <app-icon name="check_circle" width="16px" height="16px"></app-icon>
+                          Checked In
+                        </span>
+                      } @else if (busyClassKey() === classKey(top.entry)) {
+                        <app-spinner>Checking in...</app-spinner>
+                      } @else {
+                        <button
+                          type="button"
+                          class="primary-button"
+                          (click)="quickCheckIn(top.entry, ClassCheckInMethod.Favorite)"
+                        >
+                          <app-icon name="how_to_reg" width="16px" height="16px"></app-icon>
+                          <span>Check In</span>
+                        </button>
+                      }
+                      <a
+                        class="subtle-button"
+                        [href]="
+                          attendanceService.classCheckInPath(
+                            top.entry.ownerType,
+                            top.entry.ownerId,
+                            top.entry.calendarEventId
+                          )
+                        "
+                      >
+                        Details
+                      </a>
+                    </div>
+                  </div>
+                } @else {
+                  <p class="note">
+                    No indexed classes right now. Open the calendar to see all classes and check in.
+                  </p>
+                  <div class="favorite-card-actions">
+                    <a
+                      class="subtle-button"
+                      [href]="
+                        attendanceService.calendarCheckInPath(
+                          item.favorite.ownerType,
+                          item.favorite.ownerId
+                        )
+                      "
+                    >
+                      Open Class Calendar Check-In
+                    </a>
+                  </div>
+                }
+              </div>
+            }
+          </div>
+        }
+      }
+
+      @case (ClassCheckInTab.Now) {
+        <div class="now-toolbar">
+          <div class="list-search-header now-search">
+            <app-icon name="search" width="18px" height="18px" class="search-icon"></app-icon>
+            <input
+              type="text"
+              class="search-input"
+              placeholder="Filter by class, school, instructor, or city..."
+              [ngModel]="searchFilter()"
+              (ngModelChange)="searchFilter.set($event)"
+            />
+          </div>
+
+          <div class="now-toolbar-actions">
+            @if (attendanceService.preferences().useGeolocation) {
+              @if (attendanceService.geolocationStatus() === GeolocationStatus.Requesting) {
+                <app-spinner>Locating...</app-spinner>
+              } @else {
+                <button type="button" (click)="refreshLocation()">
+                  <app-icon name="my_location" width="16px" height="16px"></app-icon>
+                  <span>
+                    {{
+                      attendanceService.geolocationStatus() === GeolocationStatus.Granted
+                        ? 'Update Location'
+                        : 'Use My Location'
+                    }}
+                  </span>
+                </button>
+              }
+            }
+            <button type="button" (click)="loadIndex()">
+              <app-icon name="refresh" width="16px" height="16px"></app-icon>
+              <span>Refresh</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="location-status-row">
+          @switch (attendanceService.geolocationStatus()) {
+            @case (GeolocationStatus.Granted) {
+              <span class="tag-chip">
+                <app-icon name="location_on" width="14px" height="14px"></app-icon>
+                Ranked by your location &amp; class time
+              </span>
+            }
+            @case (GeolocationStatus.Denied) {
+              <span class="note">
+                Location access declined — showing classes ranked by time and your profile city.
+              </span>
+            }
+            @default {
+              <span class="note">
+                Classes ranked by time{{ user()?.member?.city ? ' and ' + user()!.member.city : '' }}.
+                Allow location access to prioritize classes nearest to you.
+              </span>
+            }
+          }
+        </div>
+
+        @if (indexLoading()) {
+          <app-spinner>Finding classes near you...</app-spinner>
+        } @else if (indexError(); as err) {
+          <div class="error-container">
+            <span class="error-message">{{ err }}</span>
+          </div>
+        } @else if (rankedProposals().length === 0) {
+          <div class="note-box">
+            <div class="banner-header">
+              <app-icon name="event" width="24px" height="24px"></app-icon>
+              <div>
+                <h3>No matching classes found in the index</h3>
+                <p>
+                  You can scan a school's QR code, open a school or instructor's class calendar directly, or add your regular school in Settings.
+                </p>
+              </div>
+            </div>
+            <div class="checkin-actions-row">
+              <button type="button" (click)="setActiveTab(ClassCheckInTab.Settings)">
+                Add Favorite Calendar
+              </button>
+              <a class="subtle-button" [href]="routingService.hrefForView(Views.FindSchool)">
+                Browse Schools
+              </a>
+            </div>
+          </div>
+        } @else {
+          <div class="proposals-list">
+            @for (proposal of rankedProposals(); track proposal.entry.docId) {
+              <div
+                class="proposal-row"
+                [class.proposal-live]="
+                  proposal.proximity === ClassTimeProximity.HappeningNow ||
+                  proposal.proximity === ClassTimeProximity.StartingSoon
+                "
+              >
+                <div class="proposal-main">
+                  <div class="class-badges-row">
+                    <span
+                      class="tag-chip"
+                      [class.live-badge]="
+                        proposal.proximity === ClassTimeProximity.HappeningNow ||
+                        proposal.proximity === ClassTimeProximity.StartingSoon
+                      "
+                    >
+                      {{ proposal.timeLabel }}
+                    </span>
+                    @if (proposal.distanceLabel) {
+                      <span class="identifier-chip">{{ proposal.distanceLabel }}</span>
+                    } @else if (proposal.matchesCity) {
+                      <span class="identifier-chip">In your city</span>
+                    }
+                    @if (proposal.isFavorite) {
+                      <span class="identifier-chip">Favorite</span>
+                    }
+                  </div>
+
+                  <a
+                    class="inline-link-button proposal-title"
+                    [href]="
+                      attendanceService.classCheckInPath(
+                        proposal.entry.ownerType,
+                        proposal.entry.ownerId,
+                        proposal.entry.calendarEventId
+                      )
+                    "
+                  >
+                    {{ proposal.entry.summary }}
+                  </a>
+
+                  <div class="proposal-meta">
+                    <a
+                      class="inline-link-button"
+                      [href]="
+                        attendanceService.calendarCheckInPath(
+                          proposal.entry.ownerType,
+                          proposal.entry.ownerId
+                        )
+                      "
+                    >
+                      {{ proposal.entry.ownerName }}
+                    </a>
+                    <span>·</span>
+                    <span>{{ proposal.entry.startTime | date: 'EEE, MMM d · shortTime' }}</span>
+                    @if (proposal.entry.location) {
+                      <span>·</span>
+                      <a
+                        [href]="googleMapsUrl(proposal.entry.location)"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        {{ proposal.entry.location }}
+                      </a>
+                    }
+                  </div>
+                </div>
+
+                <div class="proposal-actions">
+                  @if (isCheckedIn(proposal.entry)) {
+                    <span class="level-chip checked-in-chip">
+                      <app-icon name="check_circle" width="16px" height="16px"></app-icon>
+                      Checked In
+                    </span>
+                  } @else if (busyClassKey() === classKey(proposal.entry)) {
+                    <app-spinner>Checking in...</app-spinner>
+                  } @else {
+                    <button
+                      type="button"
+                      class="primary-button"
+                      (click)="quickCheckIn(proposal.entry, ClassCheckInMethod.NearbyIndex)"
+                    >
+                      <app-icon name="how_to_reg" width="16px" height="16px"></app-icon>
+                      <span>Check In</span>
+                    </button>
+                  }
+                </div>
+              </div>
+            }
+          </div>
+        }
+
+        @if (isSignedIn() && activeRecentCheckIns().length > 0) {
+          <section class="recent-checkins-section">
+            <button
+              type="button"
+              class="inline-link-button recent-toggle"
+              (click)="showRecentCheckIns.set(!showRecentCheckIns())"
+            >
+              {{ showRecentCheckIns() ? 'Hide' : 'Show' }} My Recent Check-Ins ({{
+                activeRecentCheckIns().length
+              }})
+            </button>
+
+            @if (showRecentCheckIns()) {
+              <div class="recent-list">
+                @for (ci of activeRecentCheckIns(); track ci.docId) {
+                  <div class="recent-row">
+                    <div>
+                      <strong>{{ ci.classSummary }}</strong>
+                      <div class="note">
+                        {{ ci.ownerName }} · {{ ci.classStartTime | date: 'medium' }}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      class="delete-button"
+                      (click)="undoCheckIn(ci.docId, ci.classSummary)"
+                    >
+                      Undo
+                    </button>
+                  </div>
+                }
+              </div>
+            }
+          </section>
+        }
+      }
+
+      @case (ClassCheckInTab.Settings) {
+        <div class="settings-sections">
+          <section class="settings-section">
+            <h3>Favorite Class Calendars</h3>
+            <p class="note">
+              Add schools or instructors you train with regularly. When you have favorites, Class Check-In opens straight to your Favorites tab.
+            </p>
+
+            @if (suggestedPrimarySchool() || suggestedPrimaryInstructor()) {
+              <div class="quick-suggestions">
+                <span class="note">Quick add from your profile:</span>
+                @if (suggestedPrimarySchool(); as ps) {
+                  <button type="button" (click)="addSchoolFavorite(ps)">
+                    <app-icon name="add" width="16px" height="16px"></app-icon>
+                    <span>{{ ps.schoolName }} (Your School)</span>
+                  </button>
+                }
+                @if (suggestedPrimaryInstructor(); as pi) {
+                  <button type="button" (click)="addInstructorFavorite(pi)">
+                    <app-icon name="add" width="16px" height="16px"></app-icon>
+                    <span>{{ pi.name }} (Your Sifu)</span>
+                  </button>
+                }
+              </div>
+            }
+
+            <div class="add-favorite-pickers">
+              <div class="picker-field">
+                <label for="add-school-fav">Add a School Calendar</label>
+                <app-autocomplete
+                  id="add-school-fav"
+                  [searchableSet]="schoolsWithCalendarSet"
+                  [displayFns]="schoolDisplayFns"
+                  [inputBoxIsChip]="false"
+                  [initSearchTerm]="schoolPickerReset()"
+                  placeholder="Search licensed schools with a class calendar..."
+                  (itemSelected)="addSchoolFavorite($event)"
+                ></app-autocomplete>
+              </div>
+
+              <div class="picker-field">
+                <label for="add-instructor-fav">Add an Instructor Calendar</label>
+                <app-autocomplete
+                  id="add-instructor-fav"
+                  [searchableSet]="instructorsWithCalendarSet"
+                  [displayFns]="instructorDisplayFns"
+                  [inputBoxIsChip]="false"
+                  [initSearchTerm]="instructorPickerReset()"
+                  placeholder="Search instructors with a class calendar..."
+                  (itemSelected)="addInstructorFavorite($event)"
+                ></app-autocomplete>
+              </div>
+            </div>
+
+            @if (attendanceService.preferences().favorites.length > 0) {
+              <div class="saved-favorites-list">
+                @for (fav of attendanceService.preferences().favorites; track fav.key) {
+                  <div class="saved-favorite-row">
+                    <div>
+                      <a
+                        class="inline-link-button"
+                        [href]="attendanceService.calendarCheckInPath(fav.ownerType, fav.ownerId)"
+                      >
+                        {{ fav.ownerName }}
+                      </a>
+                      <span class="identifier-chip">
+                        {{ fav.ownerType === ClassCalendarOwnerType.School ? 'School' : 'Instructor' }}
+                        · {{ fav.ownerId }}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      class="delete-button"
+                      (click)="removeFavorite(fav)"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                }
+              </div>
+            } @else {
+              <p class="note">No favorite calendars added yet.</p>
+            }
+          </section>
+
+          <section class="settings-section">
+            <h3>Location Suggestions</h3>
+            <label class="checkbox-setting">
+              <input
+                type="checkbox"
+                [checked]="attendanceService.preferences().useGeolocation"
+                (change)="toggleGeolocation($event)"
+              />
+              <span>
+                Use my device location on the Check-In Now tab to propose nearby classes automatically
+              </span>
+            </label>
+          </section>
+
+          <section class="settings-section">
+            <h3>Install as Standalone Check-In App</h3>
+            <p class="note">
+              Save this page—or any specific school/instructor calendar check-in page—to your home screen for one-tap class check-in.
+            </p>
+            @if (pwaManifest.isStandalone()) {
+              <span class="level-chip checked-in-chip">
+                <app-icon name="check_circle" width="16px" height="16px"></app-icon>
+                Running as Standalone App
+              </span>
+            } @else if (pwaManifest.canPromptInstall()) {
+              <button type="button" class="primary-button" (click)="installPwa()">
+                <app-icon name="install_mobile" width="18px" height="18px"></app-icon>
+                <span>Install Check-In App</span>
+              </button>
+            } @else if (pwaManifest.isIosSafari()) {
+              <div class="note-box">
+                <p>
+                  On iPhone/iPad: tap the <strong>Share</strong> icon in Safari, then choose
+                  <strong>Add to Home Screen</strong>.
+                </p>
+              </div>
+            } @else {
+              <p class="note">
+                Use your browser's menu (<strong>Install App</strong> or <strong>Add to Home Screen</strong>) to save this page as a standalone app.
+              </p>
+            }
+          </section>
+        </div>
+      }
+    }
+  }
+</div>

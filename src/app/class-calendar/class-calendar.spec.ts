@@ -9,6 +9,7 @@ import { vi } from 'vitest';
 
 import { ClassCalendarComponent } from './class-calendar';
 import { ClassCalendarService, PREVIOUS_CLASSES_DAYS } from '../class-calendar.service';
+import { FeatureFlagsService } from '../feature-flags.service';
 import { ROUTING_CONFIG, initPathPatterns } from '../app.config';
 import { provideNavigationTreeStub } from '../navigation-tree.testing';
 import {
@@ -103,12 +104,17 @@ describe('ClassCalendarComponent', () => {
       getPreviousEvents: getPreviousEventsMock,
     };
 
+    const featureFlagsMock = {
+      classCheckInEnabled: () => false,
+    } as never as FeatureFlagsService;
+
     await TestBed.configureTestingModule({
       imports: [ClassCalendarComponent],
       providers: [
         provideZonelessChangeDetection(),
         provideNavigationTreeStub(),
         { provide: ClassCalendarService, useValue: calendarServiceMock },
+        { provide: FeatureFlagsService, useValue: featureFlagsMock },
         {
           provide: ROUTING_CONFIG,
           useValue: { validPathPatterns: initPathPatterns },

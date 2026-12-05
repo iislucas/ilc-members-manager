@@ -179,7 +179,10 @@
           <span class="note">
             Google Calendar ID or public Google Calendar link for the school's class schedule
             @if (s.schoolId && s.schoolClassGoogleCalendarId) {
-              · <a [href]="'/calendar/school/' + s.schoolId" target="_blank" rel="noopener noreferrer">View Class Calendar</a>
+              · <a class="inline-link-button" [href]="'/calendar/school/' + s.schoolId">View Class Calendar</a>
+              @if (featureFlags.classCheckInEnabled()) {
+                · <a class="inline-link-button" [href]="'/schools/' + s.schoolId + '/attendance'">Manage Attendance &amp; QR Codes</a>
+              }
             }
           </span>
         </div>
