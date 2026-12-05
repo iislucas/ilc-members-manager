@@ -30,24 +30,53 @@ export interface Preview {
   image?: string;
 }
 
-// Per-instance cache of the SPA index.html shell, refreshed periodically so a
-// new deploy's hashed asset filenames are picked up without a cold start.
-let cachedIndexHtml: { html: string; fetchedAt: number } | null = null;
-const INDEX_CACHE_MS = 5 * 60 * 1000;
+interface CachedIndexHtml {
+  html: string;
+  etag: string | null;
+  fetchedAt: number;
+}
 
-async function getIndexHtml(host: string): Promise<string> {
-  const now = Date.now();
-  if (cachedIndexHtml && now - cachedIndexHtml.fetchedAt < INDEX_CACHE_MS) {
-    return cachedIndexHtml.html;
+// Per-instance cache of the SPA index.html shell keyed by host, revalidated
+// with If-None-Match (ETag) every 30s so a hosting-only deploy's new hashed
+// bundles are picked up promptly without redownloading unchanged HTML.
+const cachedIndexHtmlByHost = new Map<string, CachedIndexHtml>();
+export const INDEX_CACHE_MS = 30 * 1000;
+
+export function resetIndexHtmlCacheForTesting(): void {
+  cachedIndexHtmlByHost.clear();
+}
+
+export async function getIndexHtml(host: string, now: number = Date.now()): Promise<string> {
+  const cached = cachedIndexHtmlByHost.get(host);
+  if (cached && now - cached.fetchedAt < INDEX_CACHE_MS) {
+    return cached.html;
+  }
+  const headers: Record<string, string> = {};
+  if (cached?.etag) {
+    headers['If-None-Match'] = cached.etag;
   }
   // index.html is a static asset (not rewritten to this function), so this
   // returns the real SPA shell with no risk of recursion.
-  const res = await fetch(`https://${host}/index.html`);
+  const res = await fetch(`https://${host}/index.html`, {
+    headers,
+    cache: 'no-store',
+  });
+  if (res.status === 304 && cached) {
+    cachedIndexHtmlByHost.set(host, {
+      ...cached,
+      fetchedAt: now,
+    });
+    return cached.html;
+  }
   if (!res.ok) {
     throw new Error(`Failed to fetch index.html: ${res.status}`);
   }
   const html = await res.text();
-  cachedIndexHtml = { html, fetchedAt: now };
+  cachedIndexHtmlByHost.set(host, {
+    html,
+    etag: res.headers.get('etag'),
+    fetchedAt: now,
+  });
   return html;
 }
 
@@ -293,6 +322,6 @@ export const socialPreview = onRequest(async (request, response) => {
   }
 
   response.set('Content-Type', 'text/html; charset=utf-8');
-  response.set('Cache-Control', 'public, max-age=300, s-maxage=300');
+  response.set('Cache-Control', 'public, max-age=0, s-maxage=300');
   response.status(200).send(html);
 });

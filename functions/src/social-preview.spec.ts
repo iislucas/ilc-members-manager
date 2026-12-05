@@ -1,11 +1,14 @@
 /* social-preview.spec.ts — tests for the social preview helpers. */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import {
   toPlainSummary,
   injectMeta,
   formatEventDate,
   buildEventPreview,
   resolveWhitelistedHost,
+  getIndexHtml,
+  INDEX_CACHE_MS,
+  resetIndexHtmlCacheForTesting,
   Preview,
 } from './social-preview';
 
@@ -168,5 +171,52 @@ describe('resolveWhitelistedHost', () => {
   it('returns default fallback when host is empty or undefined', () => {
     expect(resolveWhitelistedHost(undefined)).toBe('app.iliqchuan.com');
     expect(resolveWhitelistedHost('')).toBe('app.iliqchuan.com');
+  });
+});
+
+describe('getIndexHtml', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    resetIndexHtmlCacheForTesting();
+  });
+
+  it('caches HTML within INDEX_CACHE_MS and revalidates with If-None-Match after expiry', async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response('<html>v1</html>', {
+          status: 200,
+          headers: { etag: '"etag-v1"' },
+        }),
+      )
+      .mockResolvedValueOnce(new Response(null, { status: 304 }))
+      .mockResolvedValueOnce(
+        new Response('<html>v2</html>', {
+          status: 200,
+          headers: { etag: '"etag-v2"' },
+        }),
+      );
+
+    const t0 = 1_000_000;
+    expect(await getIndexHtml('app.iliqchuan.com', t0)).toBe('<html>v1</html>');
+    // Within TTL: served from memory with no second fetch.
+    expect(await getIndexHtml('app.iliqchuan.com', t0 + INDEX_CACHE_MS - 1)).toBe(
+      '<html>v1</html>',
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // After TTL: sends If-None-Match and keeps v1 on 304 Not Modified.
+    const t1 = t0 + INDEX_CACHE_MS + 1;
+    expect(await getIndexHtml('app.iliqchuan.com', t1)).toBe('<html>v1</html>');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[1][1]).toEqual({
+      headers: { 'If-None-Match': '"etag-v1"' },
+      cache: 'no-store',
+    });
+
+    // After next TTL: picks up v2 on 200 OK.
+    const t2 = t1 + INDEX_CACHE_MS + 1;
+    expect(await getIndexHtml('app.iliqchuan.com', t2)).toBe('<html>v2</html>');
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 });
