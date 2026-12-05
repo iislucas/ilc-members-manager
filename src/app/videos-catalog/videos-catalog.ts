@@ -22,7 +22,20 @@ import {
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { InstructorPublicData } from '../../../functions/src/data-model/members';
-import { VideoItem, VideoSeries, groupVideosIntoSeries, VodAccessTier, VodStatus, VideoProgress, TagItem, isVideoGrantActive } from '../../../functions/src/data-model/vod';
+import {
+  VideoItem,
+  VideoSeries,
+  VideoInstructorRef,
+  groupVideosIntoSeries,
+  VodAccessTier,
+  VodStatus,
+  VideoProgress,
+  TagItem,
+  isVideoGrantActive,
+  getVideoInstructors,
+  formatVideoInstructorNames,
+  videoHasInstructor,
+} from '../../../functions/src/data-model/vod';
 import { DataManagerService } from '../data-manager.service';
 import { FirebaseStateService } from '../firebase-state.service';
 import { AppPathPatterns, Views } from '../app.config';
@@ -46,6 +59,7 @@ export interface CatalogEntry {
   location?: string;
   instructorName?: string;
   instructorDocId?: string;
+  instructors?: VideoInstructorRef[];
   tags: string[];
   featured?: boolean;
   accessTier?: VodAccessTier;
@@ -93,6 +107,7 @@ export class VideosCatalogComponent {
   }
 
   readonly Views = Views;
+  readonly formatVideoInstructors = formatVideoInstructorNames;
 
   // Optional mode input (defaults to 'auto' which resolves from route)
   mode = input<CatalogMode>('auto');
@@ -342,6 +357,7 @@ export class VideosCatalogComponent {
     // Add standalone video entries
     for (const v of standaloneVideos) {
       const isPurchased = this.isPurchasedVideo(v);
+      const vInstructors = getVideoInstructors(v);
       entries.push({
         kind: 'single',
         id: v.docId,
@@ -352,8 +368,9 @@ export class VideosCatalogComponent {
         thumbnailUrl: v.thumbnailUrl,
         recordedDate: v.recordedDate,
         location: v.location,
-        instructorName: v.instructorName,
-        instructorDocId: v.instructorDocId,
+        instructorName: formatVideoInstructorNames(v),
+        instructorDocId: vInstructors[0]?.memberDocId || v.instructorDocId,
+        instructors: vInstructors,
         tags: v.tags || [],
         featured: v.featured,
         accessTier: v.accessTier,
@@ -368,6 +385,7 @@ export class VideosCatalogComponent {
     // Add series collection entries
     for (const s of seriesList) {
       const isPurchased = this.isPurchasedSeries(s) || this.hasSeriesAccess(s);
+      const sInstructors = getVideoInstructors(s);
       entries.push({
         kind: 'series',
         id: s.seriesId,
@@ -378,8 +396,9 @@ export class VideosCatalogComponent {
         thumbnailUrl: s.thumbnailUrl || '',
         recordedDate: s.recordedDate,
         location: s.location,
-        instructorName: s.instructorName,
-        instructorDocId: s.instructorDocId,
+        instructorName: formatVideoInstructorNames(s),
+        instructorDocId: sInstructors[0]?.memberDocId || s.instructorDocId,
+        instructors: sInstructors,
         tags: s.tags,
         featured: s.featured,
         accessTier: s.accessTier,
@@ -430,6 +449,7 @@ export class VideosCatalogComponent {
             e.episodes.some(
               (ep) =>
                 ep.title.toLowerCase().includes(q) ||
+                formatVideoInstructorNames(ep).toLowerCase().includes(q) ||
                 (ep.recordedDate && ep.recordedDate.toLowerCase().includes(q)),
             )),
       );
@@ -446,9 +466,9 @@ export class VideosCatalogComponent {
     if (instId) {
       filtered = filtered.filter(
         (e) =>
-          e.instructorDocId === instId ||
-          (e.video && e.video.instructorId === instId) ||
-          (e.episodes && e.episodes.some((ep) => ep.instructorId === instId || ep.instructorDocId === instId)),
+          videoHasInstructor(e, instId) ||
+          (e.video && videoHasInstructor(e.video, instId)) ||
+          (e.episodes && e.episodes.some((ep) => videoHasInstructor(ep, instId))),
       );
     }
 

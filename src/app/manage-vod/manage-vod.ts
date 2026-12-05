@@ -26,6 +26,7 @@ import {
   getVodFreeAccessTier,
   hasClassVideoSubscriberAccess,
   getVodFreeAccessLabel,
+  formatVideoInstructorNames,
 } from '../../../functions/src/data-model/vod';
 import { DataManagerService } from '../data-manager.service';
 import { FirebaseStateService } from '../firebase-state.service';
@@ -244,7 +245,7 @@ export class ManageVodComponent implements OnInit, OnDestroy {
         (v) =>
           v.title.toLowerCase().includes(q) ||
           v.description.toLowerCase().includes(q) ||
-          v.instructorName.toLowerCase().includes(q) ||
+          formatVideoInstructorNames(v).toLowerCase().includes(q) ||
           (v.recordedDate && v.recordedDate.toLowerCase().includes(q)) ||
           (v.location && v.location.toLowerCase().includes(q)) ||
           (v.featured && ('featured'.includes(q) || 'spotlight'.includes(q))) ||
@@ -345,6 +346,10 @@ export class ManageVodComponent implements OnInit, OnDestroy {
     );
   });
 
+  formatInstructors(item: VideoItem | VideoSeries): string {
+    return formatVideoInstructorNames(item);
+  }
+
   filteredSeries = computed<VideoSeries[]>(() => {
     let list = this.allSeries();
     const q = this.searchQuery().trim().toLowerCase();
@@ -362,7 +367,7 @@ export class ManageVodComponent implements OnInit, OnDestroy {
         (s) =>
           s.title.toLowerCase().includes(q) ||
           s.description.toLowerCase().includes(q) ||
-          (s.instructorName && s.instructorName.toLowerCase().includes(q)) ||
+          formatVideoInstructorNames(s).toLowerCase().includes(q) ||
           (s.recordedDate && s.recordedDate.toLowerCase().includes(q)) ||
           (s.location && s.location.toLowerCase().includes(q)) ||
           (isSearchUnlisted && !s.isPublished) ||
@@ -371,6 +376,7 @@ export class ManageVodComponent implements OnInit, OnDestroy {
           s.videos.some(
             (v) =>
               v.title.toLowerCase().includes(q) ||
+              formatVideoInstructorNames(v).toLowerCase().includes(q) ||
               (v.recordedDate && v.recordedDate.toLowerCase().includes(q)),
           ),
       );

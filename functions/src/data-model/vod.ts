@@ -32,6 +32,13 @@ export enum VideoGrantKind {
   GiftPurchase = 'gift_purchase',
 }
 
+/** Reference to a featured instructor credited on a video or series. */
+export type VideoInstructorRef = {
+  memberDocId: string; // Instructor's /members docId
+  instructorId: string; // Cached instructor ID (e.g. "1")
+  name: string; // Display name snapshot (e.g. "Sam Chin")
+};
+
 export type VideoItem = {
   docId: string; // Matches videoId / source uploadDocId
   sourceUploadDocId: string; // Original UploadItem docId in /members/{id}/uploads/
@@ -43,9 +50,11 @@ export type VideoItem = {
   tags: string[]; // Searchable tags (e.g. ['spinning_hands', 'level_3', 'paris_2026'])
 
   // Instructor & Event Credits
-  instructorDocId: string; // Featured instructor memberDocId
-  instructorName: string; // Display name snapshot (e.g. "Sam Chin [INST-001]")
-  instructorId: string; // Cached instructor ID (e.g. "1")
+  instructorDocId: string; // Primary/legacy featured instructor memberDocId
+  instructorName: string; // Primary/legacy display name snapshot
+  instructorId: string; // Primary/legacy cached instructor ID (e.g. "1")
+  instructors: VideoInstructorRef[]; // Full ordered list of featured instructors (primary first)
+  instructorDocIds: string[]; // Flat memberDocId array for Firestore array-contains queries
   eventDocId: string; // Linked IlcEvent docId (or '' if standalone)
   eventTitle: string; // Cached event title
   recordedDate: string; // YYYY-MM-DD
@@ -127,6 +136,8 @@ export type VideoSeries = {
   instructorName?: string;
   instructorDocId?: string;
   instructorId?: string;
+  instructors?: VideoInstructorRef[];
+  instructorDocIds?: string[];
   eventDocId?: string;
   eventTitle?: string;
   recordedDate?: string;
@@ -136,6 +147,116 @@ export type VideoSeries = {
   totalDurationSeconds: number;
   videos: VideoItem[]; // Ordered by seriesPartIndex ascending
 };
+
+type VideoInstructorLike = {
+  instructors?: ReadonlyArray<Partial<VideoInstructorRef>>;
+  instructorDocId?: string;
+  instructorId?: string;
+  instructorName?: string;
+};
+
+/**
+ * Normalizes and deduplicates an ordered list of instructor references, falling
+ * back to legacy scalar fields when `rawInstructors` is absent or empty.
+ */
+export function normalizeVideoInstructors(
+  rawInstructors?: ReadonlyArray<Partial<VideoInstructorRef>> | null,
+  legacy?: { instructorDocId?: string; instructorId?: string; instructorName?: string },
+): VideoInstructorRef[] {
+  const result: VideoInstructorRef[] = [];
+  const seenKeys = new Set<string>();
+
+  const pushRef = (raw: Partial<VideoInstructorRef>) => {
+    const memberDocId = (raw.memberDocId || '').trim();
+    const instructorId = (raw.instructorId || '').trim();
+    const name = (raw.name || '').trim();
+    if (!memberDocId && !instructorId && !name) return;
+    const key = memberDocId
+      ? `doc:${memberDocId}`
+      : instructorId
+        ? `id:${instructorId}`
+        : `name:${name.toLowerCase()}`;
+    if (seenKeys.has(key)) return;
+    seenKeys.add(key);
+    result.push({ memberDocId, instructorId, name });
+  };
+
+  if (Array.isArray(rawInstructors)) {
+    for (const item of rawInstructors) {
+      if (item && typeof item === 'object') {
+        pushRef(item);
+      }
+    }
+  }
+
+  if (result.length === 0 && legacy) {
+    pushRef({
+      memberDocId: legacy.instructorDocId,
+      instructorId: legacy.instructorId,
+      name: legacy.instructorName,
+    });
+  }
+
+  return result;
+}
+
+/**
+ * Builds both the new multi-instructor fields and mirrored legacy primary
+ * instructor fields so old and new clients stay completely in sync.
+ */
+export function buildVideoInstructorFields(
+  rawInstructors?: ReadonlyArray<Partial<VideoInstructorRef>> | null,
+  legacy?: { instructorDocId?: string; instructorId?: string; instructorName?: string },
+): {
+  instructors: VideoInstructorRef[];
+  instructorDocIds: string[];
+  instructorDocId: string;
+  instructorId: string;
+  instructorName: string;
+} {
+  const instructors = normalizeVideoInstructors(rawInstructors, legacy);
+  const instructorDocIds = Array.from(
+    new Set(instructors.map((i) => i.memberDocId).filter((id) => id.length > 0)),
+  );
+  const primary = instructors[0];
+  return {
+    instructors,
+    instructorDocIds,
+    instructorDocId: primary?.memberDocId || '',
+    instructorId: primary?.instructorId || '',
+    instructorName: primary?.name || '',
+  };
+}
+
+/** Returns all instructors credited on a video or series (with legacy fallback). */
+export function getVideoInstructors(item?: VideoInstructorLike | null): VideoInstructorRef[] {
+  if (!item) return [];
+  return normalizeVideoInstructors(item.instructors, {
+    instructorDocId: item.instructorDocId,
+    instructorId: item.instructorId,
+    instructorName: item.instructorName,
+  });
+}
+
+/** Formats all instructor names on a video or series as a comma-separated string. */
+export function formatVideoInstructorNames(item?: VideoInstructorLike | null): string {
+  return getVideoInstructors(item)
+    .map((i) => i.name)
+    .filter((n) => n.length > 0)
+    .join(', ');
+}
+
+/** Returns true if any credited instructor matches the given memberDocId or instructorId. */
+export function videoHasInstructor(
+  item: VideoInstructorLike | null | undefined,
+  instructorIdOrDocId: string,
+): boolean {
+  const target = (instructorIdOrDocId || '').trim();
+  if (!target || !item) return false;
+  return getVideoInstructors(item).some(
+    (i) => i.memberDocId === target || i.instructorId === target,
+  );
+}
 
 /**
  * Extracts a robust series grouping identifier and series title for any video item.
@@ -351,7 +472,9 @@ export function groupVideosIntoSeries(allVideos: VideoItem[]): {
       (trailerVidId && trailers.get(trailerVidId)?.thumbnailUrl) ||
       '';
 
-    const instructor = sortedVids.find((v) => v.instructorName);
+    const seriesInstructorFields = buildVideoInstructorFields(
+      sortedVids.flatMap((v) => getVideoInstructors(v)),
+    );
     const allTags = Array.from(new Set(sortedVids.flatMap((v) => v.tags || [])));
     const allAccessTiers = Array.from(
       new Set(
@@ -377,9 +500,11 @@ export function groupVideosIntoSeries(allVideos: VideoItem[]): {
       featured: sortedVids.some((v) => v.featured),
       thumbnailUrl: thumb,
       trailerVideoId: trailerVidId,
-      instructorName: instructor?.instructorName || '',
-      instructorDocId: instructor?.instructorDocId || '',
-      instructorId: instructor?.instructorId || '',
+      instructorName: seriesInstructorFields.instructorName,
+      instructorDocId: seriesInstructorFields.instructorDocId,
+      instructorId: seriesInstructorFields.instructorId,
+      instructors: seriesInstructorFields.instructors,
+      instructorDocIds: seriesInstructorFields.instructorDocIds,
       eventDocId: sortedVids.find((v) => v.eventDocId)?.eventDocId || '',
       eventTitle: sortedVids.find((v) => v.eventTitle)?.eventTitle || '',
       recordedDate: sortedVids.find((v) => v.recordedDate)?.recordedDate || firstVid?.recordedDate || '',
@@ -405,6 +530,8 @@ export function initVideoItem(): VideoItem {
     instructorDocId: '',
     instructorName: '',
     instructorId: '',
+    instructors: [],
+    instructorDocIds: [],
     eventDocId: '',
     eventTitle: '',
     recordedDate: '',
@@ -459,12 +586,18 @@ export function firestoreDocToVideoItem(doc: GenericFsDoc): VideoItem {
   );
   const seriesId = data.seriesId || data.forVodPageId || '';
   const seriesTitle = data.seriesTitle || data.forVodSeriesTitle || '';
+  const instructorFields = buildVideoInstructorFields(data.instructors, {
+    instructorDocId: data.instructorDocId,
+    instructorId: data.instructorId,
+    instructorName: data.instructorName,
+  });
   return {
     ...initVideoItem(),
     ...data,
     docId: doc.id,
     tags: Array.isArray(data.tags) ? data.tags : [],
     resolutions: Array.isArray(data.resolutions) ? data.resolutions : [],
+    ...instructorFields,
     accessTier: data.accessTier || rawAccessTiers[0] || VodAccessTier.MembersOnly,
     accessTiers: rawAccessTiers,
     isBuyable,

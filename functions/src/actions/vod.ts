@@ -8,6 +8,7 @@ import { FieldValue } from 'firebase-admin/firestore';
 import { FirestoreCollection, FirestoreSubcollection } from '../data-model/collections';
 import {
   VideoItem,
+  VideoInstructorRef,
   VideoGrant,
   VideoGrantKind,
   VodAccessTier,
@@ -18,6 +19,8 @@ import {
   firestoreDocToVideoItem,
   firestoreDocToVideoGrant,
   groupVideosIntoSeries,
+  buildVideoInstructorFields,
+  formatVideoInstructorNames,
 } from '../data-model/vod';
 import { getMember, getMemberByEmail } from './members';
 import { normalizeEmail } from '../data-model/email';
@@ -34,6 +37,7 @@ export interface CreateVideoInput {
   instructorDocId?: string;
   instructorName?: string;
   instructorId?: string;
+  instructors?: VideoInstructorRef[];
   eventDocId?: string;
   eventTitle?: string;
   recordedDate?: string;
@@ -133,7 +137,7 @@ export async function listVideos(
       (v) =>
         v.title.toLowerCase().includes(term) ||
         v.description.toLowerCase().includes(term) ||
-        v.instructorName.toLowerCase().includes(term) ||
+        formatVideoInstructorNames(v).toLowerCase().includes(term) ||
         (v.seriesTitle && v.seriesTitle.toLowerCase().includes(term)),
     );
   }
@@ -164,7 +168,7 @@ export async function listVideoSeries(
         s.seriesId.toLowerCase().includes(term) ||
         s.title.toLowerCase().includes(term) ||
         s.description.toLowerCase().includes(term) ||
-        (s.instructorName ? s.instructorName.toLowerCase().includes(term) : false) ||
+        formatVideoInstructorNames(s).toLowerCase().includes(term) ||
         s.tags?.some((t) => t.toLowerCase().includes(term)),
     );
   }
@@ -186,9 +190,16 @@ export async function createVideo(
   const nowIso = new Date().toISOString();
   const defaults = initVideoItem();
 
+  const instructorFields = buildVideoInstructorFields(input.instructors, {
+    instructorDocId: input.instructorDocId,
+    instructorId: input.instructorId,
+    instructorName: input.instructorName,
+  });
+
   const newVideo: VideoItem = {
     ...defaults,
     ...input,
+    ...instructorFields,
     title: input.title.trim(),
     tags: input.tags || [],
     accessTier: input.accessTier || VodAccessTier.MembersOnly,
@@ -238,21 +249,43 @@ export async function updateVideo(
     return { success: false, error: `Video "${videoId}" not found.` };
   }
 
+  const touchesInstructors =
+    patch.instructors !== undefined ||
+    patch.instructorDocId !== undefined ||
+    patch.instructorId !== undefined ||
+    patch.instructorName !== undefined;
+
+  const normalizedPatch: Partial<VideoItem> = touchesInstructors
+    ? {
+        ...patch,
+        ...buildVideoInstructorFields(
+          patch.instructors,
+          patch.instructors === undefined
+            ? {
+                instructorDocId: patch.instructorDocId ?? existing.instructorDocId,
+                instructorId: patch.instructorId ?? existing.instructorId,
+                instructorName: patch.instructorName ?? existing.instructorName,
+              }
+            : undefined,
+        ),
+      }
+    : patch;
+
   const updated: VideoItem = {
     ...existing,
-    ...patch,
+    ...normalizedPatch,
     docId: videoId,
     lastUpdated: new Date().toISOString(),
   };
 
   if (ctx.dryRun) {
-    ctx.logger?.(`[DRY-RUN] Updated video ${videoId}:`, patch);
+    ctx.logger?.(`[DRY-RUN] Updated video ${videoId}:`, normalizedPatch);
     return { success: true, data: updated, dryRun: true };
   }
 
   const docRef = ctx.db.collection(FirestoreCollection.Videos).doc(videoId);
   const payload: Record<string, unknown> = {
-    ...patch,
+    ...normalizedPatch,
     lastUpdated: FieldValue.serverTimestamp(),
   };
   delete payload['docId'];

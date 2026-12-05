@@ -438,4 +438,51 @@ describe('ManageVodUploadComponent', () => {
     expect(component.fileEntries()[0].previewUrl).toBe('blob:custom-thumb-url');
     expect(component.editingThumbnailEntry()).toBeNull();
   });
+
+  it('should support selecting and removing multiple instructors and pass them in vodConfig', async () => {
+    component.setUploadMode('standalone');
+    component.onInstructorSelected({
+      docId: 'inst-hsin',
+      instructorId: '3',
+      name: 'Hsin Chin',
+    } as any);
+    component.onInstructorSelected({
+      docId: 'inst-rich',
+      instructorId: '20',
+      name: 'Richard Kelly',
+    } as any);
+
+    expect(component.selectedInstructors()).toEqual([
+      { memberDocId: 'inst-hsin', instructorId: '3', name: 'Hsin Chin' },
+      { memberDocId: 'inst-rich', instructorId: '20', name: 'Richard Kelly' },
+    ]);
+    expect(component.selectedInstructorDocId()).toBe('inst-hsin');
+    expect(component.selectedInstructorName()).toBe('Hsin Chin');
+
+    const file1 = new File(['fake-1'], 'cotaught.mp4', { type: 'video/mp4' });
+    await component.addFiles([file1]);
+    await component.startUploadAndTranscode();
+
+    expect(mockDataService.transcodeVideoForVod).toHaveBeenCalledWith(
+      'upload_item_123',
+      'admin_doc_id',
+      expect.objectContaining({
+        instructors: [
+          { memberDocId: 'inst-hsin', instructorId: '3', name: 'Hsin Chin' },
+          { memberDocId: 'inst-rich', instructorId: '20', name: 'Richard Kelly' },
+        ],
+        instructorDocIds: ['inst-hsin', 'inst-rich'],
+        instructorDocId: 'inst-hsin',
+        instructorId: '3',
+        instructorName: 'Hsin Chin',
+      }),
+    );
+
+    component.removeInstructor(0);
+    expect(component.selectedInstructors()).toEqual([
+      { memberDocId: 'inst-rich', instructorId: '20', name: 'Richard Kelly' },
+    ]);
+    expect(component.selectedInstructorDocId()).toBe('inst-rich');
+    expect(component.selectedInstructorId()).toBe('20');
+  });
 });

@@ -20,6 +20,7 @@ import {
   VideoItem,
   VideoSeries,
   VodStatus,
+  formatVideoInstructorNames,
   getVodFreeAccessLabel,
   getVodFreeAccessTier,
   hasClassVideoSubscriberAccess,
@@ -42,6 +43,7 @@ export class ManageVodSeriesPageComponent {
   readonly Views = Views;
   readonly VodStatus = VodStatus;
   readonly formatDuration = formatVodDuration;
+  readonly formatVideoInstructors = formatVideoInstructorNames;
   readonly tabs = VOD_ADMIN_TABS;
 
   private viewSignals = this.routingService.signals[Views.ManageVodSeries];

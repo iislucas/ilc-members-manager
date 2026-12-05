@@ -163,10 +163,10 @@
                 </div>
               }
 
-              @if (series.instructorName) {
+              @if (formatVideoInstructors(series); as seriesInstructorsLabel) {
                 <div class="attribute-item">
-                  <span class="attr-label">Instructor:</span>
-                  <span class="attr-value">{{ series.instructorName }}</span>
+                  <span class="attr-label">Instructor(s):</span>
+                  <span class="attr-value">{{ seriesInstructorsLabel }}</span>
                 </div>
               }
 
@@ -285,14 +285,34 @@
         <!-- Instructor & Event Association -->
         <div class="form-row-two-col">
           <div class="form-group">
-            <label class="form-label">Featured Instructor:</label>
+            <label class="form-label">Featured Instructor(s):</label>
+            @if (selectedInstructors().length > 0) {
+              <div class="instructor-chips-list">
+                @for (inst of selectedInstructors(); track inst.memberDocId || inst.instructorId || inst.name; let i = $index) {
+                  <span class="instructor-chip">
+                    <app-icon name="person" width="14px" height="14px"></app-icon>
+                    <span>{{ inst.name }}@if (inst.instructorId) { [{{ inst.instructorId }}]}</span>
+                    <button
+                      type="button"
+                      class="chip-remove-btn"
+                      [disabled]="isProcessing()"
+                      (click)="removeInstructor(i)"
+                      [attr.aria-label]="'Remove ' + inst.name"
+                    >
+                      <app-icon name="close" width="14px" height="14px"></app-icon>
+                    </button>
+                  </span>
+                }
+              </div>
+            }
             <app-autocomplete
               name="Featured Instructor"
               [searchableSet]="dataService.instructors"
               [displayFns]="instructorDisplayFns"
               [inputBoxIsChip]="false"
               [initSearchTerm]="instructorSearchInput()"
-              placeholder="Search instructor name..."
+              [searchOptions]="{ prioritizeDigitsAsId: true, interpretQuotesAsStrict: true }"
+              placeholder="Search instructor name or ID to add..."
               (itemSelected)="onInstructorSelected($event)"
               (textUpdated)="onInstructorTextUpdated($event)"
             ></app-autocomplete>

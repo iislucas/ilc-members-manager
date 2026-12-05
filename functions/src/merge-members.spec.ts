@@ -518,4 +518,84 @@ describe('mergeMembersHandler', () => {
     expect(aclSetIdx).toBeGreaterThanOrEqual(0);
     expect(deleteMemberIdx).toBeGreaterThan(aclSetIdx);
   });
+
+  it('updates both primary and co-instructor references in multi-instructor videos and deduplicates', async () => {
+    const keepMember = {
+      ...initMember(),
+      docId: 'm-keep',
+      memberId: 'US101',
+      instructorId: '10',
+      name: 'Alice Keep',
+      emails: ['alice.keep@example.com'],
+    };
+    const remMember = {
+      ...initMember(),
+      docId: 'm-rem',
+      memberId: 'US202',
+      instructorId: '99',
+      name: 'Alice Dup',
+      emails: ['alice.dup@example.com'],
+    };
+
+    const { db, store } = createMockFirestore({
+      'acl/admin@example.com': { isAdmin: true, memberDocIds: ['adminDoc'] },
+      'members/adminDoc': { ...initMember(), name: 'HQ Admin', emails: ['admin@example.com'] },
+      'members/m-keep': keepMember as unknown as Record<string, unknown>,
+      'members/m-rem': remMember as unknown as Record<string, unknown>,
+      // Co-taught video where removed member is the secondary instructor
+      'videos/v-cotaught': {
+        title: 'Co-Taught Workshop',
+        instructorDocId: 'm-other',
+        instructorId: '3',
+        instructorName: 'Hsin Chin',
+        instructorDocIds: ['m-other', 'm-rem'],
+        instructors: [
+          { memberDocId: 'm-other', instructorId: '3', name: 'Hsin Chin' },
+          { memberDocId: 'm-rem', instructorId: '99', name: 'Alice Dup' },
+        ],
+      },
+      // Video where BOTH kept and removed duplicate were credited (should deduplicate)
+      'videos/v-both': {
+        title: 'Duplicate Credited Video',
+        instructorDocId: 'm-rem',
+        instructorId: '99',
+        instructorName: 'Alice Dup',
+        instructorDocIds: ['m-rem', 'm-keep'],
+        instructors: [
+          { memberDocId: 'm-rem', instructorId: '99', name: 'Alice Dup' },
+          { memberDocId: 'm-keep', instructorId: '10', name: 'Alice Keep' },
+        ],
+      },
+    });
+    vi.spyOn(admin, 'firestore').mockReturnValue(db);
+
+    const res = await mergeMembersHandler(
+      makeRequest({
+        keepMemberDocId: 'm-keep',
+        removeMemberDocId: 'm-rem',
+      }),
+      db,
+    );
+
+    expect(res.success).toBe(true);
+    expect(res.stats.videosUpdated).toBe(2);
+
+    const cotaught = store.get('videos/v-cotaught');
+    expect(cotaught?.['instructorDocId']).toBe('m-other');
+    expect(cotaught?.['instructorName']).toBe('Hsin Chin');
+    expect(cotaught?.['instructorDocIds']).toEqual(['m-other', 'm-keep']);
+    expect(cotaught?.['instructors']).toEqual([
+      { memberDocId: 'm-other', instructorId: '3', name: 'Hsin Chin' },
+      { memberDocId: 'm-keep', instructorId: '10', name: 'Alice Keep' },
+    ]);
+
+    const both = store.get('videos/v-both');
+    expect(both?.['instructorDocId']).toBe('m-keep');
+    expect(both?.['instructorId']).toBe('10');
+    expect(both?.['instructorName']).toBe('Alice Keep');
+    expect(both?.['instructorDocIds']).toEqual(['m-keep']);
+    expect(both?.['instructors']).toEqual([
+      { memberDocId: 'm-keep', instructorId: '10', name: 'Alice Keep' },
+    ]);
+  });
 });

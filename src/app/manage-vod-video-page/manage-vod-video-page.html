@@ -59,9 +59,9 @@
                   <dt>Recorded</dt>
                   <dd>{{ v.recordedDate }}</dd>
                 }
-                @if (v.instructorName) {
-                  <dt>Instructor</dt>
-                  <dd>{{ v.instructorName }}</dd>
+                @if (formatVideoInstructors(v); as instructorsLabel) {
+                  <dt>{{ v.instructors.length > 1 ? 'Instructors' : 'Instructor' }}</dt>
+                  <dd>{{ instructorsLabel }}</dd>
                 }
                 @if (v.location) {
                   <dt>Location</dt>

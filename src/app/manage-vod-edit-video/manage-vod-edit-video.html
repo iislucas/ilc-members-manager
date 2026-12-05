@@ -95,6 +95,40 @@
             />
           </div>
 
+          <!-- Featured Instructors -->
+          <div class="form-group">
+            <label>Featured Instructor(s)</label>
+            @if (instructors().length > 0) {
+              <div class="instructor-chips-list">
+                @for (inst of instructors(); track inst.memberDocId || inst.instructorId || inst.name; let i = $index) {
+                  <span class="instructor-chip">
+                    <app-icon name="person" width="14px" height="14px"></app-icon>
+                    <span>{{ inst.name }}@if (inst.instructorId) { [{{ inst.instructorId }}]}</span>
+                    <button
+                      type="button"
+                      class="chip-remove-btn"
+                      (click)="removeInstructor(i)"
+                      [attr.aria-label]="'Remove ' + inst.name"
+                    >
+                      <app-icon name="close" width="14px" height="14px"></app-icon>
+                    </button>
+                  </span>
+                }
+              </div>
+            }
+            <app-autocomplete
+              name="Add Featured Instructor"
+              [searchableSet]="dataService.instructors"
+              [displayFns]="instructorDisplayFns"
+              [inputBoxIsChip]="false"
+              [initSearchTerm]="instructorSearchInput()"
+              [searchOptions]="{ prioritizeDigitsAsId: true, interpretQuotesAsStrict: true }"
+              placeholder="Search instructor name or ID to add..."
+              (itemSelected)="onInstructorSelected($event)"
+              (textUpdated)="instructorSearchInput.set($event)"
+            ></app-autocomplete>
+          </div>
+
           <!-- Tags -->
           <div class="form-group">
             <label>Tags</label>
