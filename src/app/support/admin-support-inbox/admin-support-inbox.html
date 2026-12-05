@@ -1,4 +1,10 @@
 <div class="support-inbox-page">
+  <app-activity-bar
+    [active]="isSyncing() || claimingThreadId() !== null"
+    [sticky]="true"
+    label="Updating support inbox..."
+  ></app-activity-bar>
+
   <!-- Standard global pill-tabs (from src/styles.scss) -->
   <div class="pill-tabs" role="tablist" aria-label="Support inbox queues">
     <button

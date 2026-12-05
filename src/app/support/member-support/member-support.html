@@ -2,6 +2,12 @@
   class="support-page"
   [class.has-header-tabs]="featureFlags.supportChatEnabled() && isSignedIn() && !threadId()"
 >
+  <app-activity-bar
+    [active]="isActionInProgress()"
+    [sticky]="true"
+    label="Updating support request..."
+  ></app-activity-bar>
+
   @if (!featureFlags.supportChatEnabled()) {
     <div class="note-box early-access-card">
       <div class="note-header">
@@ -174,24 +180,23 @@
                 maxlength="200"
                 placeholder="Subject for your conversation"
                 aria-label="Conversation subject"
+                [disabled]="isSavingSubject()"
                 [ngModel]="subjectDraft()"
                 (ngModelChange)="subjectDraft.set($event)"
                 (keydown.enter)="saveSubject()"
                 (keydown.escape)="cancelEditSubject()"
               />
-              @if (isSavingSubject()) {
-                <app-spinner>Saving...</app-spinner>
-              } @else {
-                <button
-                  type="button"
-                  class="primary-button"
-                  [disabled]="subjectDraft().trim().length < 2"
-                  (click)="saveSubject()"
-                >
-                  Save
-                </button>
-                <button type="button" (click)="cancelEditSubject()">Cancel</button>
-              }
+              <button
+                type="button"
+                class="primary-button"
+                [disabled]="isSavingSubject() || subjectDraft().trim().length < 2"
+                (click)="saveSubject()"
+              >
+                {{ isSavingSubject() ? 'Saving...' : 'Save' }}
+              </button>
+              <button type="button" [disabled]="isSavingSubject()" (click)="cancelEditSubject()">
+                Cancel
+              </button>
             </div>
           } @else {
             <div class="subject-display-row">
@@ -254,6 +259,7 @@
       </div>
 
       <div class="support-composer">
+        <app-activity-bar [active]="isComposerWorking()" label="Sending reply..."></app-activity-bar>
         <div class="composer-label">Add another remark</div>
 
         @if (t.status === SupportThreadStatus.Completed) {
@@ -298,20 +304,20 @@
         }
 
         <div class="form-actions">
-          @if (isUploading()) {
-            <app-spinner>Uploading attachment...</app-spinner>
-          } @else {
-            <label class="button outlined-button file-upload-trigger">
-              <app-icon name="upload_file" width="18px" height="18px"></app-icon>
-              <span>Attach Screenshot / PDF</span>
-              <input
-                type="file"
-                accept="image/png,image/jpeg,image/webp,image/gif,application/pdf"
-                multiple
-                (change)="onReplyFileSelected($event)"
-              />
-            </label>
-          }
+          <label
+            class="button outlined-button file-upload-trigger"
+            [class.disabled]="isUploading()"
+          >
+            <app-icon name="upload_file" width="18px" height="18px"></app-icon>
+            <span>{{ isUploading() ? 'Uploading...' : 'Attach Screenshot / PDF' }}</span>
+            <input
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif,application/pdf"
+              multiple
+              [disabled]="isUploading()"
+              (change)="onReplyFileSelected($event)"
+            />
+          </label>
           <button
             type="button"
             class="primary-button"

@@ -19,6 +19,7 @@ import { RoutingService } from '../../routing.service';
 import { AppPathPatterns, Views } from '../../app.config';
 import { IconComponent } from '../../icons/icon.component';
 import { SpinnerComponent } from '../../spinner/spinner.component';
+import { ActivityBarComponent } from '../../activity-bar/activity-bar.component';
 import { MemberSelectorComponent } from '../../member-selector/member-selector';
 import { MarkdownEditor, MarkdownFeature } from '../../markdown-editor/markdown-editor';
 import { MarkdownViewer } from '../../markdown-editor/markdown-viewer';
@@ -67,6 +68,7 @@ export type SupportTimelineItem =
     FormsModule,
     IconComponent,
     SpinnerComponent,
+    ActivityBarComponent,
     MemberSelectorComponent,
     MarkdownEditor,
     MarkdownViewer,
@@ -133,6 +135,24 @@ export class AdminSupportThreadComponent {
   readonly sendEmailCopy = signal(true);
   readonly pendingAttachments = signal<SupportAttachment[]>([]);
   readonly isUploading = signal(false);
+
+  readonly hasSendingMessages = computed(() =>
+    this.pendingMessages().some((p) => p.state === 'sending'),
+  );
+  readonly isActionInProgress = computed(
+    () =>
+      this.isBusy() ||
+      this.isUploading() ||
+      this.isSavingSubject() ||
+      this.savingEditMessageId() !== null ||
+      this.hasSendingMessages(),
+  );
+  readonly isComposerWorking = computed(
+    () =>
+      (this.composerMode() === 'note' && this.isBusy()) ||
+      this.isUploading() ||
+      this.hasSendingMessages(),
+  );
 
   // Handoff & inline Member Context panel state
   readonly showHandoffPanel = signal(false);

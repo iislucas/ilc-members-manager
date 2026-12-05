@@ -19,6 +19,7 @@ import { RoutingService } from '../../routing.service';
 import { AppPathPatterns, Views } from '../../app.config';
 import { IconComponent } from '../../icons/icon.component';
 import { SpinnerComponent } from '../../spinner/spinner.component';
+import { ActivityBarComponent } from '../../activity-bar/activity-bar.component';
 import { MarkdownEditor, MarkdownFeature } from '../../markdown-editor/markdown-editor';
 import { PasswordSetupComponent } from '../../inline-auth/password-setup.component';
 import {
@@ -56,6 +57,7 @@ export type MemberSupportTab = 'new' | 'past';
     FormsModule,
     IconComponent,
     SpinnerComponent,
+    ActivityBarComponent,
     MarkdownEditor,
     PasswordSetupComponent,
     SupportMessageCardComponent,
@@ -144,6 +146,21 @@ export class MemberSupportComponent {
   readonly isUploading = signal(false);
   readonly errorMessage = signal('');
   readonly successMessage = signal('');
+
+  readonly hasSendingMessages = computed(() =>
+    this.pendingMessages().some((p) => p.state === 'sending'),
+  );
+  readonly isActionInProgress = computed(
+    () =>
+      this.isSubmitting() ||
+      this.isUploading() ||
+      this.isSavingSubject() ||
+      this.savingEditMessageId() !== null ||
+      this.hasSendingMessages(),
+  );
+  readonly isComposerWorking = computed(
+    () => this.isUploading() || this.hasSendingMessages(),
+  );
 
   readonly guestEmailValid = computed(() => EMAIL_RE.test(this.guestEmail().trim()));
   readonly canSubmitGuest = computed(
