@@ -126,6 +126,7 @@
 
   @if (isEditing()) {
     <div class="inline-edit-box">
+      <app-activity-bar [active]="isSavingEdit()" label="Saving message edit..."></app-activity-bar>
       <div class="markdown-editor-slot">
         @for (k of [editSessionKey()]; track k) {
           <app-markdown-editor
@@ -147,18 +148,14 @@
         </span>
         <div class="inline-edit-buttons">
           <button type="button" [disabled]="isSavingEdit()" (click)="cancelEdit()">Cancel</button>
-          @if (isSavingEdit()) {
-            <app-spinner>Saving...</app-spinner>
-          } @else {
-            <button
-              type="button"
-              class="primary-button"
-              [disabled]="!canSaveEdit()"
-              (click)="submitEdit()"
-            >
-              Save
-            </button>
-          }
+          <button
+            type="button"
+            class="primary-button"
+            [disabled]="!canSaveEdit()"
+            (click)="submitEdit()"
+          >
+            {{ isSavingEdit() ? 'Saving...' : 'Save' }}
+          </button>
         </div>
       </div>
     </div>

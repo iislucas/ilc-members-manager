@@ -13,7 +13,7 @@ import {
 } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { IconComponent } from '../../icons/icon.component';
-import { SpinnerComponent } from '../../spinner/spinner.component';
+import { ActivityBarComponent } from '../../activity-bar/activity-bar.component';
 import { MarkdownEditor, MarkdownFeature } from '../../markdown-editor/markdown-editor';
 import { MarkdownViewer } from '../../markdown-editor/markdown-viewer';
 import {
@@ -32,7 +32,7 @@ export interface SupportMessageEditSubmit {
 @Component({
   selector: 'app-support-message-card',
   standalone: true,
-  imports: [CommonModule, IconComponent, SpinnerComponent, MarkdownEditor, MarkdownViewer],
+  imports: [CommonModule, IconComponent, ActivityBarComponent, MarkdownEditor, MarkdownViewer],
   templateUrl: './support-message-card.html',
   styleUrl: './support-message-card.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

@@ -1,4 +1,10 @@
 <div class="support-thread-page">
+  <app-activity-bar
+    [active]="isActionInProgress()"
+    [sticky]="true"
+    label="Updating support conversation..."
+  ></app-activity-bar>
+
   @if (isLoading()) {
     <app-spinner>Loading conversation...</app-spinner>
   } @else if (!thread()) {
@@ -34,27 +40,34 @@
               maxlength="200"
               placeholder="Admin subject (leave blank to use user's subject)"
               aria-label="Admin thread subject"
+              [disabled]="isSavingSubject()"
               [ngModel]="subjectDraft()"
               (ngModelChange)="subjectDraft.set($event)"
               (keydown.enter)="saveSubject()"
               (keydown.escape)="cancelEditSubject()"
             />
-            @if (isSavingSubject()) {
-              <app-spinner>Saving...</app-spinner>
-            } @else {
-              <button type="button" class="primary-button" (click)="saveSubject()">Save</button>
-              @if (t.adminThreadSubject) {
-                <button
-                  type="button"
-                  class="subtle-button"
-                  title="Clear custom admin subject and fall back to user's subject"
-                  (click)="saveSubject(true)"
-                >
-                  Reset
-                </button>
-              }
-              <button type="button" (click)="cancelEditSubject()">Cancel</button>
+            <button
+              type="button"
+              class="primary-button"
+              [disabled]="isSavingSubject()"
+              (click)="saveSubject()"
+            >
+              {{ isSavingSubject() ? 'Saving...' : 'Save' }}
+            </button>
+            @if (t.adminThreadSubject) {
+              <button
+                type="button"
+                class="subtle-button"
+                title="Clear custom admin subject and fall back to user's subject"
+                [disabled]="isSavingSubject()"
+                (click)="saveSubject(true)"
+              >
+                Reset
+              </button>
             }
+            <button type="button" [disabled]="isSavingSubject()" (click)="cancelEditSubject()">
+              Cancel
+            </button>
           </div>
           @if (t.requesterSpecifiedSubject) {
             <div class="thread-alt-subject">User subject: {{ t.requesterSpecifiedSubject }}</div>
@@ -400,6 +413,11 @@
 
       <!-- Dual-mode Composer aligned and bordered like "us" messages above -->
       <div class="support-composer" [class.is-note]="composerMode() === 'note'">
+        <app-activity-bar
+          [active]="isComposerWorking()"
+          [label]="composerMode() === 'note' ? 'Saving internal note...' : 'Sending reply...'"
+        ></app-activity-bar>
+
         <div class="pill-tabs" role="tablist" aria-label="Composer mode">
           <button
             type="button"
@@ -463,20 +481,20 @@
         <div class="form-actions">
           @if (composerMode() === 'reply') {
             <div class="composer-options">
-              @if (isUploading()) {
-                <app-spinner>Uploading...</app-spinner>
-              } @else {
-                <label class="button outlined-button file-upload-trigger">
-                  <app-icon name="upload_file" width="18px" height="18px"></app-icon>
-                  <span>Attach Image/PDF</span>
-                  <input
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp,image/gif,application/pdf"
-                    multiple
-                    (change)="onFileSelected($event)"
-                  />
-                </label>
-              }
+              <label
+                class="button outlined-button file-upload-trigger"
+                [class.disabled]="isUploading()"
+              >
+                <app-icon name="upload_file" width="18px" height="18px"></app-icon>
+                <span>{{ isUploading() ? 'Uploading...' : 'Attach Image/PDF' }}</span>
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/gif,application/pdf"
+                  multiple
+                  [disabled]="isUploading()"
+                  (change)="onFileSelected($event)"
+                />
+              </label>
               <label class="email-toggle">
                 <input
                   type="checkbox"
@@ -490,18 +508,18 @@
             <div></div>
           }
 
-          @if (composerMode() === 'note' && isBusy()) {
-            <app-spinner>Saving note...</app-spinner>
-          } @else {
-            <button
-              type="button"
-              [class]="composerMode() === 'note' ? 'admin-button' : 'primary-button'"
-              [disabled]="isUploading() || !draftText().trim()"
-              (click)="submitComposer()"
-            >
-              {{ composerMode() === 'note' ? 'Add Internal Note' : 'Send Reply' }}
-            </button>
-          }
+          <button
+            type="button"
+            [class]="composerMode() === 'note' ? 'admin-button' : 'primary-button'"
+            [disabled]="isUploading() || (composerMode() === 'note' && isBusy()) || !draftText().trim()"
+            (click)="submitComposer()"
+          >
+            @if (composerMode() === 'note') {
+              {{ isBusy() ? 'Saving note...' : 'Add Internal Note' }}
+            } @else {
+              Send Reply
+            }
+          </button>
         </div>
       </div>
     </div>

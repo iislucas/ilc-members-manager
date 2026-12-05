@@ -16,6 +16,7 @@ import { RoutingService } from '../../routing.service';
 import { AppPathPatterns, Views } from '../../app.config';
 import { IconComponent } from '../../icons/icon.component';
 import { SpinnerComponent } from '../../spinner/spinner.component';
+import { ActivityBarComponent } from '../../activity-bar/activity-bar.component';
 import {
   FEATURE_ROLLOUT_STAGE_LABELS,
 } from '../../../../functions/src/data-model/feature-flags';
@@ -33,7 +34,7 @@ export type SupportInboxTab = 'unassigned' | 'mine' | 'all' | 'completed' | 'arc
 @Component({
   selector: 'app-admin-support-inbox',
   standalone: true,
-  imports: [CommonModule, FormsModule, IconComponent, SpinnerComponent],
+  imports: [CommonModule, FormsModule, IconComponent, SpinnerComponent, ActivityBarComponent],
   templateUrl: './admin-support-inbox.html',
   styleUrl: './admin-support-inbox.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
