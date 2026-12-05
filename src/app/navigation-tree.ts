@@ -71,6 +71,7 @@ export class NavigationTreeService {
   public loadedVideoTitle = signal<string | null>(null);
   public loadedRegistrationTitle = signal<string | null>(null);
   public loadedSupportTitle = signal<string | null>(null);
+  public loadedCheckInTitle = signal<string | null>(null);
 
   /** The matched route, with the two "index" routes mapped to what they render. */
   public currentView = computed(() => {
@@ -97,6 +98,16 @@ export class NavigationTreeService {
       if (view !== Views.EventRegistrationView) this.loadedRegistrationTitle.set(null);
       if (view !== Views.MySupportThread && view !== Views.AdminSupportThread) {
         this.loadedSupportTitle.set(null);
+      }
+      if (
+        view !== Views.SchoolCalendarCheckIn &&
+        view !== Views.InstructorCalendarCheckIn &&
+        view !== Views.SchoolClassCheckIn &&
+        view !== Views.InstructorClassCheckIn &&
+        view !== Views.SchoolAttendance &&
+        view !== Views.InstructorAttendance
+      ) {
+        this.loadedCheckInTitle.set(null);
       }
     });
   }
@@ -204,7 +215,11 @@ export class NavigationTreeService {
     const rollout =
       view === Views.MySupport || view === Views.AdminSupportInbox
         ? this.featureFlags?.supportChatRollout() ?? null
-        : null;
+        : view === Views.ClassCheckIn ||
+            view === Views.SchoolAttendance ||
+            view === Views.InstructorAttendance
+          ? this.featureFlags?.classCheckInRollout() ?? null
+          : null;
     return [
       appRoot,
       ...this.ancestors(),
@@ -262,6 +277,13 @@ export class NavigationTreeService {
     }
     // Practice
     if (
+      view === Views.ClassCheckIn ||
+      view === Views.SchoolCalendarCheckIn ||
+      view === Views.InstructorCalendarCheckIn ||
+      view === Views.SchoolClassCheckIn ||
+      view === Views.InstructorClassCheckIn ||
+      view === Views.SchoolAttendance ||
+      view === Views.InstructorAttendance ||
       view === Views.EventsCalendar ||
       view === Views.EventView ||
       view === Views.EventEdit ||
@@ -531,6 +553,66 @@ export class NavigationTreeService {
             ...this.node(Views.AdminSupportInbox, 'Support Inbox'),
             ...(rollout ? { badgeIcon: rollout.icon, badgeTitle: rollout.label } : {}),
           },
+        ];
+      }
+      case Views.SchoolCalendarCheckIn:
+      case Views.InstructorCalendarCheckIn: {
+        const rollout = this.featureFlags?.classCheckInRollout() ?? null;
+        return [
+          {
+            ...this.node(Views.ClassCheckIn, 'Class Check-In'),
+            ...(rollout ? { badgeIcon: rollout.icon, badgeTitle: rollout.label } : {}),
+          },
+        ];
+      }
+      case Views.SchoolClassCheckIn: {
+        const schoolId = this.routing.signals[Views.SchoolClassCheckIn].pathVars.schoolId();
+        const school = this.dataService.schools.get(schoolId);
+        const rollout = this.featureFlags?.classCheckInRollout() ?? null;
+        return [
+          {
+            ...this.node(Views.ClassCheckIn, 'Class Check-In'),
+            ...(rollout ? { badgeIcon: rollout.icon, badgeTitle: rollout.label } : {}),
+          },
+          this.node(
+            Views.SchoolCalendarCheckIn,
+            school?.schoolName || schoolId,
+            { schoolId },
+          ),
+        ];
+      }
+      case Views.InstructorClassCheckIn: {
+        const instructorId =
+          this.routing.signals[Views.InstructorClassCheckIn].pathVars.instructorId();
+        const inst = this.findInstructors.instructors.get(instructorId);
+        const rollout = this.featureFlags?.classCheckInRollout() ?? null;
+        return [
+          {
+            ...this.node(Views.ClassCheckIn, 'Class Check-In'),
+            ...(rollout ? { badgeIcon: rollout.icon, badgeTitle: rollout.label } : {}),
+          },
+          this.node(
+            Views.InstructorCalendarCheckIn,
+            inst?.name || instructorId,
+            { instructorId },
+          ),
+        ];
+      }
+      case Views.SchoolAttendance: {
+        const schoolId = this.routing.signals[Views.SchoolAttendance].pathVars.schoolId();
+        const school = this.dataService.schools.get(schoolId);
+        return [
+          this.node(Views.FindSchool, 'Schools'),
+          this.node(Views.SchoolView, school?.schoolName || schoolId, { schoolId }),
+        ];
+      }
+      case Views.InstructorAttendance: {
+        const instructorId =
+          this.routing.signals[Views.InstructorAttendance].pathVars.instructorId();
+        const inst = this.findInstructors.instructors.get(instructorId);
+        return [
+          this.node(Views.FindAnInstructor, 'Instructors'),
+          this.node(Views.InstructorView, inst?.name || instructorId, { instructorId }),
         ];
       }
       case Views.MembersAreaPost: {
@@ -1020,6 +1102,28 @@ export class NavigationTreeService {
         return 'Support Inbox';
       case Views.AdminSupportThread:
         return this.loadedSupportTitle() || 'Support Conversation';
+      case Views.ClassCheckIn:
+        return 'Class Check-In';
+      case Views.SchoolCalendarCheckIn: {
+        if (this.loadedCheckInTitle()) return this.loadedCheckInTitle()!;
+        const schoolId =
+          this.routing.signals[Views.SchoolCalendarCheckIn].pathVars.schoolId();
+        const school = schoolId ? this.dataService.schools.get(schoolId) : undefined;
+        return school ? `${school.schoolName} Check-In` : 'School Class Check-In';
+      }
+      case Views.InstructorCalendarCheckIn: {
+        if (this.loadedCheckInTitle()) return this.loadedCheckInTitle()!;
+        const instId =
+          this.routing.signals[Views.InstructorCalendarCheckIn].pathVars.instructorId();
+        const inst = instId ? this.findInstructors.instructors.get(instId) : undefined;
+        return inst ? `${inst.name} Check-In` : 'Instructor Class Check-In';
+      }
+      case Views.SchoolClassCheckIn:
+      case Views.InstructorClassCheckIn:
+        return this.loadedCheckInTitle() || 'Class Check-In';
+      case Views.SchoolAttendance:
+      case Views.InstructorAttendance:
+        return this.loadedCheckInTitle() || 'Attendance & QR Codes';
       case Views.NewMember:
         return 'New Member';
       case Views.MyStudentView: {

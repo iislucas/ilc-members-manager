@@ -228,6 +228,21 @@ service cloud.firestore {
         allow read: if isRegistrationOwner() || isAdmin();
         allow write: if isAdmin();
       }
+
+      // Member class check-in preferences (favorite calendars and geolocation setting)
+      match /checkInPreferences/{prefId} {
+        function isCheckInPrefOwner() {
+          return hasAuthEmail() &&
+                 ((isAuthEmailIn(get(/databases/$(database)/documents/members/$(memberDocId)).data.emails)) ||
+                  (memberDocId in getUserMemberDocIds()));
+        }
+        allow read: if isCheckInPrefOwner() || isAdmin();
+        allow create, update: if isAdmin() || (
+          isCheckInPrefOwner() &&
+          request.resource.data.lastUpdated == request.time
+        );
+        allow delete: if isCheckInPrefOwner() || isAdmin();
+      }
     }
 
     // Collection group query support for /uploads
@@ -600,6 +615,45 @@ service cloud.firestore {
         allow read: if isAdmin();
         allow write: if false;
       }
+    }
+
+    // Indexed class calendar occurrences (time + venue coordinates for nearby check-in).
+    // Publicly readable because class schedules come from public school/instructor calendars.
+    // All writes are performed by Cloud Functions via the Admin SDK.
+    match /class_index/{entryId} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    // Server-only geocode cache used by the class index sync function.
+    match /class_geocode_cache/{cacheId} {
+      allow read, write: if false;
+    }
+
+    // Recorded class attendance check-ins.
+    // All mutations go through validated Callable Cloud Functions (class-attendance-actions.ts).
+    // Readable by admins, the checked-in student, school owners/managers for their school's
+    // calendar, and instructors for their own instructor calendar.
+    match /class_checkins/{checkInId} {
+      function isCheckInStudent() {
+        return hasAuthEmail() && (
+          (resource.data.get('memberDocId', '') != '' &&
+           resource.data.get('memberDocId', '') in getUserMemberDocIds()) ||
+          resource.data.get('memberEmail', '') == authEmailLower()
+        );
+      }
+      function isCheckInCalendarOwner() {
+        return hasAuthEmail() && (
+          (resource.data.get('ownerType', '') == 'school' &&
+           resource.data.get('ownerDocId', '') != '' &&
+           resource.data.get('ownerDocId', '') in getUserSchoolDocIds()) ||
+          (resource.data.get('ownerType', '') == 'instructor' &&
+           resource.data.get('ownerDocId', '') != '' &&
+           resource.data.get('ownerDocId', '') in getUserMemberDocIds())
+        );
+      }
+      allow read: if isAdmin() || isCheckInStudent() || isCheckInCalendarOwner();
+      allow write: if false;
     }
   }
 }

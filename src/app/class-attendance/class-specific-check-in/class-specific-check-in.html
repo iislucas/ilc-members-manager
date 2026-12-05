@@ -1,0 +1,193 @@
+<div class="class-specific-checkin-page">
+  @if (!featureFlags.classCheckInEnabled()) {
+    <div class="note-box">
+      <div class="banner-header">
+        <app-icon name="how_to_reg" width="24px" height="24px"></app-icon>
+        <div>
+          <h3>Class Check-In (Early Access)</h3>
+          <p>
+            Class check-in is currently in early access. Sign in with an enrolled account to check in.
+          </p>
+        </div>
+      </div>
+      @if (!isSignedIn()) {
+        <div class="checkin-actions">
+          <a class="button primary-button" [href]="loginHref()">Sign In to Portal</a>
+        </div>
+      }
+    </div>
+  } @else if (loading()) {
+    <app-spinner>Loading class details...</app-spinner>
+  } @else if (loadError(); as err) {
+    <div class="error-container" role="alert">
+      <span class="error-message">{{ err }}</span>
+    </div>
+    @if (ownerMeta(); as owner) {
+      <div class="checkin-actions">
+        <a
+          class="subtle-button"
+          [href]="attendanceService.calendarCheckInPath(owner.ownerType, owner.ownerId)"
+        >
+          View all classes for {{ owner.ownerName }}
+        </a>
+      </div>
+    }
+  } @else if (classEntry(); as entry) {
+    <div class="class-detail-header">
+      <div class="class-badges-row">
+        @if (timeStatus(); as ts) {
+          <span
+            class="tag-chip"
+            [class.live-badge]="
+              ts.proximity === ClassTimeProximity.HappeningNow ||
+              ts.proximity === ClassTimeProximity.StartingSoon
+            "
+          >
+            {{ ts.label }}
+          </span>
+        }
+        <span class="identifier-chip">{{ entry.ownerName }}</span>
+      </div>
+
+      <h2>{{ entry.summary }}</h2>
+
+      <div class="class-meta-list">
+        <div class="meta-item">
+          <app-icon name="schedule" width="18px" height="18px"></app-icon>
+          <span>
+            {{ entry.startTime | date: 'fullDate' }} ·
+            {{ entry.startTime | date: 'shortTime' }}
+            @if (entry.endTime) {
+              – {{ entry.endTime | date: 'shortTime' }}
+            }
+          </span>
+        </div>
+
+        @if (entry.location) {
+          <div class="meta-item">
+            <app-icon name="location_on" width="18px" height="18px"></app-icon>
+            <a
+              [href]="googleMapsUrl(entry.location)"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {{ entry.location }}
+            </a>
+          </div>
+        }
+      </div>
+
+      @if (entry.description) {
+        <p class="class-description">{{ entry.description }}</p>
+      }
+    </div>
+
+    @if (actionError(); as err) {
+      <div class="error-container" role="alert">
+        <span class="error-message">{{ err }}</span>
+        <button
+          type="button"
+          class="icon-only-button"
+          (click)="actionError.set(null)"
+          aria-label="Dismiss error"
+        >
+          <app-icon name="close"></app-icon>
+        </button>
+      </div>
+    }
+
+    @if (!isSignedIn()) {
+      <section class="auth-checkin-section">
+        <h3>Sign in to check in to this class</h3>
+        <app-inline-auth [showNoMemberOption]="true"></app-inline-auth>
+      </section>
+    } @else {
+      @if (memberProfiles().length > 1) {
+        <div class="profile-picker-row">
+          <label for="checkin-member-select">Checking in as:</label>
+          <select
+            id="checkin-member-select"
+            [ngModel]="effectiveMemberDocId()"
+            (ngModelChange)="selectedMemberDocId.set($event)"
+          >
+            @for (profile of memberProfiles(); track profile.docId) {
+              <option [value]="profile.docId">
+                ({{ profile.memberId || 'Guest' }}) {{ profile.name }}
+              </option>
+            }
+          </select>
+        </div>
+      }
+
+      @if (activeCheckIn(); as ci) {
+        <div class="note-box checked-in-banner" role="status">
+          <div class="banner-header">
+            <app-icon name="check_circle" width="28px" height="28px"></app-icon>
+            <div>
+              <h3>You're checked in!</h3>
+              <p>
+                Recorded for <strong>{{ ci.memberName }}</strong>
+                @if (ci.memberId) {
+                  <span class="identifier-chip">{{ ci.memberId }}</span>
+                }
+                at {{ ci.checkedInAt | date: 'shortTime' }}.
+              </p>
+            </div>
+          </div>
+          <div class="checkin-actions">
+            @if (submitting()) {
+              <app-spinner>Updating...</app-spinner>
+            } @else {
+              <button type="button" class="delete-button" (click)="undoCheckIn()">
+                Cancel Check-In
+              </button>
+            }
+          </div>
+        </div>
+      } @else {
+        <div class="checkin-cta-block">
+          @if (submitting()) {
+            <app-spinner>Recording your check-in...</app-spinner>
+          } @else {
+            <button
+              type="button"
+              class="primary-button checkin-cta-btn"
+              (click)="performCheckIn()"
+            >
+              <app-icon name="how_to_reg" width="20px" height="20px"></app-icon>
+              <span>Check In to This Class</span>
+            </button>
+          }
+        </div>
+      }
+    }
+
+    @if (ownerMeta(); as owner) {
+      <div class="secondary-links-row">
+        <a
+          class="subtle-button"
+          [href]="attendanceService.calendarCheckInPath(owner.ownerType, owner.ownerId)"
+        >
+          <app-icon name="calendar_today" width="16px" height="16px"></app-icon>
+          <span>All {{ owner.ownerName }} Classes</span>
+        </a>
+
+        <button type="button" (click)="toggleFavorite()">
+          <app-icon
+            [name]="isFavorited() ? 'star' : 'star_border'"
+            width="16px"
+            height="16px"
+          ></app-icon>
+          <span>{{ isFavorited() ? 'Favorited' : 'Save Calendar to Favorites' }}</span>
+        </button>
+
+        @if (canManageAttendance()) {
+          <a class="subtle-button" [href]="rosterHref()">
+            <app-icon name="group" width="16px" height="16px"></app-icon>
+            <span>Class Roster &amp; QR</span>
+          </a>
+        }
+      </div>
+    }
+  }
+</div>

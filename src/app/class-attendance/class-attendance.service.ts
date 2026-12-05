@@ -1,0 +1,542 @@
+/* class-attendance.service.ts
+ *
+ * Central Angular service for class check-in and attendance management:
+ *   - Student favorite calendars & geolocation preferences (Firestore + localStorage cache)
+ *   - Querying `/class_index` for nearby/current classes
+ *   - Loading live calendar occurrences via ClassCalendarService
+ *   - Recording & cancelling check-ins via server-validated Cloud Functions
+ *   - Loading attendance rosters for school owners, instructors, and admins
+ */
+
+import { computed, effect, inject, Injectable, OnDestroy, signal } from '@angular/core';
+import {
+  collection,
+  doc,
+  Firestore,
+  getDoc,
+  getDocs,
+  getFirestore,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  serverTimestamp,
+  setDoc,
+  Unsubscribe,
+  where,
+} from 'firebase/firestore';
+import { getFunctions, httpsCallable } from 'firebase/functions';
+import { FirebaseStateService } from '../firebase-state.service';
+import { ClassCalendarService } from '../class-calendar.service';
+import { FirestoreCollection, FirestoreSubcollection } from '../../../functions/src/data-model/collections';
+import {
+  buildClassIndexDocId,
+  buildFavoriteKey,
+  CancelClassCheckInRequest,
+  CancelClassCheckInResponse,
+  CHECK_IN_PREFERENCES_DOC_ID,
+  CheckInFavorite,
+  CheckInPreferences,
+  CheckInToClassRequest,
+  CheckInToClassResponse,
+  ClassCalendarOwnerType,
+  ClassCheckIn,
+  ClassCheckInStatus,
+  ClassIndexEntry,
+  firestoreDocToCheckInPreferences,
+  firestoreDocToClassCheckIn,
+  firestoreDocToClassIndexEntry,
+  GeoCoordinates,
+  googleEventToClassIndexEntry,
+  initCheckInPreferences,
+  ManualCheckInStudentRequest,
+  ManualCheckInStudentResponse,
+  SyncClassCalendarIndexRequest,
+  SyncClassCalendarIndexResponse,
+} from '../../../functions/src/data-model/class-attendance';
+
+export enum GeolocationStatus {
+  Idle = 'idle',
+  Requesting = 'requesting',
+  Granted = 'granted',
+  Denied = 'denied',
+  Unavailable = 'unavailable',
+}
+
+export interface CalendarOwnerMetadata {
+  ownerType: ClassCalendarOwnerType;
+  ownerId: string;
+  ownerDocId: string;
+  ownerName: string;
+  calendarId: string;
+  defaultLocation: string;
+  city: string;
+  country: string;
+}
+
+const LOCAL_PREFS_STORAGE_KEY = 'ilc_class_checkin_prefs_v1';
+
+@Injectable({
+  providedIn: 'root',
+})
+export class ClassAttendanceService implements OnDestroy {
+  private firebaseState = inject(FirebaseStateService);
+  private classCalendarService = inject(ClassCalendarService);
+
+  readonly preferences = signal<CheckInPreferences>(this.readLocalPreferences());
+  readonly preferencesLoaded = signal(false);
+
+  readonly myRecentCheckIns = signal<ClassCheckIn[]>([]);
+  readonly userCoords = signal<GeoCoordinates | null>(null);
+  readonly geolocationStatus = signal<GeolocationStatus>(GeolocationStatus.Idle);
+
+  readonly favoriteKeys = computed(
+    () => new Set(this.preferences().favorites.map((f) => f.key)),
+  );
+
+  // Set of active check-in docIds for the currently signed-in member(s), keyed by `${ownerType}:${ownerId}:${eventId}`.
+  readonly activeCheckInByClassKey = computed(() => {
+    const map = new Map<string, ClassCheckIn>();
+    for (const item of this.myRecentCheckIns()) {
+      if (item.status === ClassCheckInStatus.CheckedIn) {
+        map.set(this.classLookupKey(item.ownerType, item.ownerId, item.calendarEventId), item);
+      }
+    }
+    return map;
+  });
+
+  private unsubPrefs: Unsubscribe | null = null;
+  private unsubMyCheckIns: Unsubscribe | null = null;
+  private activeMemberDocId: string | null = null;
+
+  constructor() {
+    effect(() => {
+      const user = this.firebaseState.user();
+      const memberDocId = user?.member?.docId || '';
+      if (memberDocId === this.activeMemberDocId) return;
+
+      this.activeMemberDocId = memberDocId || null;
+      this.stopMemberListeners();
+
+      if (!memberDocId) {
+        this.myRecentCheckIns.set([]);
+        this.preferences.set(this.readLocalPreferences());
+        this.preferencesLoaded.set(true);
+        return;
+      }
+
+      this.startMemberListeners(memberDocId);
+    });
+  }
+
+  private get db(): Firestore | null {
+    const app = this.firebaseState.app;
+    if (!app) return null;
+    try {
+      return getFirestore(app);
+    } catch {
+      return null;
+    }
+  }
+
+  private get functions() {
+    return getFunctions(this.firebaseState.app);
+  }
+
+  ngOnDestroy(): void {
+    this.stopMemberListeners();
+  }
+
+  private stopMemberListeners(): void {
+    if (this.unsubPrefs) {
+      this.unsubPrefs();
+      this.unsubPrefs = null;
+    }
+    if (this.unsubMyCheckIns) {
+      this.unsubMyCheckIns();
+      this.unsubMyCheckIns = null;
+    }
+  }
+
+  private startMemberListeners(memberDocId: string): void {
+    const db = this.db;
+    if (!db) {
+      this.preferencesLoaded.set(true);
+      return;
+    }
+
+    const prefRef = doc(
+      db,
+      FirestoreCollection.Members,
+      memberDocId,
+      FirestoreSubcollection.CheckInPreferences,
+      CHECK_IN_PREFERENCES_DOC_ID,
+    );
+
+    this.unsubPrefs = onSnapshot(
+      prefRef,
+      (snap) => {
+        if (snap.exists()) {
+          const prefs = firestoreDocToCheckInPreferences(snap);
+          this.preferences.set(prefs);
+          this.writeLocalPreferences(prefs);
+        } else {
+          const fallback = this.readLocalPreferences();
+          this.preferences.set(fallback);
+        }
+        this.preferencesLoaded.set(true);
+      },
+      (err) => {
+        console.warn('[ClassAttendanceService] Preferences listener error:', err);
+        this.preferencesLoaded.set(true);
+      },
+    );
+
+    const checkInsQuery = query(
+      collection(db, FirestoreCollection.ClassCheckIns),
+      where('memberDocId', '==', memberDocId),
+      orderBy('classStartMs', 'desc'),
+      limit(60),
+    );
+    this.unsubMyCheckIns = onSnapshot(
+      checkInsQuery,
+      (snap) => {
+        const items = snap.docs.map((d) => firestoreDocToClassCheckIn(d));
+        this.myRecentCheckIns.set(items);
+      },
+      (err) => {
+        console.warn('[ClassAttendanceService] My check-ins listener error:', err);
+      },
+    );
+  }
+
+  private readLocalPreferences(): CheckInPreferences {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return initCheckInPreferences();
+    }
+    try {
+      const raw = window.localStorage.getItem(LOCAL_PREFS_STORAGE_KEY);
+      if (!raw) return initCheckInPreferences();
+      const parsed = JSON.parse(raw) as Partial<CheckInPreferences>;
+      return {
+        ...initCheckInPreferences(),
+        favorites: Array.isArray(parsed.favorites) ? parsed.favorites : [],
+        useGeolocation:
+          typeof parsed.useGeolocation === 'boolean' ? parsed.useGeolocation : true,
+      };
+    } catch {
+      return initCheckInPreferences();
+    }
+  }
+
+  private writeLocalPreferences(prefs: CheckInPreferences): void {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    try {
+      window.localStorage.setItem(LOCAL_PREFS_STORAGE_KEY, JSON.stringify(prefs));
+    } catch {
+      // Ignore storage quota errors in restricted browsing modes.
+    }
+  }
+
+  // Persists preferences to localStorage and (when signed in) Firestore.
+  async savePreferences(next: CheckInPreferences): Promise<void> {
+    const updated: CheckInPreferences = {
+      ...next,
+      docId: CHECK_IN_PREFERENCES_DOC_ID,
+      lastUpdated: new Date().toISOString(),
+    };
+    this.preferences.set(updated);
+    this.writeLocalPreferences(updated);
+
+    const memberDocId = this.firebaseState.user()?.member?.docId;
+    const db = this.db;
+    if (!memberDocId || !db) return;
+
+    const prefRef = doc(
+      db,
+      FirestoreCollection.Members,
+      memberDocId,
+      FirestoreSubcollection.CheckInPreferences,
+      CHECK_IN_PREFERENCES_DOC_ID,
+    );
+    await setDoc(prefRef, {
+      favorites: updated.favorites,
+      useGeolocation: updated.useGeolocation,
+      lastUpdated: serverTimestamp(),
+    });
+  }
+
+  async addFavorite(
+    item: Omit<CheckInFavorite, 'key' | 'addedAt'>,
+  ): Promise<void> {
+    const key = buildFavoriteKey(item.ownerType, item.ownerId);
+    const current = this.preferences();
+    if (current.favorites.some((f) => f.key === key)) return;
+    const favorite: CheckInFavorite = {
+      ...item,
+      key,
+      addedAt: new Date().toISOString(),
+    };
+    await this.savePreferences({
+      ...current,
+      favorites: [...current.favorites, favorite],
+    });
+  }
+
+  async removeFavorite(key: string): Promise<void> {
+    const current = this.preferences();
+    const filtered = current.favorites.filter((f) => f.key !== key);
+    if (filtered.length === current.favorites.length) return;
+    await this.savePreferences({
+      ...current,
+      favorites: filtered,
+    });
+  }
+
+  isFavorite(ownerType: ClassCalendarOwnerType, ownerId: string): boolean {
+    return this.favoriteKeys().has(buildFavoriteKey(ownerType, ownerId));
+  }
+
+  async setUseGeolocation(enabled: boolean): Promise<void> {
+    const current = this.preferences();
+    if (current.useGeolocation === enabled) return;
+    await this.savePreferences({
+      ...current,
+      useGeolocation: enabled,
+    });
+    if (!enabled) {
+      this.userCoords.set(null);
+      this.geolocationStatus.set(GeolocationStatus.Idle);
+    }
+  }
+
+  // Requests current browser coordinates (opt-in) for nearby class proposals.
+  async requestUserLocation(): Promise<GeoCoordinates | null> {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      this.geolocationStatus.set(GeolocationStatus.Unavailable);
+      return null;
+    }
+    this.geolocationStatus.set(GeolocationStatus.Requesting);
+    return new Promise<GeoCoordinates | null>((resolve) => {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          const coords: GeoCoordinates = {
+            lat: pos.coords.latitude,
+            lng: pos.coords.longitude,
+          };
+          this.userCoords.set(coords);
+          this.geolocationStatus.set(GeolocationStatus.Granted);
+          resolve(coords);
+        },
+        (err) => {
+          this.geolocationStatus.set(
+            err.code === err.PERMISSION_DENIED
+              ? GeolocationStatus.Denied
+              : GeolocationStatus.Unavailable,
+          );
+          resolve(null);
+        },
+        {
+          enableHighAccuracy: false,
+          timeout: 8000,
+          maximumAge: 120_000,
+        },
+      );
+    });
+  }
+
+  // Queries `/class_index` for classes within a time window around now.
+  async loadIndexedClassesWindow(
+    lookbackHours = 6,
+    lookaheadDays = 7,
+    nowMs: number = Date.now(),
+  ): Promise<ClassIndexEntry[]> {
+    const db = this.db;
+    if (!db) return [];
+    const minMs = nowMs - lookbackHours * 3600 * 1000;
+    const maxMs = nowMs + lookaheadDays * 24 * 3600 * 1000;
+
+    const q = query(
+      collection(db, FirestoreCollection.ClassIndex),
+      where('startMs', '>=', minMs),
+      where('startMs', '<=', maxMs),
+      orderBy('startMs', 'asc'),
+      limit(200),
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => firestoreDocToClassIndexEntry(d));
+  }
+
+  // Queries `/class_index` for a specific school or instructor calendar.
+  async loadIndexedClassesForOwner(
+    ownerType: ClassCalendarOwnerType,
+    ownerId: string,
+  ): Promise<ClassIndexEntry[]> {
+    const db = this.db;
+    if (!db) return [];
+    const q = query(
+      collection(db, FirestoreCollection.ClassIndex),
+      where('ownerType', '==', ownerType),
+      where('ownerId', '==', ownerId),
+      orderBy('startMs', 'asc'),
+      limit(60),
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => firestoreDocToClassIndexEntry(d));
+  }
+
+  // Loads classes for a specific calendar owner, preferring live Google Calendar data
+  // and falling back to `/class_index` if the live API call fails.
+  async loadLiveCalendarClasses(
+    owner: CalendarOwnerMetadata,
+    options: { lookbackHours?: number; lookaheadDays?: number; maxResults?: number } = {},
+  ): Promise<ClassIndexEntry[]> {
+    const nowMs = Date.now();
+    const lookbackHours = options.lookbackHours ?? 12;
+    const lookaheadDays = options.lookaheadDays ?? 14;
+    const maxResults = options.maxResults ?? 30;
+    const timeMin = new Date(nowMs - lookbackHours * 3600 * 1000).toISOString();
+    const timeMax = new Date(nowMs + lookaheadDays * 24 * 3600 * 1000).toISOString();
+
+    try {
+      const items = await this.classCalendarService.getEventsInRange(
+        owner.calendarId,
+        timeMin,
+        timeMax,
+        maxResults,
+      );
+      return items
+        .filter((item) => Boolean(item.id))
+        .map((item) => googleEventToClassIndexEntry(item, owner));
+    } catch (err) {
+      console.warn('[ClassAttendanceService] Live calendar fetch failed; falling back to class_index:', err);
+      return this.loadIndexedClassesForOwner(owner.ownerType, owner.ownerId);
+    }
+  }
+
+  // Resolves a single class occurrence for the class-specific check-in page.
+  async loadSingleClassOccurrence(
+    owner: CalendarOwnerMetadata,
+    calendarEventId: string,
+  ): Promise<ClassIndexEntry | null> {
+    const db = this.db;
+    if (db) {
+      const idxDocId = buildClassIndexDocId(owner.ownerType, owner.ownerId, calendarEventId);
+      const snap = await getDoc(doc(db, FirestoreCollection.ClassIndex, idxDocId));
+      if (snap.exists()) {
+        return firestoreDocToClassIndexEntry(snap);
+      }
+    }
+
+    // Search a wider live calendar window (30 days back through 90 days ahead)
+    // in case the QR code points to a newly added or slightly older/future class.
+    const live = await this.loadLiveCalendarClasses(owner, {
+      lookbackHours: 30 * 24,
+      lookaheadDays: 90,
+      maxResults: 100,
+    });
+    return live.find((entry) => entry.calendarEventId === calendarEventId) ?? null;
+  }
+
+  // Calls `checkInToClass` Cloud Function to record student attendance.
+  async checkIn(request: CheckInToClassRequest): Promise<CheckInToClassResponse> {
+    const fn = httpsCallable<CheckInToClassRequest, CheckInToClassResponse>(
+      this.functions,
+      'checkInToClass',
+    );
+    const result = await fn(request);
+    return result.data;
+  }
+
+  // Calls `cancelClassCheckIn` Cloud Function to cancel a check-in.
+  async cancelCheckIn(checkInDocId: string): Promise<CancelClassCheckInResponse> {
+    const fn = httpsCallable<CancelClassCheckInRequest, CancelClassCheckInResponse>(
+      this.functions,
+      'cancelClassCheckIn',
+    );
+    const result = await fn({ checkInDocId });
+    return result.data;
+  }
+
+  // Calls `manualCheckInStudent` Cloud Function (school manager, instructor, or admin).
+  async manualCheckIn(
+    request: ManualCheckInStudentRequest,
+  ): Promise<ManualCheckInStudentResponse> {
+    const fn = httpsCallable<ManualCheckInStudentRequest, ManualCheckInStudentResponse>(
+      this.functions,
+      'manualCheckInStudent',
+    );
+    const result = await fn(request);
+    return result.data;
+  }
+
+  // Calls `syncClassCalendarIndex` Cloud Function to refresh indexed classes on demand.
+  async syncCalendarIndex(
+    request: SyncClassCalendarIndexRequest = {},
+  ): Promise<SyncClassCalendarIndexResponse> {
+    const fn = httpsCallable<SyncClassCalendarIndexRequest, SyncClassCalendarIndexResponse>(
+      this.functions,
+      'syncClassCalendarIndex',
+    );
+    const result = await fn(request);
+    return result.data;
+  }
+
+  // Loads attendance check-ins for a school or instructor calendar (owner/manager/admin only).
+  async loadOwnerCheckIns(
+    ownerType: ClassCalendarOwnerType,
+    ownerDocId: string,
+    maxCount = 250,
+  ): Promise<ClassCheckIn[]> {
+    const db = this.db;
+    if (!db || !ownerDocId) return [];
+    const q = query(
+      collection(db, FirestoreCollection.ClassCheckIns),
+      where('ownerType', '==', ownerType),
+      where('ownerDocId', '==', ownerDocId),
+      orderBy('classStartMs', 'desc'),
+      limit(maxCount),
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => firestoreDocToClassCheckIn(d));
+  }
+
+  // Key used for O(1) lookup of whether the current user is checked into a class.
+  classLookupKey(
+    ownerType: ClassCalendarOwnerType,
+    ownerId: string,
+    calendarEventId: string,
+  ): string {
+    return `${ownerType}:${ownerId}:${calendarEventId}`;
+  }
+
+  // Canonical relative path for a calendar check-in page (target of calendar QR code).
+  calendarCheckInPath(ownerType: ClassCalendarOwnerType, ownerId: string): string {
+    return `/check-in/${ownerType}/${encodeURIComponent(ownerId)}`;
+  }
+
+  // Canonical relative path for a class-specific check-in page (target of class QR code).
+  classCheckInPath(
+    ownerType: ClassCalendarOwnerType,
+    ownerId: string,
+    calendarEventId: string,
+  ): string {
+    return `/check-in/${ownerType}/${encodeURIComponent(ownerId)}/class/${encodeURIComponent(calendarEventId)}`;
+  }
+
+  // Canonical relative path for a school or instructor attendance & QR admin page.
+  attendanceAdminPath(ownerType: ClassCalendarOwnerType, ownerId: string): string {
+    return ownerType === ClassCalendarOwnerType.School
+      ? `/schools/${encodeURIComponent(ownerId)}/attendance`
+      : `/instructors/${encodeURIComponent(ownerId)}/attendance`;
+  }
+
+  // Converts an internal path into a full absolute URL for QR codes and sharing.
+  toAbsoluteUrl(path: string): string {
+    const normalized = path.startsWith('/') ? path : `/${path}`;
+    if (typeof window !== 'undefined' && window.location?.origin) {
+      return `${window.location.origin}${normalized}`;
+    }
+    return `https://app.iliqchuan.com${normalized}`;
+  }
+}

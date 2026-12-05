@@ -82,6 +82,9 @@ Firestore collections and their TypeScript types (organized modularly in [functi
 | `/orders/{docId}` | `SheetsImportOrder \| SquareSpaceOrder \| StripeOrder` | [`data-model/orders.ts`](../../functions/src/data-model/orders.ts) | Order history & subscriptions |
 | `/acl/{email}` | `ACL` | [`data-model/system.ts`](../../functions/src/data-model/system.ts) | Permissions per login email |
 | `/system/{doc}` | `Counters`, `CacheMetadata`, etc. | [`data-model/system.ts`](../../functions/src/data-model/system.ts), [`content-cache.ts`](../../functions/src/data-model/content-cache.ts) | Counters, country codes, cache metadata |
+| `/class_index/{entryId}` | `ClassIndexEntry` | [`data-model/class-attendance.ts`](../../functions/src/data-model/class-attendance.ts) | Indexed school/instructor calendar classes for nearby check-in |
+| `/class_checkins/{checkInId}` | `ClassCheckIn` | [`data-model/class-attendance.ts`](../../functions/src/data-model/class-attendance.ts) | Student class attendance check-ins (server-written via callables) |
+| `/class_geocode_cache/{hash}` | `GeocodeCacheEntry` | [`data-model/class-attendance.ts`](../../functions/src/data-model/class-attendance.ts) | Server-only cached venue geocoding coordinates |
 
 ### Subcollections
 - `/events/{id}/registrations/{registrationId}` — `EventRegistration` (paid/in-person attendee records)
@@ -93,6 +96,7 @@ Firestore collections and their TypeScript types (organized modularly in [functi
 - `/members/{id}/notifications/{notifId}` — `MemberNotification`
 - `/members/{id}/videoGrants/{videoId}` — `VideoGrant` (individual video purchases/grants)
 - `/members/{id}/videoProgress/{videoId}` — `VideoProgress` (per-user playback positions)
+- `/members/{id}/checkInPreferences/default` — `CheckInPreferences` (favorite class calendars & geolocation preference)
 
 ### Data model conventions
 - Every type has `initXxx()` (all-defaults object) and `firestoreDocToXxx()` (merge over defaults).

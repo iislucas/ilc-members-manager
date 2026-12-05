@@ -1,0 +1,272 @@
+<div class="calendar-checkin-page">
+  @if (!featureFlags.classCheckInEnabled()) {
+    <div class="note-box">
+      <div class="banner-header">
+        <app-icon name="how_to_reg" width="24px" height="24px"></app-icon>
+        <div>
+          <h3>Class Check-In (Early Access)</h3>
+          <p>
+            Class check-in is currently in early access. Sign in with an enrolled account to check in.
+          </p>
+        </div>
+      </div>
+      @if (!isSignedIn()) {
+        <div class="checkin-bar-actions">
+          <a class="button primary-button" [href]="loginHref()">Sign In to Portal</a>
+        </div>
+      }
+    </div>
+  } @else if (ownerLoading()) {
+    <app-spinner>Loading class schedule...</app-spinner>
+  } @else if (ownerError(); as err) {
+    <div class="error-container" role="alert">
+      <span class="error-message">{{ err }}</span>
+    </div>
+  } @else if (ownerMeta(); as owner) {
+    <div class="owner-header-bar">
+      <div class="owner-info">
+        <div class="owner-title-row">
+          <h2>{{ owner.ownerName }}</h2>
+          <span class="identifier-chip">{{ owner.ownerId }}</span>
+        </div>
+        @if (owner.defaultLocation) {
+          <div class="owner-location">
+            <app-icon name="location_on" width="15px" height="15px"></app-icon>
+            <span>{{ owner.defaultLocation }}</span>
+          </div>
+        }
+      </div>
+
+      <div class="owner-actions">
+        @if (owner.calendarId) {
+          <button type="button" (click)="toggleFavorite()">
+            <app-icon
+              [name]="isFavorited() ? 'star' : 'star_border'"
+              width="16px"
+              height="16px"
+            ></app-icon>
+            <span>{{ isFavorited() ? 'Favorited' : 'Add to Favorites' }}</span>
+          </button>
+        }
+
+        @if (!pwaManifest.isStandalone()) {
+          <button type="button" (click)="installAsPwa()">
+            <app-icon name="install_mobile" width="16px" height="16px"></app-icon>
+            <span>Save as Check-In App</span>
+          </button>
+        }
+
+        @if (canManageAttendance()) {
+          <a
+            class="subtle-button"
+            [href]="attendanceService.attendanceAdminPath(owner.ownerType, owner.ownerId)"
+          >
+            <app-icon name="qr_code_2" width="16px" height="16px"></app-icon>
+            <span>QR &amp; Roster</span>
+          </a>
+        }
+      </div>
+    </div>
+
+    @if (showIosInstallTip()) {
+      <div class="note-box">
+        <div class="banner-header">
+          <app-icon name="install_mobile" width="22px" height="22px"></app-icon>
+          <div>
+            <h3>Save {{ owner.ownerName }} Check-In to Home Screen</h3>
+            @if (pwaManifest.isIosSafari()) {
+              <p>
+                Tap the <strong>Share</strong> button in Safari, then choose
+                <strong>Add to Home Screen</strong>. Launching the saved icon opens straight to this class check-in page.
+              </p>
+            } @else {
+              <p>
+                Open your browser menu and choose <strong>Install App</strong> or
+                <strong>Add to Home Screen</strong> to pin this calendar check-in page as a standalone app.
+              </p>
+            }
+          </div>
+        </div>
+      </div>
+    }
+
+    @if (!isSignedIn()) {
+      <div class="note-box signin-prompt-box">
+        <div class="banner-header">
+          <app-icon name="person" width="22px" height="22px"></app-icon>
+          <div>
+            <h3>Sign in to check in</h3>
+            <p>Sign in with your ILC portal account to record your class attendance.</p>
+          </div>
+        </div>
+        @if (showInlineSignIn()) {
+          <div class="inline-auth-wrap">
+            <app-inline-auth [showNoMemberOption]="true"></app-inline-auth>
+          </div>
+        } @else {
+          <div class="checkin-bar-actions">
+            <button type="button" class="primary-button" (click)="showInlineSignIn.set(true)">
+              Sign In Now
+            </button>
+          </div>
+        }
+      </div>
+    }
+
+    @if (actionError(); as err) {
+      <div class="error-container" role="alert">
+        <span class="error-message">{{ err }}</span>
+        <button
+          type="button"
+          class="icon-only-button"
+          (click)="actionError.set(null)"
+          aria-label="Dismiss error"
+        >
+          <app-icon name="close"></app-icon>
+        </button>
+      </div>
+    }
+
+    @if (actionSuccess(); as msg) {
+      <div class="note-box status-banner" role="status">
+        <div class="banner-header">
+          <app-icon name="check_circle" width="22px" height="22px"></app-icon>
+          <span>{{ msg }}</span>
+        </div>
+        <button
+          type="button"
+          class="icon-only-button"
+          (click)="actionSuccess.set(null)"
+          aria-label="Dismiss notice"
+        >
+          <app-icon name="close"></app-icon>
+        </button>
+      </div>
+    }
+
+    @if (!owner.calendarId) {
+      <div class="note-box">
+        <p>No class calendar has been configured for {{ owner.ownerName }} yet.</p>
+      </div>
+    } @else {
+      <div class="classes-section-header">
+        <h3>Select a Class to Check In</h3>
+        <button type="button" class="subtle-button" (click)="refreshClasses()">
+          <app-icon name="refresh" width="16px" height="16px"></app-icon>
+          <span>Refresh</span>
+        </button>
+      </div>
+
+      @if (classesLoading()) {
+        <app-spinner>Loading classes...</app-spinner>
+      } @else if (classesError(); as err) {
+        <div class="error-container">
+          <span class="error-message">{{ err }}</span>
+        </div>
+      } @else if (rankedClasses().length === 0) {
+        <div class="note-box">
+          <p>No recent or upcoming classes were found on this calendar in the next 14 days.</p>
+        </div>
+      } @else {
+        <div class="calendar-classes-list">
+          @for (proposal of rankedClasses(); track proposal.entry.calendarEventId; let first = $first) {
+            @let existing = activeCheckInFor(proposal.entry);
+            <div
+              class="class-option-row"
+              [class.class-option-featured]="
+                first ||
+                proposal.proximity === ClassTimeProximity.HappeningNow ||
+                proposal.proximity === ClassTimeProximity.StartingSoon
+              "
+            >
+              <div class="class-option-main">
+                <div class="class-option-badges">
+                  <span
+                    class="tag-chip"
+                    [class.live-badge]="
+                      proposal.proximity === ClassTimeProximity.HappeningNow ||
+                      proposal.proximity === ClassTimeProximity.StartingSoon
+                    "
+                  >
+                    {{ proposal.timeLabel }}
+                  </span>
+                  <span class="class-time-meta">
+                    {{ proposal.entry.startTime | date: 'EEE, MMM d · shortTime' }}
+                    @if (proposal.entry.endTime) {
+                      – {{ proposal.entry.endTime | date: 'shortTime' }}
+                    }
+                  </span>
+                </div>
+
+                <a
+                  class="inline-link-button class-option-title"
+                  [href]="
+                    attendanceService.classCheckInPath(
+                      proposal.entry.ownerType,
+                      proposal.entry.ownerId,
+                      proposal.entry.calendarEventId
+                    )
+                  "
+                >
+                  {{ proposal.entry.summary }}
+                </a>
+
+                @if (proposal.entry.location) {
+                  <div class="class-option-location">
+                    <app-icon name="location_on" width="14px" height="14px"></app-icon>
+                    <a
+                      [href]="googleMapsUrl(proposal.entry.location)"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      {{ proposal.entry.location }}
+                    </a>
+                  </div>
+                }
+              </div>
+
+              <div class="class-option-actions">
+                @if (existing) {
+                  <span class="level-chip checked-in-chip">
+                    <app-icon name="check_circle" width="16px" height="16px"></app-icon>
+                    Checked In
+                  </span>
+                  <button
+                    type="button"
+                    class="inline-link-button"
+                    (click)="undoCheckIn(existing.docId, proposal.entry.summary)"
+                  >
+                    Undo
+                  </button>
+                } @else if (busyEventId() === proposal.entry.calendarEventId) {
+                  <app-spinner>Checking in...</app-spinner>
+                } @else {
+                  <button
+                    type="button"
+                    class="primary-button"
+                    (click)="checkInTo(proposal.entry)"
+                  >
+                    <app-icon name="how_to_reg" width="16px" height="16px"></app-icon>
+                    <span>Check In</span>
+                  </button>
+                  <a
+                    class="subtle-button"
+                    [href]="
+                      attendanceService.classCheckInPath(
+                        proposal.entry.ownerType,
+                        proposal.entry.ownerId,
+                        proposal.entry.calendarEventId
+                      )
+                    "
+                  >
+                    Open Class
+                  </a>
+                }
+              </div>
+            </div>
+          }
+        </div>
+      }
+    }
+  }
+</div>

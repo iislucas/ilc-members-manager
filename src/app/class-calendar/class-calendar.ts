@@ -18,10 +18,12 @@ import {
 } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { ClassCalendarService, PREVIOUS_CLASSES_DAYS } from '../class-calendar.service';
+import { FeatureFlagsService } from '../feature-flags.service';
 import { IconComponent } from '../icons/icon.component';
 import {
   GoogleCalendarEventItem,
 } from '../../../functions/src/calendar.types';
+import { ClassCalendarOwnerType } from '../../../functions/src/data-model/class-attendance';
 import { SpinnerComponent } from '../spinner/spinner.component';
 
 // Represents the state of calendar entries, which can be loading,
@@ -40,6 +42,7 @@ export type CalendarEntriesState =
 })
 export class ClassCalendarComponent {
   private calendarService = inject(ClassCalendarService);
+  protected featureFlags = inject(FeatureFlagsService);
 
   readonly previousDays = PREVIOUS_CLASSES_DAYS;
 
@@ -51,6 +54,19 @@ export class ClassCalendarComponent {
 
   // True while the parent owner record (school/instructor) is still loading.
   calendarLoading = input<boolean>(false);
+
+  // Optional owner identity for linking directly to this calendar's check-in page.
+  ownerType = input<ClassCalendarOwnerType | null>(null);
+  ownerId = input<string>('');
+
+  checkInHref = computed(() => {
+    const type = this.ownerType();
+    const id = this.ownerId().trim();
+    if (!type || !id || !this.calendarId() || !this.featureFlags.classCheckInEnabled()) {
+      return '';
+    }
+    return `/check-in/${type}/${encodeURIComponent(id)}`;
+  });
 
   // The "card" styling from app.scss is used for the selected day's entries
   // in the forthcoming classes list.

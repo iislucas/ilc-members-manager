@@ -199,6 +199,11 @@ export class FeatureFlagsService implements OnDestroy {
     () => this.userCohorts().isAdmin && this.supportChatStage() !== FeatureRolloutStage.Off,
   );
 
+  readonly classCheckInStage = computed(() => this.stageFor(FeatureKey.ClassCheckIn));
+  readonly classCheckInEnabled = computed(() => this.isEnabled(FeatureKey.ClassCheckIn));
+  readonly classCheckInBadge = computed(() => getFeatureRolloutBadge(this.classCheckInStage()));
+  readonly classCheckInRollout = computed(() => this.rolloutBadgeFor(FeatureKey.ClassCheckIn));
+
   // ---------------------------------------------------------------------------
   // Admin management methods (Settings -> Features)
   // ---------------------------------------------------------------------------

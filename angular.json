@@ -30,7 +30,7 @@
               "src/privacy.html"
             ],
             "styles": ["src/styles.scss"],
-            "allowedCommonJsDependencies": ["papaparse", "fast-deep-equal", "extend"]
+            "allowedCommonJsDependencies": ["papaparse", "fast-deep-equal", "extend", "qrcode"]
           },
           "configurations": {
             "production": {

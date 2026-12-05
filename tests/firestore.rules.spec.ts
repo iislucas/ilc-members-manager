@@ -3196,6 +3196,143 @@ describe('Firestore Rules', () => {
       );
     });
   });
+
+  describe('Class Attendance & Check-In (/class_index, /class_checkins, /checkInPreferences)', () => {
+    const ADMIN_EMAIL = 'attendance-admin@example.com';
+    const SCHOOL_MGR_EMAIL = 'school-mgr@example.com';
+    const STUDENT_EMAIL = 'student-ci@example.com';
+    const OTHER_EMAIL = 'other-ci@example.com';
+
+    beforeEach(async () => {
+      await testEnv.withSecurityRulesDisabled(async (context) => {
+        const db = context.firestore();
+        await setupAdmin(db, ADMIN_EMAIL);
+
+        await db.collection('acl').doc(SCHOOL_MGR_EMAIL).set({
+          isAdmin: false,
+          memberDocIds: ['inst-doc-1'],
+          schoolDocIds: ['school-doc-1'],
+          instructorIds: ['10'],
+        });
+        await db.collection('acl').doc(STUDENT_EMAIL).set({
+          isAdmin: false,
+          memberDocIds: ['student-doc-1'],
+          schoolDocIds: [],
+          instructorIds: [],
+        });
+        await db.collection('acl').doc(OTHER_EMAIL).set({
+          isAdmin: false,
+          memberDocIds: ['other-doc-1'],
+          schoolDocIds: [],
+          instructorIds: [],
+        });
+
+        await db.collection('members').doc('student-doc-1').set({
+          memberId: 'FR101',
+          name: 'Student One',
+          emails: [STUDENT_EMAIL],
+        });
+
+        await db.collection('class_index').doc('school__SCH-1__evt-1').set({
+          ownerType: 'school',
+          ownerId: 'SCH-1',
+          ownerDocId: 'school-doc-1',
+          summary: 'Evening Class',
+          startMs: 1700000000000,
+        });
+
+        await db.collection('class_geocode_cache').doc('hash-1').set({
+          normalizedQuery: 'paris, france',
+          lat: 48.8566,
+          lng: 2.3522,
+        });
+
+        await db.collection('class_checkins').doc('school__SCH-1__evt-1__student-doc-1').set({
+          ownerType: 'school',
+          ownerId: 'SCH-1',
+          ownerDocId: 'school-doc-1',
+          memberDocId: 'student-doc-1',
+          memberEmail: STUDENT_EMAIL,
+          status: 'checked_in',
+        });
+
+        await db.collection('class_checkins').doc('instructor__10__evt-2__student-doc-1').set({
+          ownerType: 'instructor',
+          ownerId: '10',
+          ownerDocId: 'inst-doc-1',
+          memberDocId: 'student-doc-1',
+          memberEmail: STUDENT_EMAIL,
+          status: 'checked_in',
+        });
+      });
+    });
+
+    it('allows public reads of /class_index and denies all client writes', async () => {
+      const unauthDb = testEnv.unauthenticatedContext().firestore();
+      const adminDb = testEnv.authenticatedContext('a-1', { email: ADMIN_EMAIL, email_verified: true }).firestore();
+
+      await assertSucceeds(unauthDb.collection('class_index').doc('school__SCH-1__evt-1').get());
+      await assertFails(
+        adminDb.collection('class_index').doc('school__SCH-1__evt-1').set({ summary: 'Tampered' }),
+      );
+    });
+
+    it('denies all client reads and writes on /class_geocode_cache', async () => {
+      const adminDb = testEnv.authenticatedContext('a-1', { email: ADMIN_EMAIL, email_verified: true }).firestore();
+      await assertFails(adminDb.collection('class_geocode_cache').doc('hash-1').get());
+      await assertFails(adminDb.collection('class_geocode_cache').doc('hash-1').set({ lat: 0 }));
+    });
+
+    it('restricts /class_checkins reads to student, school/instructor owner, and admin, and denies all client writes', async () => {
+      const unauthDb = testEnv.unauthenticatedContext().firestore();
+      const studentDb = testEnv.authenticatedContext('s-1', { email: STUDENT_EMAIL, email_verified: true }).firestore();
+      const mgrDb = testEnv.authenticatedContext('m-1', { email: SCHOOL_MGR_EMAIL, email_verified: true }).firestore();
+      const otherDb = testEnv.authenticatedContext('o-1', { email: OTHER_EMAIL, email_verified: true }).firestore();
+      const adminDb = testEnv.authenticatedContext('a-1', { email: ADMIN_EMAIL, email_verified: true }).firestore();
+
+      // School check-in doc
+      await assertFails(unauthDb.collection('class_checkins').doc('school__SCH-1__evt-1__student-doc-1').get());
+      await assertFails(otherDb.collection('class_checkins').doc('school__SCH-1__evt-1__student-doc-1').get());
+      await assertSucceeds(studentDb.collection('class_checkins').doc('school__SCH-1__evt-1__student-doc-1').get());
+      await assertSucceeds(mgrDb.collection('class_checkins').doc('school__SCH-1__evt-1__student-doc-1').get());
+      await assertSucceeds(adminDb.collection('class_checkins').doc('school__SCH-1__evt-1__student-doc-1').get());
+
+      // Instructor check-in doc readable by that instructor
+      await assertSucceeds(mgrDb.collection('class_checkins').doc('instructor__10__evt-2__student-doc-1').get());
+      await assertFails(otherDb.collection('class_checkins').doc('instructor__10__evt-2__student-doc-1').get());
+
+      // All direct client writes denied (must go through Cloud Functions)
+      await assertFails(
+        studentDb.collection('class_checkins').doc('school__SCH-1__evt-1__student-doc-1').set({ status: 'checked_in' }),
+      );
+      await assertFails(
+        adminDb.collection('class_checkins').doc('school__SCH-1__evt-1__student-doc-1').set({ status: 'checked_in' }),
+      );
+    });
+
+    it('lets only the member owner or admin read/write /members/{id}/checkInPreferences', async () => {
+      const studentDb = testEnv.authenticatedContext('s-1', { email: STUDENT_EMAIL, email_verified: true }).firestore();
+      const otherDb = testEnv.authenticatedContext('o-1', { email: OTHER_EMAIL, email_verified: true }).firestore();
+
+      const prefPath = (db: ReturnType<typeof testEnv.unauthenticatedContext>['firestore'] extends () => infer F ? F : never) =>
+        db.collection('members').doc('student-doc-1').collection('checkInPreferences').doc('default');
+
+      // Owner write requires serverTimestamp()
+      await assertFails(
+        prefPath(studentDb).set({ favorites: [], useGeolocation: true, lastUpdated: '2026-12-05' }),
+      );
+      await assertSucceeds(
+        prefPath(studentDb).set({ favorites: [], useGeolocation: true, lastUpdated: serverTimestamp() }),
+      );
+      await assertSucceeds(prefPath(studentDb).get());
+
+      // Other users denied read and write
+      await assertFails(prefPath(otherDb).get());
+      await assertFails(
+        prefPath(otherDb).set({ favorites: [], useGeolocation: false, lastUpdated: serverTimestamp() }),
+      );
+    });
+  });
 });
 
 

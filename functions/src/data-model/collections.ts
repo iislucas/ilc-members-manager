@@ -25,6 +25,9 @@ export enum FirestoreCollection {
   Mail = 'mail',
   DeletionLogs = 'deletion_logs',
   SupportThreads = 'support_threads',
+  ClassIndex = 'class_index',
+  ClassCheckIns = 'class_checkins',
+  ClassGeocodeCache = 'class_geocode_cache',
 }
 
 export enum FirestoreSubcollection {
@@ -42,4 +45,5 @@ export enum FirestoreSubcollection {
   VideoTimeRanges = 'videoTimeRanges',
   Messages = 'messages',
   InternalNotes = 'internal_notes',
+  CheckInPreferences = 'checkInPreferences',
 }
