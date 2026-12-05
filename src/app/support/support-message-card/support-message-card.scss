@@ -1,0 +1,312 @@
+@use "../../../scss_variables" as v;
+@use "../../../styles" as *;
+
+:host {
+  display: block;
+}
+
+.support-message {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid v.$border-color-light;
+  border-radius: 6px;
+  background-color: v.$theme-bg-color;
+
+  &.from-us {
+    margin-left: 0;
+    margin-right: 2.5rem;
+    border-left: 4px solid v.$heading-accent-color;
+    background-color: v.$theme-bg-color;
+  }
+
+  &.from-them {
+    margin-left: 2.5rem;
+    margin-right: 0;
+    border-right: 4px solid v.$theme-border-color;
+    background-color: v.$separator-color;
+  }
+
+  &.is-pending {
+    opacity: 0.78;
+    border-style: dashed;
+    border-left-style: dashed;
+  }
+
+  &.is-failed {
+    border-color: v.$theme-error-border-color;
+    border-left: 4px solid v.$danger-color;
+    background-color: v.$theme-error-bg-color;
+  }
+}
+
+.message-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.message-meta-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+
+.message-meta {
+  font-size: 0.82rem;
+  color: v.$text-muted;
+}
+
+.edited-chip {
+  font-size: 0.78rem;
+  color: v.$text-muted;
+  padding: 0.1rem 0.35rem;
+  border-radius: 4px;
+  background-color: v.$theme-chip-bg-color;
+  border: 1px solid v.$theme-chip-border-color;
+
+  &:hover {
+    color: v.$heading-accent-color;
+    border-color: v.$heading-accent-color;
+  }
+}
+
+.delivery-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  font-size: 0.75rem;
+  color: v.$text-muted;
+  line-height: 1;
+
+  &.state-sending,
+  &.state-cached {
+    color: v.$text-muted;
+    font-style: italic;
+  }
+
+  &.state-sent {
+    color: v.$text-secondary;
+  }
+
+  &.state-viewed {
+    color: v.$highlight-tag-text;
+  }
+
+  &.state-failed {
+    color: v.$theme-error-text-color;
+    font-weight: 600;
+  }
+
+  .delivery-text {
+    white-space: nowrap;
+  }
+}
+
+.message-menu-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.message-menu-trigger {
+  padding: 2px;
+  color: v.$text-muted;
+
+  &:hover {
+    color: v.$text-primary;
+  }
+}
+
+.message-actions-menu {
+  @extend .menu-style;
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  min-width: 195px;
+  z-index: 1001;
+
+  button.menu-item {
+    width: 100%;
+    border: none;
+    background: transparent;
+    border-radius: 0;
+    justify-content: flex-start;
+    color: v.$text-primary;
+    font-weight: 400;
+
+    &:hover {
+      background-color: v.$menu-item-hover-color;
+    }
+  }
+}
+
+.menu-info-foot {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.45rem 0.75rem;
+  border-top: 1px solid v.$menu-sep-color;
+  font-size: 0.76rem;
+  color: v.$text-muted;
+}
+
+.message-body {
+  color: v.$text-primary;
+  line-height: 1.5;
+}
+
+.inline-edit-box {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  margin-top: 0.2rem;
+}
+
+.markdown-editor-slot {
+  min-width: 0;
+}
+
+.inline-edit-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.inline-edit-buttons {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.edit-history-panel {
+  margin-top: 0.35rem;
+  padding: 0.65rem 0.85rem;
+  border: 1px solid v.$border-color-light;
+  border-radius: 6px;
+  background-color: v.$separator-color;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.edit-history-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.edit-history-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: v.$text-secondary;
+}
+
+.edit-history-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.edit-history-entry {
+  padding: 0.5rem 0.65rem;
+  border-radius: 4px;
+  border: 1px solid v.$border-color-light;
+  background-color: v.$theme-bg-color;
+
+  &.current-version {
+    border-left: 3px solid v.$heading-accent-color;
+  }
+}
+
+.edit-history-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.8rem;
+  margin-bottom: 0.25rem;
+}
+
+.edit-history-body {
+  font-size: 0.9rem;
+  color: v.$text-secondary;
+}
+
+.attachments-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin-top: 0.35rem;
+}
+
+.attachment-image-link {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  max-width: 180px;
+  padding: 0.35rem;
+  border: 1px solid v.$border-color-light;
+  border-radius: 4px;
+  font-size: 0.8rem;
+
+  img {
+    max-width: 100%;
+    max-height: 130px;
+    object-fit: cover;
+    border-radius: 2px;
+  }
+}
+
+.failed-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  padding-top: 0.4rem;
+  border-top: 1px solid v.$theme-error-border-color;
+}
+
+.failed-note {
+  font-size: 0.82rem;
+  color: v.$theme-error-text-color;
+}
+
+.failed-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.delivery-foot {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.8rem;
+  color: v.$text-muted;
+  margin-top: 0.2rem;
+}
+
+@media (max-width: 600px) {
+  .support-message.from-us {
+    margin-right: 1rem;
+  }
+
+  .support-message.from-them {
+    margin-left: 1rem;
+  }
+}

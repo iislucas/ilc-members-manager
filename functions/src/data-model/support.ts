@@ -101,9 +101,38 @@ export interface SupportThread {
   lastUpdated?: unknown; // Firestore serverTimestamp
 }
 
+export const SUPPORT_MESSAGE_SCHEMA_VERSION = 2;
+
+export interface SupportMessageRevision {
+  /** Message body before it was replaced by a newer edit. */
+  bodyText: string;
+  /** ISO timestamp when this revision was created (original createdAt or prior editedAt). */
+  versionCreatedAt: string;
+  /** ISO timestamp when this revision was superseded by a newer edit. */
+  replacedAt: string;
+  /** Email & display name of the person who edited the message. */
+  editedByEmail: string;
+  editedByName: string;
+}
+
+export interface SupportMessageViewReceipt {
+  /** ISO timestamp when the opposite party viewed this message for >= 10 seconds. */
+  viewedAt: string;
+  /** Email of the viewer who met the 10-second viewing threshold. */
+  viewerEmail: string;
+  /** Display name of the viewer. */
+  viewerName?: string;
+}
+
+export type MessageDeliveryState = 'sending' | 'cached' | 'sent' | 'viewed' | 'failed';
+
 export interface SupportMessage {
   docId: string;
   threadId: string;
+  /** Schema version (2 = supports editHistory, viewedByRecipient, clientMessageId, serverUpdatedAt). */
+  schemaVersion: number;
+  /** Optional client-generated idempotency ID for optimistic local-to-server reconciliation. */
+  clientMessageId?: string;
   authorRole: SupportMessageAuthorRole;
   authorEmail: string;
   authorName: string;
@@ -115,6 +144,14 @@ export interface SupportMessage {
   externalMessageId?: string; // RFC 5322 Message-ID for dedupe / loop prevention
   mailQueueDocId?: string;
   createdAt: string; // ISO string
+  /** ISO timestamp of the latest tracked edit (set only when edited AFTER being viewed). */
+  editedAt?: string;
+  /** Chronological prior revisions (oldest -> newest prior to current `bodyText`). */
+  editHistory: SupportMessageRevision[];
+  /** First-viewed receipt recorded after the opposite party views the message for >= 10 seconds. */
+  viewedByRecipient?: SupportMessageViewReceipt;
+  /** Firestore serverTimestamp confirming persistence on the server. */
+  serverUpdatedAt?: unknown;
 }
 
 /**
@@ -178,6 +215,9 @@ export interface ReplyToSupportThreadRequest {
   // or member support view ('member'), allowing an admin testing their own thread
   // to send messages cleanly in either role.
   asRole?: SupportReplyRole;
+  // Optional client-generated UUID for optimistic local-to-server reconciliation
+  // and idempotent retry handling.
+  clientMessageId?: string;
 }
 
 export interface ReplyToSupportThreadResponse {
@@ -187,6 +227,33 @@ export interface ReplyToSupportThreadResponse {
   status: SupportThreadStatus;
   mailQueueDocId?: string;
   autoClaimed?: boolean;
+}
+
+export interface EditSupportMessageRequest {
+  threadId: string;
+  messageId: string;
+  bodyText: string;
+  asRole?: SupportReplyRole;
+}
+
+export interface EditSupportMessageResponse {
+  success: boolean;
+  threadId: string;
+  messageId: string;
+  /** True when the message had already been viewed and a revision was recorded in editHistory. */
+  trackedEdit: boolean;
+  editedAt?: string;
+}
+
+export interface MarkSupportMessagesViewedRequest {
+  threadId: string;
+  messageIds: string[];
+  asRole: SupportReplyRole;
+}
+
+export interface MarkSupportMessagesViewedResponse {
+  success: boolean;
+  markedCount: number;
 }
 
 export interface ClaimSupportThreadRequest {
@@ -314,6 +381,8 @@ export function firestoreDocToSupportMessage(doc: GenericFsDoc): SupportMessage 
   return {
     docId: doc.id,
     threadId: data.threadId || '',
+    schemaVersion: typeof data.schemaVersion === 'number' ? data.schemaVersion : 1,
+    clientMessageId: data.clientMessageId,
     authorRole: data.authorRole || SupportMessageAuthorRole.Member,
     authorEmail: data.authorEmail || '',
     authorName: data.authorName || '',
@@ -325,6 +394,10 @@ export function firestoreDocToSupportMessage(doc: GenericFsDoc): SupportMessage 
     externalMessageId: data.externalMessageId,
     mailQueueDocId: data.mailQueueDocId,
     createdAt: data.createdAt || '',
+    editedAt: data.editedAt,
+    editHistory: Array.isArray(data.editHistory) ? data.editHistory : [],
+    viewedByRecipient: data.viewedByRecipient,
+    serverUpdatedAt: data.serverUpdatedAt,
   };
 }
 

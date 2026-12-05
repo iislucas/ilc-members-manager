@@ -29,10 +29,14 @@ import {
   ClaimSupportThreadResponse,
   CreateSupportThreadRequest,
   CreateSupportThreadResponse,
+  EditSupportMessageRequest,
+  EditSupportMessageResponse,
   HandoffSupportThreadRequest,
   HandoffSupportThreadResponse,
   LinkSupportThreadMemberRequest,
   LinkSupportThreadMemberResponse,
+  MarkSupportMessagesViewedRequest,
+  MarkSupportMessagesViewedResponse,
   MarkSupportThreadReadRequest,
   MarkSupportThreadReadResponse,
   ReplyToSupportThreadRequest,
@@ -55,6 +59,12 @@ export interface SupportAdminOption {
   email: string;
   name: string;
   memberDocIds: string[];
+}
+
+export interface SupportMessagesSnapshotMeta {
+  fromCache: boolean;
+  hasPendingWrites: boolean;
+  docMeta: Record<string, { fromCache: boolean; hasPendingWrites: boolean }>;
 }
 
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
@@ -264,7 +274,7 @@ export class SupportService {
 
   watchMessages(
     threadId: string,
-    onData: (messages: SupportMessage[]) => void,
+    onData: (messages: SupportMessage[], meta?: SupportMessagesSnapshotMeta) => void,
     onError?: (err: Error) => void,
   ): Unsubscribe {
     const q = query(
@@ -279,7 +289,22 @@ export class SupportService {
     );
     return onSnapshot(
       q,
-      (snap) => onData(snap.docs.map((d) => firestoreDocToSupportMessage(d))),
+      { includeMetadataChanges: true },
+      (snap) => {
+        const docMeta: Record<string, { fromCache: boolean; hasPendingWrites: boolean }> = {};
+        const messages = snap.docs.map((d) => {
+          docMeta[d.id] = {
+            fromCache: d.metadata.fromCache,
+            hasPendingWrites: d.metadata.hasPendingWrites,
+          };
+          return firestoreDocToSupportMessage(d);
+        });
+        onData(messages, {
+          fromCache: snap.metadata.fromCache,
+          hasPendingWrites: snap.metadata.hasPendingWrites,
+          docMeta,
+        });
+      },
       (err) => onError?.(err),
     );
   }
@@ -354,6 +379,24 @@ export class SupportService {
     const fn = httpsCallable<ReplyToSupportThreadRequest, ReplyToSupportThreadResponse>(
       this.requireFunctions(),
       'replyToSupportThread',
+    );
+    return (await fn(req)).data;
+  }
+
+  async editMessage(req: EditSupportMessageRequest): Promise<EditSupportMessageResponse> {
+    const fn = httpsCallable<EditSupportMessageRequest, EditSupportMessageResponse>(
+      this.requireFunctions(),
+      'editSupportMessage',
+    );
+    return (await fn(req)).data;
+  }
+
+  async markMessagesViewed(
+    req: MarkSupportMessagesViewedRequest,
+  ): Promise<MarkSupportMessagesViewedResponse> {
+    const fn = httpsCallable<MarkSupportMessagesViewedRequest, MarkSupportMessagesViewedResponse>(
+      this.requireFunctions(),
+      'markSupportMessagesViewed',
     );
     return (await fn(req)).data;
   }

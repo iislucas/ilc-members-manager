@@ -22,9 +22,20 @@ import { SpinnerComponent } from '../../spinner/spinner.component';
 import { MemberSelectorComponent } from '../../member-selector/member-selector';
 import { MarkdownEditor, MarkdownFeature } from '../../markdown-editor/markdown-editor';
 import { MarkdownViewer } from '../../markdown-editor/markdown-viewer';
+import {
+  SupportMessageCardComponent,
+  SupportMessageEditSubmit,
+} from '../support-message-card/support-message-card';
+import {
+  createClientMessageId,
+  mergeDisplayedMessages,
+  PendingSupportMessage,
+} from '../support-message-utils';
 import { Member } from '../../../../functions/src/data-model/members';
 import {
+  MessageDeliveryState,
   SUPPORT_CATEGORY_LABELS,
+  SUPPORT_MESSAGE_SCHEMA_VERSION,
   SupportAttachment,
   SupportChannel,
   SupportInternalNote,
@@ -37,7 +48,13 @@ import {
 } from '../../../../functions/src/data-model/support';
 
 export type SupportTimelineItem =
-  | { kind: 'message'; createdAt: string; id: string; message: SupportMessage }
+  | {
+      kind: 'message';
+      createdAt: string;
+      id: string;
+      message: SupportMessage;
+      deliveryState: MessageDeliveryState;
+    }
   | { kind: 'internal_note'; createdAt: string; id: string; note: SupportInternalNote };
 
 @Component({
@@ -51,6 +68,7 @@ export type SupportTimelineItem =
     MemberSelectorComponent,
     MarkdownEditor,
     MarkdownViewer,
+    SupportMessageCardComponent,
   ],
   templateUrl: './admin-support-thread.html',
   styleUrl: './admin-support-thread.scss',
@@ -84,12 +102,19 @@ export class AdminSupportThreadComponent {
 
   readonly thread = signal<SupportThread | null>(null);
   readonly messages = signal<SupportMessage[]>([]);
+  readonly pendingMessages = signal<PendingSupportMessage[]>([]);
+  readonly messageDocMeta = signal<
+    Record<string, { fromCache: boolean; hasPendingWrites: boolean }>
+  >({});
   readonly internalNotes = signal<SupportInternalNote[]>([]);
   readonly admins = signal<SupportAdminOption[]>([]);
   readonly attachmentUrls = signal<Record<string, string>>({});
 
   readonly isLoading = signal(true);
+  readonly isLoadingMessages = signal(true);
+  readonly isLoadingNotes = signal(true);
   readonly isBusy = signal(false);
+  readonly savingEditMessageId = signal<string | null>(null);
   readonly errorMessage = signal('');
 
   // Composer state
@@ -129,12 +154,18 @@ export class AdminSupportThreadComponent {
   });
 
   readonly timeline = computed<SupportTimelineItem[]>(() => {
+    const displayedMsgs = mergeDisplayedMessages(
+      this.messages(),
+      this.pendingMessages(),
+      this.messageDocMeta(),
+    );
     const items: SupportTimelineItem[] = [
-      ...this.messages().map((m) => ({
+      ...displayedMsgs.map((item) => ({
         kind: 'message' as const,
-        createdAt: m.createdAt,
-        id: `m_${m.docId}`,
-        message: m,
+        createdAt: item.message.createdAt,
+        id: `m_${item.message.clientMessageId || item.message.docId}`,
+        message: item.message,
+        deliveryState: item.deliveryState,
       })),
       ...this.internalNotes().map((n) => ({
         kind: 'internal_note' as const,
@@ -147,6 +178,7 @@ export class AdminSupportThreadComponent {
   });
 
   private unsubs: Unsubscribe[] = [];
+  private inFlightViewedIds = new Set<string>();
 
   constructor() {
     const adminsUnsub = this.supportService.watchAdminsDirectory((list) => {
@@ -160,9 +192,14 @@ export class AdminSupportThreadComponent {
     effect(() => {
       const id = this.threadId();
       this.clearThreadListeners();
+      this.inFlightViewedIds.clear();
       if (!id) return;
 
       this.isLoading.set(true);
+      this.isLoadingMessages.set(true);
+      this.isLoadingNotes.set(true);
+      this.pendingMessages.set([]);
+      this.messageDocMeta.set({});
       this.errorMessage.set('');
       this.showHandoffPanel.set(false);
       this.showMemberContext.set(false);
@@ -185,13 +222,41 @@ export class AdminSupportThreadComponent {
             this.isLoading.set(false);
           },
         ),
-        this.supportService.watchMessages(id, (msgs) => {
-          this.messages.set(msgs);
-          this.resolveAttachmentUrls(msgs);
-        }),
-        this.supportService.watchInternalNotes(id, (notes) => {
-          this.internalNotes.set(notes);
-        }),
+        this.supportService.watchMessages(
+          id,
+          (msgs, meta) => {
+            this.messages.set(msgs);
+            this.isLoadingMessages.set(false);
+            if (meta?.docMeta) {
+              this.messageDocMeta.set(meta.docMeta);
+            }
+            const confirmedClientIds = new Set(
+              msgs.map((m) => m.clientMessageId).filter((cid): cid is string => Boolean(cid)),
+            );
+            if (confirmedClientIds.size > 0) {
+              this.pendingMessages.update((prev) =>
+                prev.filter(
+                  (p) =>
+                    !p.message.clientMessageId || !confirmedClientIds.has(p.message.clientMessageId),
+                ),
+              );
+            }
+            this.resolveAttachmentUrls(msgs);
+          },
+          () => {
+            this.isLoadingMessages.set(false);
+          },
+        ),
+        this.supportService.watchInternalNotes(
+          id,
+          (notes) => {
+            this.internalNotes.set(notes);
+            this.isLoadingNotes.set(false);
+          },
+          () => {
+            this.isLoadingNotes.set(false);
+          },
+        ),
       );
     });
   }
@@ -346,31 +411,150 @@ export class AdminSupportThreadComponent {
     const text = this.draftText().trim();
     if (!t || !text) return;
 
-    this.isBusy.set(true);
-    this.errorMessage.set('');
-    try {
-      if (this.composerMode() === 'note') {
+    if (this.composerMode() === 'note') {
+      this.isBusy.set(true);
+      this.errorMessage.set('');
+      try {
         await this.supportService.addInternalNote({
           threadId: t.docId,
           bodyText: text,
         });
-      } else {
-        await this.supportService.replyToThread({
-          threadId: t.docId,
-          bodyText: text,
-          attachments: this.pendingAttachments(),
-          sendEmail: this.sendEmailCopy(),
-          asRole: 'admin',
-        });
-        this.pendingAttachments.set([]);
+        this.draftText.set('');
+        this.draftResetKey.update((k) => k + 1);
+      } catch (err: unknown) {
+        this.errorMessage.set(err instanceof Error ? err.message : 'Failed to add internal note.');
+      } finally {
+        this.isBusy.set(false);
       }
-      this.draftText.set('');
-      this.draftResetKey.update((k) => k + 1);
-    } catch (err: unknown) {
-      this.errorMessage.set(err instanceof Error ? err.message : 'Failed to send message.');
-    } finally {
-      this.isBusy.set(false);
+      return;
     }
+
+    const u = this.firebaseState.user();
+    const attachments = [...this.pendingAttachments()];
+    const sendEmail = this.sendEmailCopy();
+    const clientMessageId = createClientMessageId();
+    const authorEmail = this.currentAdminEmail();
+    const authorName =
+      u?.member?.name?.trim() || u?.firebaseUser.displayName?.trim() || authorEmail || 'Admin';
+
+    const optimisticMsg: SupportMessage = {
+      docId: `pending_${clientMessageId}`,
+      threadId: t.docId,
+      schemaVersion: SUPPORT_MESSAGE_SCHEMA_VERSION,
+      clientMessageId,
+      authorRole: SupportMessageAuthorRole.Admin,
+      authorEmail,
+      authorName,
+      channel: SupportChannel.InApp,
+      bodyText: text,
+      attachments,
+      createdAt: new Date().toISOString(),
+      editHistory: [],
+    };
+
+    this.pendingMessages.update((prev) => [
+      ...prev,
+      { message: optimisticMsg, state: 'sending', attachments, sendEmail },
+    ]);
+    this.draftText.set('');
+    this.draftResetKey.update((k) => k + 1);
+    this.pendingAttachments.set([]);
+    this.errorMessage.set('');
+
+    await this.dispatchPendingReply(t.docId, clientMessageId, text, attachments, sendEmail);
+  }
+
+  async retryPendingMessage(msg: SupportMessage): Promise<void> {
+    const t = this.thread();
+    const clientMessageId = msg.clientMessageId;
+    if (!t || !clientMessageId) return;
+    const entry = this.pendingMessages().find((p) => p.message.clientMessageId === clientMessageId);
+    if (!entry) return;
+
+    this.pendingMessages.update((prev) =>
+      prev.map((p) =>
+        p.message.clientMessageId === clientMessageId ? { ...p, state: 'sending' as const } : p,
+      ),
+    );
+    this.errorMessage.set('');
+    await this.dispatchPendingReply(
+      t.docId,
+      clientMessageId,
+      entry.message.bodyText,
+      entry.attachments,
+      entry.sendEmail ?? true,
+    );
+  }
+
+  discardPendingMessage(msg: SupportMessage): void {
+    const clientMessageId = msg.clientMessageId;
+    if (!clientMessageId) return;
+    this.pendingMessages.update((prev) =>
+      prev.filter((p) => p.message.clientMessageId !== clientMessageId),
+    );
+  }
+
+  private async dispatchPendingReply(
+    threadId: string,
+    clientMessageId: string,
+    bodyText: string,
+    attachments: SupportAttachment[],
+    sendEmail: boolean,
+  ): Promise<void> {
+    try {
+      await this.supportService.replyToThread({
+        threadId,
+        bodyText,
+        attachments,
+        sendEmail,
+        asRole: 'admin',
+        clientMessageId,
+      });
+      this.pendingMessages.update((prev) =>
+        prev.filter((p) => p.message.clientMessageId !== clientMessageId),
+      );
+    } catch (err: unknown) {
+      this.pendingMessages.update((prev) =>
+        prev.map((p) =>
+          p.message.clientMessageId === clientMessageId ? { ...p, state: 'failed' as const } : p,
+        ),
+      );
+      this.errorMessage.set(err instanceof Error ? err.message : 'Failed to send reply.');
+    }
+  }
+
+  async onSaveMessageEdit(ev: SupportMessageEditSubmit): Promise<void> {
+    const t = this.thread();
+    if (!t) return;
+    this.savingEditMessageId.set(ev.messageId);
+    this.errorMessage.set('');
+    try {
+      await this.supportService.editMessage({
+        threadId: t.docId,
+        messageId: ev.messageId,
+        bodyText: ev.bodyText,
+        asRole: 'admin',
+      });
+    } catch (err: unknown) {
+      this.errorMessage.set(err instanceof Error ? err.message : 'Failed to update message.');
+    } finally {
+      this.savingEditMessageId.set(null);
+    }
+  }
+
+  onMessageViewed(messageId: string): void {
+    const t = this.thread();
+    if (!t || !messageId || this.inFlightViewedIds.has(messageId)) return;
+    this.inFlightViewedIds.add(messageId);
+    this.supportService
+      .markMessagesViewed({
+        threadId: t.docId,
+        messageIds: [messageId],
+        asRole: 'admin',
+      })
+      .catch(() => {
+        this.inFlightViewedIds.delete(messageId);
+      });
   }
 
   async onLinkMemberSelected(member: Member | null): Promise<void> {

@@ -47,14 +47,19 @@ import {
   ClaimSupportThreadResponse,
   CreateSupportThreadRequest,
   CreateSupportThreadResponse,
+  EditSupportMessageRequest,
+  EditSupportMessageResponse,
   HandoffSupportThreadRequest,
   HandoffSupportThreadResponse,
   LinkSupportThreadMemberRequest,
   LinkSupportThreadMemberResponse,
+  MarkSupportMessagesViewedRequest,
+  MarkSupportMessagesViewedResponse,
   MarkSupportThreadReadRequest,
   MarkSupportThreadReadResponse,
   ReplyToSupportThreadRequest,
   ReplyToSupportThreadResponse,
+  SUPPORT_MESSAGE_SCHEMA_VERSION,
   SupportAttachment,
   SupportCategory,
   SupportChannel,
@@ -62,6 +67,8 @@ import {
   SupportInternalNoteKind,
   SupportMessage,
   SupportMessageAuthorRole,
+  SupportMessageRevision,
+  SupportMessageViewReceipt,
   SupportThread,
   SupportThreadStatus,
   UpdateSupportThreadStatusRequest,
@@ -581,6 +588,7 @@ export async function createSupportThreadCore(
 
   const messageData: Omit<SupportMessage, 'docId'> = {
     threadId: threadRef.id,
+    schemaVersion: SUPPORT_MESSAGE_SCHEMA_VERSION,
     authorRole,
     authorEmail: requesterEmail,
     authorName: requesterName,
@@ -589,6 +597,8 @@ export async function createSupportThreadCore(
     bodyText,
     attachments,
     createdAt: nowIso,
+    editHistory: [],
+    serverUpdatedAt: admin.firestore.FieldValue.serverTimestamp(),
   };
 
   const batch = db.batch();
@@ -690,6 +700,25 @@ export async function replyToSupportThreadCore(
     actingAsAdmin = caller.isAdmin;
   }
   const attachments = sanitizeAttachments(req.attachments);
+  const clientMessageId = (req.clientMessageId || '').trim().slice(0, 100);
+  if (clientMessageId) {
+    const existingSnap = await threadRef
+      .collection(FirestoreSubcollection.Messages)
+      .where('clientMessageId', '==', clientMessageId)
+      .limit(1)
+      .get();
+    if (!existingSnap.empty) {
+      const existingDoc = existingSnap.docs[0];
+      const existingData = existingDoc.data() as Partial<SupportMessage>;
+      return {
+        success: true,
+        threadId,
+        messageId: existingDoc.id,
+        status: thread.status,
+        ...(existingData.mailQueueDocId ? { mailQueueDocId: existingData.mailQueueDocId } : {}),
+      };
+    }
+  }
   const nowIso = new Date().toISOString();
   const messageRef = threadRef.collection(FirestoreSubcollection.Messages).doc();
 
@@ -735,6 +764,8 @@ export async function replyToSupportThreadCore(
 
     const messageData: Omit<SupportMessage, 'docId'> = {
       threadId,
+      schemaVersion: SUPPORT_MESSAGE_SCHEMA_VERSION,
+      ...(clientMessageId ? { clientMessageId } : {}),
       authorRole: SupportMessageAuthorRole.Admin,
       authorEmail: callerEmail,
       authorName: adminName,
@@ -744,6 +775,8 @@ export async function replyToSupportThreadCore(
       attachments,
       ...(mailQueueDocId ? { mailQueueDocId } : {}),
       createdAt: nowIso,
+      editHistory: [],
+      serverUpdatedAt: admin.firestore.FieldValue.serverTimestamp(),
     };
 
     const batch = db.batch();
@@ -859,6 +892,8 @@ export async function replyToSupportThreadCore(
 
   const messageData: Omit<SupportMessage, 'docId'> = {
     threadId,
+    schemaVersion: SUPPORT_MESSAGE_SCHEMA_VERSION,
+    ...(clientMessageId ? { clientMessageId } : {}),
     authorRole: SupportMessageAuthorRole.Member,
     authorEmail: callerEmail,
     authorName: memberName,
@@ -867,6 +902,8 @@ export async function replyToSupportThreadCore(
     bodyText,
     attachments,
     createdAt: nowIso,
+    editHistory: [],
+    serverUpdatedAt: admin.firestore.FieldValue.serverTimestamp(),
   };
 
   const batch = db.batch();
@@ -1624,5 +1661,260 @@ export const markSupportThreadRead = onCall<
     db,
     caller,
     request.data || ({} as MarkSupportThreadReadRequest),
+  );
+});
+
+/**
+ * Edits an existing support message.
+ * - If the message has NOT yet been viewed by the opposite side (`!viewedByRecipient`),
+ *   updates `bodyText` in-place without adding an edit marker or editHistory entry.
+ * - If the message HAS been viewed for >= 10 seconds (`viewedByRecipient` set),
+ *   preserves the previous text in `editHistory` and records `editedAt`.
+ * Runs inside a Firestore transaction to prevent races with view-receipt writes.
+ */
+export async function editSupportMessageCore(
+  db: admin.firestore.Firestore,
+  caller: SupportCallerContext,
+  req: EditSupportMessageRequest,
+): Promise<EditSupportMessageResponse> {
+  const threadId = (req.threadId || '').trim();
+  const messageId = (req.messageId || '').trim();
+  const bodyText = (req.bodyText || '').trim();
+  if (!threadId || !messageId) {
+    throw new HttpsError('invalid-argument', 'threadId and messageId are required.');
+  }
+  if (bodyText.length < 1 || bodyText.length > MAX_BODY_LEN) {
+    throw new HttpsError(
+      'invalid-argument',
+      `Message must be between 1 and ${MAX_BODY_LEN} characters.`,
+    );
+  }
+
+  const callerEmail = normalizeEmail(caller.email);
+  const threadRef = db.collection(FirestoreCollection.SupportThreads).doc(threadId);
+  const messageRef = threadRef.collection(FirestoreSubcollection.Messages).doc(messageId);
+  const nowIso = new Date().toISOString();
+
+  return db.runTransaction(async (tx) => {
+    const [threadSnap, msgSnap] = await Promise.all([tx.get(threadRef), tx.get(messageRef)]);
+    if (!threadSnap.exists) {
+      throw new HttpsError('not-found', 'Support thread not found.');
+    }
+    if (!msgSnap.exists) {
+      throw new HttpsError('not-found', 'Support message not found.');
+    }
+
+    const thread = threadSnap.data() as SupportThread;
+    const msg = msgSnap.data() as SupportMessage;
+
+    const isRequester =
+      callerEmail === thread.requesterEmail ||
+      (Boolean(thread.memberDocId) && caller.memberDocIds.includes(thread.memberDocId!));
+
+    let actingAsAdmin: boolean;
+    if (req.asRole === 'member') {
+      if (!isRequester) {
+        throw new HttpsError(
+          'permission-denied',
+          'Only the thread requester can edit messages in the member role.',
+        );
+      }
+      actingAsAdmin = false;
+    } else if (req.asRole === 'admin') {
+      if (!caller.isAdmin) {
+        throw new HttpsError(
+          'permission-denied',
+          'Admin privileges are required to edit messages as an administrator.',
+        );
+      }
+      actingAsAdmin = true;
+    } else {
+      actingAsAdmin = caller.isAdmin && msg.authorRole === SupportMessageAuthorRole.Admin;
+    }
+
+    if (actingAsAdmin) {
+      if (msg.authorRole !== SupportMessageAuthorRole.Admin) {
+        throw new HttpsError(
+          'permission-denied',
+          'Administrators can only edit administrator messages.',
+        );
+      }
+    } else {
+      if (!isRequester || msg.authorRole === SupportMessageAuthorRole.Admin) {
+        throw new HttpsError('permission-denied', 'You can only edit your own messages.');
+      }
+    }
+
+    if (msg.bodyText === bodyText) {
+      return {
+        success: true,
+        threadId,
+        messageId,
+        trackedEdit: false,
+        ...(msg.editedAt ? { editedAt: msg.editedAt } : {}),
+      };
+    }
+
+    const actorName = caller.displayName || callerEmail;
+    const wasViewed = Boolean(msg.viewedByRecipient?.viewedAt);
+    const existingHistory = Array.isArray(msg.editHistory) ? msg.editHistory : [];
+
+    if (wasViewed) {
+      const revision: SupportMessageRevision = {
+        bodyText: msg.bodyText,
+        versionCreatedAt: msg.editedAt || msg.createdAt,
+        replacedAt: nowIso,
+        editedByEmail: callerEmail,
+        editedByName: actorName,
+      };
+      tx.update(messageRef, {
+        schemaVersion: SUPPORT_MESSAGE_SCHEMA_VERSION,
+        bodyText,
+        editedAt: nowIso,
+        editHistory: [...existingHistory, revision],
+        serverUpdatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+    } else {
+      // Silent edit before the recipient has viewed the message for >= 10s
+      tx.update(messageRef, {
+        schemaVersion: SUPPORT_MESSAGE_SCHEMA_VERSION,
+        bodyText,
+        editHistory: existingHistory,
+        serverUpdatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+    }
+
+    // Keep the thread's inbox preview in sync when editing the latest message
+    if (thread.lastMessageAt === msg.createdAt) {
+      tx.update(threadRef, {
+        lastMessagePreview: makeSupportPreview(bodyText),
+        lastUpdated: admin.firestore.FieldValue.serverTimestamp(),
+      });
+    }
+
+    return {
+      success: true,
+      threadId,
+      messageId,
+      trackedEdit: wasViewed,
+      ...(wasViewed ? { editedAt: nowIso } : {}),
+    };
+  });
+}
+
+/**
+ * Records first-viewed timestamps on messages after the opposite side has
+ * actively viewed them for >= 10 seconds. Idempotent: never overwrites an
+ * existing `viewedByRecipient` receipt.
+ */
+export async function markSupportMessagesViewedCore(
+  db: admin.firestore.Firestore,
+  caller: SupportCallerContext,
+  req: MarkSupportMessagesViewedRequest,
+): Promise<MarkSupportMessagesViewedResponse> {
+  const threadId = (req.threadId || '').trim();
+  const rawIds = Array.isArray(req.messageIds) ? req.messageIds : [];
+  const messageIds = Array.from(
+    new Set(rawIds.map((id) => (typeof id === 'string' ? id.trim() : '')).filter(Boolean)),
+  ).slice(0, 50);
+
+  if (!threadId) {
+    throw new HttpsError('invalid-argument', 'threadId is required.');
+  }
+  if (messageIds.length === 0) {
+    return { success: true, markedCount: 0 };
+  }
+
+  const threadRef = db.collection(FirestoreCollection.SupportThreads).doc(threadId);
+  const threadSnap = await threadRef.get();
+  if (!threadSnap.exists) {
+    throw new HttpsError('not-found', 'Support thread not found.');
+  }
+  const thread = threadSnap.data() as SupportThread;
+  const callerEmail = normalizeEmail(caller.email);
+  const isRequester =
+    callerEmail === thread.requesterEmail ||
+    (Boolean(thread.memberDocId) && caller.memberDocIds.includes(thread.memberDocId!));
+
+  if (req.asRole === 'admin') {
+    if (!caller.isAdmin) {
+      throw new HttpsError('permission-denied', 'Admin privileges required.');
+    }
+  } else if (req.asRole === 'member') {
+    if (!isRequester) {
+      throw new HttpsError('permission-denied', 'You do not have access to this conversation.');
+    }
+  } else {
+    throw new HttpsError('invalid-argument', 'asRole must be "admin" or "member".');
+  }
+
+  const nowIso = new Date().toISOString();
+  const viewerName = caller.displayName || callerEmail;
+  const receipt: SupportMessageViewReceipt = {
+    viewedAt: nowIso,
+    viewerEmail: callerEmail,
+    viewerName,
+  };
+
+  const messagesCol = threadRef.collection(FirestoreSubcollection.Messages);
+  const snaps = await Promise.all(messageIds.map((id) => messagesCol.doc(id).get()));
+  const batch = db.batch();
+  let markedCount = 0;
+
+  for (const snap of snaps) {
+    if (!snap.exists) continue;
+    const msg = snap.data() as Partial<SupportMessage>;
+    if (msg.viewedByRecipient?.viewedAt) continue;
+
+    // Only mark messages authored by the opposite side
+    const isFromOtherSide =
+      req.asRole === 'admin'
+        ? msg.authorRole !== SupportMessageAuthorRole.Admin
+        : msg.authorRole === SupportMessageAuthorRole.Admin;
+    if (!isFromOtherSide) continue;
+
+    batch.update(messagesCol.doc(snap.id), {
+      viewedByRecipient: receipt,
+      serverUpdatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+    markedCount++;
+  }
+
+  if (markedCount > 0) {
+    await batch.commit();
+  }
+
+  return { success: true, markedCount };
+}
+
+export const editSupportMessage = onCall<
+  EditSupportMessageRequest,
+  Promise<EditSupportMessageResponse>
+>({ cors: allowedOrigins }, async (request) => {
+  const db = admin.firestore();
+  const caller = await buildAuthenticatedCaller(db, request);
+  if (!caller) {
+    throw new HttpsError('unauthenticated', 'Authentication required.');
+  }
+  return editSupportMessageCore(
+    db,
+    caller,
+    request.data || ({} as EditSupportMessageRequest),
+  );
+});
+
+export const markSupportMessagesViewed = onCall<
+  MarkSupportMessagesViewedRequest,
+  Promise<MarkSupportMessagesViewedResponse>
+>({ cors: allowedOrigins }, async (request) => {
+  const db = admin.firestore();
+  const caller = await buildAuthenticatedCaller(db, request);
+  if (!caller) {
+    throw new HttpsError('unauthenticated', 'Authentication required.');
+  }
+  return markSupportMessagesViewedCore(
+    db,
+    caller,
+    request.data || ({} as MarkSupportMessagesViewedRequest),
   );
 });

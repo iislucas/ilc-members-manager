@@ -222,6 +222,8 @@ lazy(() => require('./merge-members') as typeof import('./merge-members'), 'merg
 lazyAll(() => require('./support/support-actions') as typeof import('./support/support-actions'), [
   'createSupportThread',
   'replyToSupportThread',
+  'editSupportMessage',
+  'markSupportMessagesViewed',
   'claimSupportThread',
   'handoffSupportThread',
   'updateSupportThreadStatus',

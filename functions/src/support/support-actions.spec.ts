@@ -4,14 +4,17 @@ import {
   addSupportInternalNoteCore,
   claimSupportThreadCore,
   createSupportThreadCore,
+  editSupportMessageCore,
   handoffSupportThreadCore,
   linkSupportThreadMemberCore,
+  markSupportMessagesViewedCore,
   markSupportThreadReadCore,
   replyToSupportThreadCore,
   SupportCallerContext,
   updateSupportThreadStatusCore,
 } from './support-actions';
 import {
+  SUPPORT_MESSAGE_SCHEMA_VERSION,
   SupportCategory,
   SupportInternalNoteKind,
   SupportMessageAuthorRole,
@@ -709,5 +712,113 @@ describe('support-actions', () => {
     expect(yenAfterHandoff[0].data.dismissed).toBe(false);
     expect(String(yenAfterHandoff[0].data.markdown)).toContain('Lucas Dixon');
     expect(String(yenAfterHandoff[0].data.markdown)).toContain('Please verify shipping address.');
+  });
+
+  it('supports silent edits before viewed, tracked editHistory after 10s view receipt, and clientMessageId idempotency', async () => {
+    const created = await createSupportThreadCore(db, memberNik, {
+      subject: 'Typo check',
+      bodyText: 'Helo world!',
+    });
+
+    // Initial message uses schemaVersion 2 with empty editHistory
+    const initialMsgPath = `support_threads/${created.threadId}/messages/${created.messageId}`;
+    expect(mem.getDoc(initialMsgPath)?.schemaVersion).toBe(SUPPORT_MESSAGE_SCHEMA_VERSION);
+    expect(mem.getDoc(initialMsgPath)?.editHistory).toEqual([]);
+
+    // 1. Silent edit BEFORE admin views the message -> updates in-place with NO history entry
+    const silentEdit = await editSupportMessageCore(db, memberNik, {
+      threadId: created.threadId,
+      messageId: created.messageId,
+      bodyText: 'Hello world!',
+      asRole: 'member',
+    });
+    expect(silentEdit.trackedEdit).toBe(false);
+    expect(silentEdit.editedAt).toBeUndefined();
+    expect(mem.getDoc(initialMsgPath)?.bodyText).toBe('Hello world!');
+    expect(mem.getDoc(initialMsgPath)?.editHistory).toEqual([]);
+    expect(mem.getDoc(initialMsgPath)?.editedAt).toBeUndefined();
+    expect(mem.getDoc(`support_threads/${created.threadId}`)?.lastMessagePreview).toBe('Hello world!');
+
+    // 2. Member cannot mark their own message as viewed by recipient
+    const selfView = await markSupportMessagesViewedCore(db, memberNik, {
+      threadId: created.threadId,
+      messageIds: [created.messageId],
+      asRole: 'member',
+    });
+    expect(selfView.markedCount).toBe(0);
+    expect(mem.getDoc(initialMsgPath)?.viewedByRecipient).toBeUndefined();
+
+    // 3. Admin views the member's message for >= 10s -> viewedByRecipient recorded
+    const adminView = await markSupportMessagesViewedCore(db, adminLucas, {
+      threadId: created.threadId,
+      messageIds: [created.messageId],
+      asRole: 'admin',
+    });
+    expect(adminView.markedCount).toBe(1);
+    const firstViewedAt = (mem.getDoc(initialMsgPath)?.viewedByRecipient as { viewedAt: string })?.viewedAt;
+    expect(firstViewedAt).toBeTruthy();
+
+    // Repeat view call is idempotent and preserves firstViewedAt
+    const repeatView = await markSupportMessagesViewedCore(db, adminYen, {
+      threadId: created.threadId,
+      messageIds: [created.messageId],
+      asRole: 'admin',
+    });
+    expect(repeatView.markedCount).toBe(0);
+    expect((mem.getDoc(initialMsgPath)?.viewedByRecipient as { viewedAt: string })?.viewedAt).toBe(
+      firstViewedAt,
+    );
+
+    // 4. Edit AFTER viewed -> trackedEdit = true, prior version recorded in editHistory
+    const trackedEdit1 = await editSupportMessageCore(db, memberNik, {
+      threadId: created.threadId,
+      messageId: created.messageId,
+      bodyText: 'Hello world (clarified)!',
+      asRole: 'member',
+    });
+    expect(trackedEdit1.trackedEdit).toBe(true);
+    expect(trackedEdit1.editedAt).toBeTruthy();
+
+    const trackedEdit2 = await editSupportMessageCore(db, memberNik, {
+      threadId: created.threadId,
+      messageId: created.messageId,
+      bodyText: 'Hello world (final)!',
+      asRole: 'member',
+    });
+    expect(trackedEdit2.trackedEdit).toBe(true);
+
+    const history = mem.getDoc(initialMsgPath)?.editHistory as Array<{ bodyText: string }>;
+    expect(history.length).toBe(2);
+    expect(history[0].bodyText).toBe('Hello world!');
+    expect(history[1].bodyText).toBe('Hello world (clarified)!');
+    expect(mem.getDoc(initialMsgPath)?.bodyText).toBe('Hello world (final)!');
+
+    // 5. Permission checks: admin cannot edit member message; member cannot edit admin message
+    await expect(
+      editSupportMessageCore(db, adminLucas, {
+        threadId: created.threadId,
+        messageId: created.messageId,
+        bodyText: 'Admin overwrite',
+        asRole: 'admin',
+      }),
+    ).rejects.toThrow(/only edit administrator messages/i);
+
+    // 6. clientMessageId deduplicates retried sends
+    const reply1 = await replyToSupportThreadCore(db, adminLucas, {
+      threadId: created.threadId,
+      bodyText: 'On it!',
+      sendEmail: false,
+      asRole: 'admin',
+      clientMessageId: 'client_uuid_123',
+    });
+    const reply2 = await replyToSupportThreadCore(db, adminLucas, {
+      threadId: created.threadId,
+      bodyText: 'On it!',
+      sendEmail: false,
+      asRole: 'admin',
+      clientMessageId: 'client_uuid_123',
+    });
+    expect(reply2.messageId).toBe(reply1.messageId);
+    expect(mem.listCollection(`support_threads/${created.threadId}/messages`).length).toBe(2);
   });
 });

@@ -174,75 +174,6 @@
   gap: 0.85rem;
 }
 
-.support-message {
-  display: flex;
-  flex-direction: column;
-  gap: 0.4rem;
-  padding: 0.85rem 1rem;
-  border: 1px solid v.$border-color-light;
-  border-radius: 6px;
-  background-color: v.$theme-bg-color;
-
-  &.from-us {
-    margin-left: 0;
-    margin-right: 2.5rem;
-    border-left: 4px solid v.$heading-accent-color;
-    background-color: v.$theme-bg-color;
-  }
-
-  &.from-them {
-    margin-left: 2.5rem;
-    margin-right: 0;
-    border-right: 4px solid v.$theme-border-color;
-    background-color: v.$separator-color;
-  }
-}
-
-.message-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-  flex-wrap: wrap;
-}
-
-.message-author {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-  color: v.$text-primary;
-}
-
-.message-body {
-  color: v.$text-primary;
-  line-height: 1.5;
-}
-
-.attachments-grid {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.6rem;
-  margin-top: 0.35rem;
-}
-
-.attachment-image-link {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  max-width: 180px;
-  padding: 0.35rem;
-  border: 1px solid v.$border-color-light;
-  border-radius: 4px;
-  font-size: 0.8rem;
-
-  img {
-    max-width: 100%;
-    max-height: 130px;
-    object-fit: cover;
-    border-radius: 2px;
-  }
-}
-
 // Composer matches "us" message alignment and left border highlight
 .support-composer {
   display: flex;
@@ -257,14 +188,17 @@
   background-color: v.$theme-bg-color;
 }
 
+.composer-label {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: v.$text-secondary;
+  padding-bottom: 0.35rem;
+  border-bottom: 1px solid v.$separator-color;
+}
+
 @media (max-width: 600px) {
-  .support-message.from-us,
   .support-composer {
     margin-right: 1rem;
-  }
-
-  .support-message.from-them {
-    margin-left: 1rem;
   }
 
   .form-actions {
