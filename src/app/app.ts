@@ -85,6 +85,11 @@ import { AuthCompleteComponent } from './auth-complete/auth-complete';
 import { AdminSupportInboxComponent } from './support/admin-support-inbox/admin-support-inbox';
 import { AdminSupportThreadComponent } from './support/admin-support-thread/admin-support-thread';
 import { MemberSupportComponent } from './support/member-support/member-support';
+import { ClassCheckInComponent } from './class-attendance/class-check-in/class-check-in';
+import { CalendarCheckInComponent } from './class-attendance/calendar-check-in/calendar-check-in';
+import { ClassSpecificCheckInComponent } from './class-attendance/class-specific-check-in/class-specific-check-in';
+import { ClassAttendanceAdminComponent } from './class-attendance/class-attendance-admin/class-attendance-admin';
+import { ClassCalendarOwnerType } from '../../functions/src/data-model/class-attendance';
 import { AnalyticsService } from './analytics.service';
 import { environment } from '../environments/environment';
 
@@ -120,6 +125,7 @@ const VIEWS_WITH_OWN_PASSWORD_SETUP: ReadonlySet<Views> = new Set([
   Views.Settings,
   Views.ImportExport,
   Views.MySupport,
+  Views.ClassCheckIn,
 ]);
 
 @Component({
@@ -200,6 +206,10 @@ const VIEWS_WITH_OWN_PASSWORD_SETUP: ReadonlySet<Views> = new Set([
     AdminSupportInboxComponent,
     AdminSupportThreadComponent,
     MemberSupportComponent,
+    ClassCheckInComponent,
+    CalendarCheckInComponent,
+    ClassSpecificCheckInComponent,
+    ClassAttendanceAdminComponent,
   ],
   templateUrl: './app.html',
   styleUrl: './app.scss',
@@ -208,6 +218,7 @@ export class App {
   protected title = 'ilc-members-manager';
   protected readonly appVersion = APP_VERSION;
   protected readonly links = environment.links;
+  protected readonly ClassCalendarOwnerType = ClassCalendarOwnerType;
   public updateService = inject(AppUpdateService);
   private analyticsService = inject(AnalyticsService);
   public firebaseService = inject(FirebaseStateService);
@@ -251,6 +262,10 @@ export class App {
 
   onSupportTitleLoaded(title: string) {
     this.navTree.loadedSupportTitle.set(title);
+  }
+
+  onCheckInTitleLoaded(title: string) {
+    this.navTree.loadedCheckInTitle.set(title);
   }
 
   @HostListener('document:click', ['$event'])

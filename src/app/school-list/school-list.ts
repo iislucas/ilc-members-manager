@@ -16,6 +16,7 @@ import { School, initSchool } from '../../../functions/src/data-model/schools';
 import { IconComponent } from '../icons/icon.component';
 import { SpinnerComponent } from '../spinner/spinner.component';
 import { FirebaseStateService } from '../firebase-state.service';
+import { FeatureFlagsService } from '../feature-flags.service';
 
 @Component({
   selector: 'app-school-list',
@@ -29,6 +30,7 @@ export class SchoolListComponent {
   routingService: RoutingService<AppPathPatterns> = inject(RoutingService<AppPathPatterns>);
   stateService = inject(FirebaseStateService);
   membersService = inject(DataManagerService);
+  protected featureFlags = inject(FeatureFlagsService);
 
   // Constants
   ExpiryStatus = ExpiryStatus;

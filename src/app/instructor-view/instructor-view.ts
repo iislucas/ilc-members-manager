@@ -29,6 +29,7 @@ import { FIREBASE_APP, AppPathPatterns, Views } from '../app.config';
 import { FindInstructorsService } from '../find-instructors.service';
 import { DataManagerService } from '../data-manager.service';
 import { FirebaseStateService } from '../firebase-state.service';
+import { FeatureFlagsService } from '../feature-flags.service';
 import { RoutingService } from '../routing.service';
 import { IconComponent } from '../icons/icon.component';
 import { SpinnerComponent } from '../spinner/spinner.component';
@@ -55,6 +56,7 @@ export class InstructorViewComponent implements OnInit {
   private findInstructorsService = inject(FindInstructorsService);
   private dataService = inject(DataManagerService);
   private firebaseState = inject(FirebaseStateService);
+  protected featureFlags = inject(FeatureFlagsService);
   private firebaseApp = inject(FIREBASE_APP);
   private db = getFirestore(this.firebaseApp);
   routingService = inject(RoutingService<AppPathPatterns>);
@@ -99,6 +101,36 @@ export class InstructorViewComponent implements OnInit {
     }
 
     return null;
+  });
+
+  // Attendance & QR management route for this instructor or admins when ClassCheckIn is enabled.
+  instructorAttendanceHref = computed<string | null>(() => {
+    const user = this.firebaseState.user();
+    const i = this.instructor();
+    if (!user || !i || !i.instructorId || !this.featureFlags.classCheckInEnabled()) {
+      return null;
+    }
+    const isOwnInstructorProfile =
+      (!!i.docId && user.member.docId === i.docId) ||
+      (!!i.instructorId && user.member.instructorId === i.instructorId);
+    if (!isOwnInstructorProfile && !user.isAdmin) return null;
+    return this.routingService.hrefForView(Views.InstructorAttendance, {
+      instructorId: i.instructorId,
+    });
+  });
+
+  // Link to the instructor's class check-in page when a calendar is configured and enabled.
+  classCheckInHref = computed(() => {
+    const i = this.instructor();
+    if (
+      !i ||
+      !i.publicClassGoogleCalendarId ||
+      !i.instructorId ||
+      !this.featureFlags.classCheckInEnabled()
+    ) {
+      return '';
+    }
+    return `/check-in/instructor/${encodeURIComponent(i.instructorId)}`;
   });
 
   toggleMenu() {

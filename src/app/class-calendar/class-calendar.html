@@ -16,6 +16,11 @@
       <button (click)="refreshCalendar(selectedDate())">
         <app-icon name="refresh" /> Refresh
       </button>
+      @if (checkInHref(); as href) {
+        <a class="button primary-button" [href]="href">
+          <app-icon name="how_to_reg" /> Check In
+        </a>
+      }
     </div>
 
     <div class="class-section">

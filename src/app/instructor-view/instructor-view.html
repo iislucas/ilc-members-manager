@@ -52,7 +52,7 @@
             </div>
           }
         </div>
-        @if (editInstructorHref(); as editHref) {
+        @if (editInstructorHref() || instructorAttendanceHref()) {
           <div class="profile-menu-container">
             <button
               type="button"
@@ -67,10 +67,18 @@
             @if (menuOpen()) {
               <div class="menu-overlay transparent" (click)="closeMenu()"></div>
               <div class="profile-actions-menu">
-                <a class="menu-item" [href]="editHref" (click)="closeMenu()">
-                  <app-icon name="edit" />
-                  <span>Edit instructor profile</span>
-                </a>
+                @if (editInstructorHref(); as editHref) {
+                  <a class="menu-item" [href]="editHref" (click)="closeMenu()">
+                    <app-icon name="edit" />
+                    <span>Edit instructor profile</span>
+                  </a>
+                }
+                @if (instructorAttendanceHref(); as attendanceHref) {
+                  <a class="menu-item" [href]="attendanceHref" (click)="closeMenu()">
+                    <app-icon name="qr_code_2" />
+                    <span>Class Attendance &amp; QR</span>
+                  </a>
+                }
               </div>
             }
           </div>
@@ -93,6 +101,11 @@
       @if (i.publicClassGoogleCalendarId) {
         <a class="contact-link" [href]="'/calendar/instructor/' + i.instructorId">
           <app-icon name="calendar_today" width="16px" height="16px" /> Class Calendar
+        </a>
+      }
+      @if (classCheckInHref(); as checkInHref) {
+        <a class="contact-link" [href]="checkInHref">
+          <app-icon name="how_to_reg" width="16px" height="16px" /> Check In to Class
         </a>
       }
     </div>

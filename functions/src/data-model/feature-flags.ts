@@ -19,6 +19,7 @@ export const FEATURE_FLAGS_ALLOWLISTS_SUBCOLLECTION = 'allowlists';
 
 export enum FeatureKey {
   SupportChat = 'supportChat',
+  ClassCheckIn = 'classCheckIn',
 }
 
 export enum FeatureRolloutStage {
@@ -70,6 +71,13 @@ export const FEATURE_DEFINITIONS: readonly FeatureDefinition[] = [
     label: 'Support Inbox & In-App Chat',
     description:
       'Allows enrolled users to message the admin team via /support and lets admins manage conversations in /admin/support.',
+    defaultStage: FeatureRolloutStage.Fishfood,
+  },
+  {
+    key: FeatureKey.ClassCheckIn,
+    label: 'Class Check-In & Attendance',
+    description:
+      'Enables QR-code and location-aware class check-in for students (/check-in), standalone check-in PWAs, and attendance rosters for school owners and instructors.',
     defaultStage: FeatureRolloutStage.Fishfood,
   },
 ];

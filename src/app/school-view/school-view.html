@@ -39,7 +39,7 @@
             </div>
           }
         </div>
-        @if (editSchoolHref() || schoolStudentsHref()) {
+        @if (editSchoolHref() || schoolStudentsHref() || schoolAttendanceHref()) {
           <div class="profile-menu-container">
             <button
               type="button"
@@ -66,6 +66,12 @@
                     <span>View students</span>
                   </a>
                 }
+                @if (schoolAttendanceHref(); as attendanceHref) {
+                  <a class="menu-item" [href]="attendanceHref" (click)="closeMenu()">
+                    <app-icon name="qr_code_2" />
+                    <span>Class Attendance &amp; QR</span>
+                  </a>
+                }
               </div>
             }
           </div>
@@ -73,7 +79,7 @@
       </div>
     </div>
 
-    @if (s.schoolWebsite || classCalendarHref()) {
+    @if (s.schoolWebsite || classCalendarHref() || classCheckInHref()) {
       <div class="contact-row">
         @if (s.schoolWebsite) {
           <a class="contact-link" [href]="ensureUrl(s.schoolWebsite)" target="_blank" rel="noopener noreferrer">
@@ -83,6 +89,11 @@
         @if (classCalendarHref(); as calendarHref) {
           <a class="contact-link" [href]="calendarHref">
             <app-icon name="calendar_today" width="16px" height="16px" /> Class Calendar
+          </a>
+        }
+        @if (classCheckInHref(); as checkInHref) {
+          <a class="contact-link" [href]="checkInHref">
+            <app-icon name="how_to_reg" width="16px" height="16px" /> Check In to Class
           </a>
         }
       </div>

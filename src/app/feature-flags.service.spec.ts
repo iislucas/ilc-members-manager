@@ -126,4 +126,19 @@ describe('FeatureFlagsService', () => {
     expect(service.supportChatEnabled()).toBe(false);
     expect(service.supportChatAdminEnabled()).toBe(false);
   });
+
+  it('defaults classCheckIn to Fishfood and unlocks for admins and allowlisted testers', () => {
+    expect(service.classCheckInStage()).toBe(FeatureRolloutStage.Fishfood);
+    expect(service.classCheckInRollout()).toEqual({ icon: 'fishfood', label: 'Fishfood' });
+
+    userSignal.set(makeUser({ activeMember: true }));
+    expect(service.classCheckInEnabled()).toBe(false);
+
+    userSignal.set(makeUser({ isAdmin: true }));
+    expect(service.classCheckInEnabled()).toBe(true);
+
+    userSignal.set(makeUser({ email: 'student@example.com' }));
+    service.userAllowlistedFeatures.set([FeatureKey.ClassCheckIn]);
+    expect(service.classCheckInEnabled()).toBe(true);
+  });
 });

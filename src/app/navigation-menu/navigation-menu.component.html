@@ -67,6 +67,21 @@
       </div>
       <div class="submenu-accordion" [class.open]="selectedArea() === 'practice'">
         <div class="submenu-inner">
+          @if (featureFlags.classCheckInEnabled()) {
+            <div class="menu-item submenu-item" (click)="onSelect(Views.ClassCheckIn)">
+              <app-icon name="how_to_reg" width="24px" height="24px"></app-icon>
+              <span>Check-In to Class</span>
+              @if (featureFlags.classCheckInRollout(); as rollout) {
+                <span
+                  class="nav-rollout-icon"
+                  [title]="rollout.label"
+                  [attr.aria-label]="rollout.label"
+                >
+                  <app-icon [name]="rollout.icon" width="15px" height="15px"></app-icon>
+                </span>
+              }
+            </div>
+          }
           <div class="menu-item submenu-item" (click)="onSelect(Views.EventsCalendar)">
             <app-icon name="event" width="24px" height="24px"></app-icon>
             <span>Events & Workshops</span>

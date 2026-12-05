@@ -124,6 +124,13 @@ export enum Views {
   MySupportThread = 'mySupportThread',
   AdminSupportInbox = 'adminSupportInbox',
   AdminSupportThread = 'adminSupportThread',
+  ClassCheckIn = 'classCheckIn',
+  SchoolCalendarCheckIn = 'schoolCalendarCheckIn',
+  InstructorCalendarCheckIn = 'instructorCalendarCheckIn',
+  SchoolClassCheckIn = 'schoolClassCheckIn',
+  InstructorClassCheckIn = 'instructorClassCheckIn',
+  SchoolAttendance = 'schoolAttendance',
+  InstructorAttendance = 'instructorAttendance',
 }
 
 // Views that are accessible without login.
@@ -131,6 +138,11 @@ export const PUBLIC_VIEWS: ReadonlySet<Views> = new Set([
   Views.AuthComplete,
   Views.OfflineActionQueue,
   Views.MySupport,
+  Views.ClassCheckIn,
+  Views.SchoolCalendarCheckIn,
+  Views.InstructorCalendarCheckIn,
+  Views.SchoolClassCheckIn,
+  Views.InstructorClassCheckIn,
   Views.FindAnInstructor,
   Views.InstructorView,
   Views.FindSchool,
@@ -366,6 +378,13 @@ export const initPathPatterns = {
   [Views.MySupportThread]: pathPattern`support/${pv('threadId')}`,
   [Views.AdminSupportInbox]: addUrlParams(pathPattern`admin/support`, ['tab', 'q']),
   [Views.AdminSupportThread]: pathPattern`admin/support/${pv('threadId')}`,
+  [Views.ClassCheckIn]: addUrlParams(pathPattern`check-in`, ['tab']),
+  [Views.SchoolCalendarCheckIn]: pathPattern`check-in/school/${pv('schoolId')}`,
+  [Views.InstructorCalendarCheckIn]: pathPattern`check-in/instructor/${pv('instructorId')}`,
+  [Views.SchoolClassCheckIn]: pathPattern`check-in/school/${pv('schoolId')}/class/${pv('eventId')}`,
+  [Views.InstructorClassCheckIn]: pathPattern`check-in/instructor/${pv('instructorId')}/class/${pv('eventId')}`,
+  [Views.SchoolAttendance]: addUrlParams(pathPattern`schools/${pv('schoolId')}/attendance`, ['tab', 'eventId']),
+  [Views.InstructorAttendance]: addUrlParams(pathPattern`instructors/${pv('instructorId')}/attendance`, ['tab', 'eventId']),
 };
 
 // Santiy check for type correctness...
