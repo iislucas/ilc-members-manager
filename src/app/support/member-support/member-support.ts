@@ -40,6 +40,8 @@ import {
   SupportMessageAuthorRole,
   SupportThread,
   SupportThreadStatus,
+  getMemberDisplaySubject,
+  getMemberReferenceSubject,
 } from '../../../../functions/src/data-model/support';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -76,6 +78,8 @@ export class MemberSupportComponent {
   readonly Views = Views;
   readonly SupportThreadStatus = SupportThreadStatus;
   readonly SupportMessageAuthorRole = SupportMessageAuthorRole;
+  readonly memberDisplaySubject = getMemberDisplaySubject;
+  readonly memberReferenceSubject = getMemberReferenceSubject;
 
   // Standard rich-text subset for support messages (file attachments use the
   // dedicated Storage uploader below the editor).
@@ -109,6 +113,11 @@ export class MemberSupportComponent {
   readonly isLoadingMessages = signal(false);
   readonly savingEditMessageId = signal<string | null>(null);
   readonly attachmentUrls = signal<Record<string, string>>({});
+
+  // Member subject editing state
+  readonly isEditingSubject = signal(false);
+  readonly subjectDraft = signal('');
+  readonly isSavingSubject = signal(false);
 
   readonly displayedMessages = computed<DisplayedSupportMessage[]>(() =>
     mergeDisplayedMessages(this.messages(), this.pendingMessages(), this.messageDocMeta()),
@@ -246,6 +255,7 @@ export class MemberSupportComponent {
 
       this.isLoadingThread.set(true);
       this.isLoadingMessages.set(true);
+      this.isEditingSubject.set(false);
       this.pendingMessages.set([]);
       this.messageDocMeta.set({});
       this.errorMessage.set('');
@@ -256,7 +266,7 @@ export class MemberSupportComponent {
           this.activeThread.set(t);
           this.isLoadingThread.set(false);
           if (t) {
-            this.titleLoaded.emit(t.subject);
+            this.titleLoaded.emit(getMemberDisplaySubject(t));
             if (t.unreadByMember) {
               this.supportService.markRead({ threadId: t.docId, asRole: 'member' }).catch(() => {});
             }
@@ -634,5 +644,36 @@ export class MemberSupportComponent {
       .catch(() => {
         this.inFlightViewedIds.delete(messageId);
       });
+  }
+
+  startEditSubject(): void {
+    const t = this.activeThread();
+    if (!t) return;
+    this.subjectDraft.set(getMemberDisplaySubject(t));
+    this.isEditingSubject.set(true);
+  }
+
+  cancelEditSubject(): void {
+    this.isEditingSubject.set(false);
+  }
+
+  async saveSubject(): Promise<void> {
+    const t = this.activeThread();
+    const nextSubject = this.subjectDraft().trim();
+    if (!t || nextSubject.length < 2) return;
+    this.isSavingSubject.set(true);
+    this.errorMessage.set('');
+    try {
+      await this.supportService.updateSubject({
+        threadId: t.docId,
+        subject: nextSubject,
+        asRole: 'member',
+      });
+      this.isEditingSubject.set(false);
+    } catch (err: unknown) {
+      this.errorMessage.set(err instanceof Error ? err.message : 'Could not update subject.');
+    } finally {
+      this.isSavingSubject.set(false);
+    }
   }
 }

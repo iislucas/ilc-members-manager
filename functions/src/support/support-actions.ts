@@ -73,7 +73,12 @@ import {
   SupportThreadStatus,
   UpdateSupportThreadStatusRequest,
   UpdateSupportThreadStatusResponse,
+  UpdateSupportThreadSubjectRequest,
+  UpdateSupportThreadSubjectResponse,
   formatSupportThreadRef,
+  getAdminDisplaySubject,
+  getMemberDisplaySubject,
+  getRequesterSubject,
   makeSupportPreview,
 } from '../data-model/support';
 import { createMemberNotification } from '../notifications';
@@ -211,19 +216,34 @@ export async function isActiveAdminEmail(
   return aclSnap.exists && aclSnap.data()?.isAdmin === true;
 }
 
-function sanitizeAttachments(raw?: SupportAttachment[]): SupportAttachment[] {
-  if (!Array.isArray(raw)) return [];
+function sanitizeAttachments(
+  raw: SupportAttachment[] | undefined,
+  allowedPrefixes: string[],
+): SupportAttachment[] {
+  if (!Array.isArray(raw) || allowedPrefixes.length === 0) return [];
   return raw
     .slice(0, MAX_ATTACHMENTS)
-    .filter(
-      (a) =>
-        a &&
-        typeof a.storagePath === 'string' &&
-        a.storagePath.startsWith('support/') &&
-        !a.storagePath.includes('..') &&
-        typeof a.fileName === 'string' &&
-        a.fileName.trim().length > 0,
-    )
+    .filter((a) => {
+      if (!a || typeof a.storagePath !== 'string' || typeof a.fileName !== 'string') {
+        return false;
+      }
+      const path = a.storagePath.trim();
+      const lower = path.toLowerCase();
+      if (
+        !a.fileName.trim() ||
+        path.includes('..') ||
+        path.includes('\\') ||
+        lower.includes('%2e') ||
+        lower.includes('%2f')
+      ) {
+        return false;
+      }
+      const matchedPrefix = allowedPrefixes.find((prefix) => path.startsWith(prefix));
+      if (!matchedPrefix) return false;
+      const tail = path.slice(matchedPrefix.length);
+      // Tail must be a single non-empty filename segment directly under the allowed prefix
+      return tail.length > 0 && !tail.includes('/');
+    })
     .map((a) => ({
       id: (a.id || `att_${Date.now()}`).slice(0, 64),
       fileName: a.fileName.trim().slice(0, 200),
@@ -369,7 +389,7 @@ export async function queueSupportReplyEmail(
   const appBase = (environment.links?.appBase || 'https://app.iliqchuan.com').replace(/\/+$/, '');
   const contactEmail = environment.email?.contact || 'web-helper-team@iliqchuan.com';
   const refTag = formatSupportThreadRef(params.thread.docId);
-  const rawSubject = params.thread.subject || 'Your Support Request';
+  const rawSubject = getMemberDisplaySubject(params.thread) || 'Your Support Request';
   const subjectPrefix = rawSubject.toLowerCase().startsWith('re:') ? rawSubject : `Re: ${rawSubject}`;
   const subject = subjectPrefix.includes(refTag) ? subjectPrefix : `${subjectPrefix} ${refTag}`;
 
@@ -557,8 +577,10 @@ export async function createSupportThreadCore(
     authorRole = SupportMessageAuthorRole.Guest;
   }
 
-  // Only authenticated users can attach pre-uploaded Storage files
-  const attachments = caller ? sanitizeAttachments(req.attachments) : [];
+  // Only authenticated users can attach pre-uploaded Storage files from their own pending folder
+  const attachments = caller
+    ? sanitizeAttachments(req.attachments, [`support/pending/${requesterEmail}/`])
+    : [];
   const category = validateCategory(req.category);
   const nowIso = new Date().toISOString();
 
@@ -566,7 +588,7 @@ export async function createSupportThreadCore(
   const messageRef = threadRef.collection(FirestoreSubcollection.Messages).doc();
 
   const threadData: Omit<SupportThread, 'docId'> = {
-    subject,
+    requesterSpecifiedSubject: subject,
     status: SupportThreadStatus.Open,
     channel: SupportChannel.InApp,
     category,
@@ -699,7 +721,10 @@ export async function replyToSupportThreadCore(
   } else {
     actingAsAdmin = caller.isAdmin;
   }
-  const attachments = sanitizeAttachments(req.attachments);
+  const attachments = sanitizeAttachments(req.attachments, [
+    `support/${threadId}/attachments/`,
+    `support/pending/${callerEmail}/`,
+  ]);
   const clientMessageId = (req.clientMessageId || '').trim().slice(0, 100);
   if (clientMessageId) {
     const existingSnap = await threadRef
@@ -710,13 +735,16 @@ export async function replyToSupportThreadCore(
     if (!existingSnap.empty) {
       const existingDoc = existingSnap.docs[0];
       const existingData = existingDoc.data() as Partial<SupportMessage>;
-      return {
-        success: true,
-        threadId,
-        messageId: existingDoc.id,
-        status: thread.status,
-        ...(existingData.mailQueueDocId ? { mailQueueDocId: existingData.mailQueueDocId } : {}),
-      };
+      const existingIsAdmin = existingData.authorRole === SupportMessageAuthorRole.Admin;
+      if (existingData.authorEmail === callerEmail && existingIsAdmin === actingAsAdmin) {
+        return {
+          success: true,
+          threadId,
+          messageId: existingDoc.id,
+          status: thread.status,
+          ...(existingData.mailQueueDocId ? { mailQueueDocId: existingData.mailQueueDocId } : {}),
+        };
+      }
     }
   }
   const nowIso = new Date().toISOString();
@@ -803,6 +831,8 @@ export async function replyToSupportThreadCore(
     await batch.commit();
 
     const replySnippet = makeSupportNotificationSnippet(bodyText);
+    const adminSubject = getAdminDisplaySubject(thread);
+    const memberSubject = getMemberDisplaySubject(thread);
 
     if (autoClaimed) {
       await dismissAdminNotificationsForOtherAdmins(db, threadId, caller.memberDocIds);
@@ -815,12 +845,12 @@ export async function replyToSupportThreadCore(
         await notifyMemberDocIds(db, assigneeIds, {
           kind: NotificationKind.SupportThreadAssigned,
           audience: NotificationAudience.You,
-          markdown: `Reply in [${thread.subject}](/admin/support/${threadId}) — **${adminName}**: "${replySnippet}"`,
+          markdown: `Reply in [${adminSubject}](/admin/support/${threadId}) — **${adminName}**: "${replySnippet}"`,
           createdAt: nowIso,
           dismissed: false,
           data: {
             threadId,
-            subject: thread.subject,
+            subject: adminSubject,
             messageId: messageRef.id,
             actorName: adminName,
             latestSnippet: replySnippet,
@@ -834,12 +864,12 @@ export async function replyToSupportThreadCore(
       await notifyMemberDocIds(db, [thread.memberDocId], {
         kind: NotificationKind.SupportThreadAdminReplied,
         audience: NotificationAudience.You,
-        markdown: `Reply in [${thread.subject}](/support/${threadId}) — **${adminName}**: "${replySnippet}"`,
+        markdown: `Reply in [${memberSubject}](/support/${threadId}) — **${adminName}**: "${replySnippet}"`,
         createdAt: nowIso,
         dismissed: false,
         data: {
           threadId,
-          subject: thread.subject,
+          subject: memberSubject,
           messageId: messageRef.id,
           actorName: adminName,
           latestSnippet: replySnippet,
@@ -928,17 +958,18 @@ export async function replyToSupportThreadCore(
 
   // Notify ONLY the assigned admin when assigned; otherwise notify all admins
   const memberSnippet = makeSupportNotificationSnippet(bodyText);
+  const adminSubject = getAdminDisplaySubject(thread);
   if (ownerStillAdmin) {
     if (assigneeIds.length > 0) {
       await notifyMemberDocIds(db, assigneeIds, {
         kind: NotificationKind.SupportThreadMemberReplied,
         audience: NotificationAudience.You,
-        markdown: `New reply in [${thread.subject}](/admin/support/${threadId}) — **${memberName}**: "${memberSnippet}"`,
+        markdown: `New reply in [${adminSubject}](/admin/support/${threadId}) — **${memberName}**: "${memberSnippet}"`,
         createdAt: nowIso,
         dismissed: false,
         data: {
           threadId,
-          subject: thread.subject,
+          subject: adminSubject,
           messageId: messageRef.id,
           requesterName: memberName,
           actorName: memberName,
@@ -954,12 +985,12 @@ export async function replyToSupportThreadCore(
       {
         kind: NotificationKind.SupportThreadMemberReplied,
         audience: NotificationAudience.Admin,
-        markdown: `New reply in unassigned thread [${thread.subject}](/admin/support/${threadId}) — **${memberName}**: "${memberSnippet}"`,
+        markdown: `New reply in unassigned thread [${adminSubject}](/admin/support/${threadId}) — **${memberName}**: "${memberSnippet}"`,
         createdAt: nowIso,
         dismissed: false,
         data: {
           threadId,
-          subject: thread.subject,
+          subject: adminSubject,
           messageId: messageRef.id,
           requesterName: memberName,
           actorName: memberName,
@@ -1135,15 +1166,16 @@ export async function handoffSupportThreadCore(
       : previewSnippet
         ? ` — "${previewSnippet}"`
         : '';
+    const adminSubject = getAdminDisplaySubject(thread);
     await notifyMemberDocIds(db, targetMemberDocIds, {
       kind: NotificationKind.SupportThreadAssigned,
       audience: NotificationAudience.You,
-      markdown: `**${adminName}** handed off [${thread.subject}](/admin/support/${threadId}) to you${snippetSuffix}`,
+      markdown: `**${adminName}** handed off [${adminSubject}](/admin/support/${threadId}) to you${snippetSuffix}`,
       createdAt: nowIso,
       dismissed: false,
       data: {
         threadId,
-        subject: thread.subject,
+        subject: adminSubject,
         requesterName: thread.requesterName,
         actorName: adminName,
         ...(noteSnippet || previewSnippet ? { latestSnippet: noteSnippet || previewSnippet } : {}),
@@ -1245,6 +1277,7 @@ export async function updateSupportThreadStatusCore(
   batch.set(noteRef, note);
   await batch.commit();
 
+  const adminSubject = getAdminDisplaySubject(thread);
   if (req.action === 'complete' || req.action === 'archive') {
     await dismissAdminNotificationsForOtherAdmins(db, threadId, []);
   } else if (req.action === 'release') {
@@ -1264,12 +1297,12 @@ export async function updateSupportThreadStatusCore(
       {
         kind: NotificationKind.SupportThreadNew,
         audience: NotificationAudience.Admin,
-        markdown: `Released to queue by **${adminName}**: [${thread.subject}](/admin/support/${threadId})${snippetSuffix}`,
+        markdown: `Released to queue by **${adminName}**: [${adminSubject}](/admin/support/${threadId})${snippetSuffix}`,
         createdAt: nowIso,
         dismissed: false,
         data: {
           threadId,
-          subject: thread.subject,
+          subject: adminSubject,
           requesterName: thread.requesterName,
           actorName: adminName,
           ...(noteSnippet || previewSnippet ? { latestSnippet: noteSnippet || previewSnippet } : {}),
@@ -1294,12 +1327,12 @@ export async function updateSupportThreadStatusCore(
         await notifyMemberDocIds(db, assigneeIds, {
           kind: NotificationKind.SupportThreadAssigned,
           audience: NotificationAudience.You,
-          markdown: `Reopened by **${adminName}**: [${thread.subject}](/admin/support/${threadId})${snippetSuffix}`,
+          markdown: `Reopened by **${adminName}**: [${adminSubject}](/admin/support/${threadId})${snippetSuffix}`,
           createdAt: nowIso,
           dismissed: false,
           data: {
             threadId,
-            subject: thread.subject,
+            subject: adminSubject,
             requesterName: thread.requesterName,
             actorName: adminName,
             ...(noteSnippet || previewSnippet ? { latestSnippet: noteSnippet || previewSnippet } : {}),
@@ -1314,12 +1347,12 @@ export async function updateSupportThreadStatusCore(
         {
           kind: NotificationKind.SupportThreadNew,
           audience: NotificationAudience.Admin,
-          markdown: `Reopened by **${adminName}**: [${thread.subject}](/admin/support/${threadId})${snippetSuffix}`,
+          markdown: `Reopened by **${adminName}**: [${adminSubject}](/admin/support/${threadId})${snippetSuffix}`,
           createdAt: nowIso,
           dismissed: false,
           data: {
             threadId,
-            subject: thread.subject,
+            subject: adminSubject,
             requesterName: thread.requesterName,
             actorName: adminName,
             ...(noteSnippet || previewSnippet ? { latestSnippet: noteSnippet || previewSnippet } : {}),
@@ -1390,15 +1423,16 @@ export async function addSupportInternalNoteCore(
     );
     if (assigneeIds.length > 0) {
       const noteSnippet = makeSupportNotificationSnippet(bodyText);
+      const adminSubject = getAdminDisplaySubject(thread);
       await notifyMemberDocIds(db, assigneeIds, {
         kind: NotificationKind.SupportThreadAssigned,
         audience: NotificationAudience.You,
-        markdown: `Internal note in [${thread.subject}](/admin/support/${threadId}) — **${adminName}**: "${noteSnippet}"`,
+        markdown: `Internal note in [${adminSubject}](/admin/support/${threadId}) — **${adminName}**: "${noteSnippet}"`,
         createdAt: nowIso,
         dismissed: false,
         data: {
           threadId,
-          subject: thread.subject,
+          subject: adminSubject,
           requesterName: thread.requesterName,
           actorName: adminName,
           latestSnippet: noteSnippet,
@@ -1740,7 +1774,10 @@ export async function editSupportMessageCore(
         );
       }
     } else {
-      if (!isRequester || msg.authorRole === SupportMessageAuthorRole.Admin) {
+      const isRequesterMessage =
+        msg.authorRole === SupportMessageAuthorRole.Member ||
+        msg.authorRole === SupportMessageAuthorRole.Guest;
+      if (!isRequester || !isRequesterMessage) {
         throw new HttpsError('permission-denied', 'You can only edit your own messages.');
       }
     }
@@ -1916,5 +1953,108 @@ export const markSupportMessagesViewed = onCall<
     db,
     caller,
     request.data || ({} as MarkSupportMessagesViewedRequest),
+  );
+});
+
+/**
+ * Updates either `adminThreadSubject` (when `asRole === 'admin'`) or
+ * `requesterSpecifiedSubject` (when `asRole === 'member'`). Each side can only
+ * edit its own subject field; clearing `adminThreadSubject` (empty string) falls
+ * back to showing `requesterSpecifiedSubject`.
+ */
+export async function updateSupportThreadSubjectCore(
+  db: admin.firestore.Firestore,
+  caller: SupportCallerContext,
+  req: UpdateSupportThreadSubjectRequest,
+): Promise<UpdateSupportThreadSubjectResponse> {
+  const threadId = (req.threadId || '').trim();
+  if (!threadId) {
+    throw new HttpsError('invalid-argument', 'threadId is required.');
+  }
+  if (req.asRole !== 'admin' && req.asRole !== 'member') {
+    throw new HttpsError('invalid-argument', 'asRole must be "admin" or "member".');
+  }
+
+  const cleaned = (req.subject || '').trim();
+  if (cleaned.length > MAX_SUBJECT_LEN) {
+    throw new HttpsError(
+      'invalid-argument',
+      `Subject must be at most ${MAX_SUBJECT_LEN} characters.`,
+    );
+  }
+  if (req.asRole === 'member' && cleaned.length < 2) {
+    throw new HttpsError(
+      'invalid-argument',
+      `Subject must be between 2 and ${MAX_SUBJECT_LEN} characters.`,
+    );
+  }
+
+  const threadRef = db.collection(FirestoreCollection.SupportThreads).doc(threadId);
+  const snap = await threadRef.get();
+  if (!snap.exists) {
+    throw new HttpsError('not-found', 'Support thread not found.');
+  }
+  const thread = snap.data() as SupportThread & { subject?: string };
+  const callerEmail = normalizeEmail(caller.email);
+  const isRequester =
+    callerEmail === thread.requesterEmail ||
+    (Boolean(thread.memberDocId) && caller.memberDocIds.includes(thread.memberDocId!));
+
+  if (req.asRole === 'admin') {
+    if (!caller.isAdmin) {
+      throw new HttpsError(
+        'permission-denied',
+        'Admin privileges are required to edit the admin thread subject.',
+      );
+    }
+    const requesterSpecifiedSubject = getRequesterSubject(thread);
+    const update: Record<string, unknown> = {
+      adminThreadSubject: cleaned ? cleaned : admin.firestore.FieldValue.delete(),
+      lastUpdated: admin.firestore.FieldValue.serverTimestamp(),
+    };
+    await threadRef.update(update);
+    return {
+      success: true,
+      threadId,
+      requesterSpecifiedSubject,
+      ...(cleaned ? { adminThreadSubject: cleaned } : {}),
+    };
+  }
+
+  if (!isRequester) {
+    throw new HttpsError(
+      'permission-denied',
+      'Only the thread requester can update their subject.',
+    );
+  }
+
+  const update: Record<string, unknown> = {
+    requesterSpecifiedSubject: cleaned,
+    subject: admin.firestore.FieldValue.delete(),
+    lastUpdated: admin.firestore.FieldValue.serverTimestamp(),
+  };
+  await threadRef.update(update);
+
+  return {
+    success: true,
+    threadId,
+    requesterSpecifiedSubject: cleaned,
+    ...(thread.adminThreadSubject ? { adminThreadSubject: thread.adminThreadSubject } : {}),
+  };
+}
+
+export const updateSupportThreadSubject = onCall<
+  UpdateSupportThreadSubjectRequest,
+  Promise<UpdateSupportThreadSubjectResponse>
+>({ cors: allowedOrigins }, async (request) => {
+  const db = admin.firestore();
+  const caller = await buildAuthenticatedCaller(db, request);
+  if (!caller) {
+    throw new HttpsError('unauthenticated', 'Authentication required.');
+  }
+  return updateSupportThreadSubjectCore(
+    db,
+    caller,
+    request.data || ({} as UpdateSupportThreadSubjectRequest),
   );
 });

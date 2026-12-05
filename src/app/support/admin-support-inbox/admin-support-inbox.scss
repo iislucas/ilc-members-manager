@@ -56,6 +56,13 @@
   flex-wrap: wrap;
 }
 
+.thread-subject-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
 .thread-subject {
   display: inline-flex;
   align-items: center;
@@ -63,6 +70,11 @@
   font-weight: 600;
   color: v.$text-primary;
   flex-wrap: wrap;
+}
+
+.thread-alt-subject {
+  font-size: 0.8rem;
+  color: v.$text-muted;
 }
 
 .unread-dot {

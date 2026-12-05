@@ -30,6 +30,7 @@ describe('MemberSupportComponent', () => {
     replyToThread: ReturnType<typeof vi.fn>;
     editMessage: ReturnType<typeof vi.fn>;
     markMessagesViewed: ReturnType<typeof vi.fn>;
+    updateSubject: ReturnType<typeof vi.fn>;
     markRead: ReturnType<typeof vi.fn>;
     uploadAttachment: ReturnType<typeof vi.fn>;
     getAttachmentDownloadUrl: ReturnType<typeof vi.fn>;
@@ -72,6 +73,11 @@ describe('MemberSupportComponent', () => {
         success: true,
         markedCount: 1,
         viewedAt: '2026-12-05T10:00:00.000Z',
+      }),
+      updateSubject: vi.fn().mockResolvedValue({
+        success: true,
+        threadId: 'thr_1',
+        requesterSpecifiedSubject: 'Renamed subject',
       }),
       markRead: vi.fn().mockResolvedValue({ success: true }),
       uploadAttachment: vi.fn(),
@@ -173,7 +179,7 @@ describe('MemberSupportComponent', () => {
   it('formats status label and last-update replier cleanly for admin and member replies', () => {
     const adminRepliedThread: SupportThread = {
       docId: 'thr_1',
-      subject: 'Test',
+      requesterSpecifiedSubject: 'Test',
       status: SupportThreadStatus.WaitingOnMember,
       channel: SupportChannel.InApp,
       category: SupportCategory.Other,
@@ -206,7 +212,7 @@ describe('MemberSupportComponent', () => {
   it('sends member replies with explicit asRole: member', async () => {
     const thread: SupportThread = {
       docId: 'thr_self',
-      subject: 'Self test',
+      requesterSpecifiedSubject: 'Self test',
       status: SupportThreadStatus.WaitingOnMember,
       channel: SupportChannel.InApp,
       category: SupportCategory.Other,
@@ -241,7 +247,8 @@ describe('MemberSupportComponent', () => {
   it('separates New Request form and Past Requests list into top-level header-extension pill-tabs without redundant Ask the Admin Team heading', () => {
     const pastThread: SupportThread = {
       docId: 'thr_old',
-      subject: 'Previous issue',
+      requesterSpecifiedSubject: 'Previous issue',
+      adminThreadSubject: 'Billing refund #42',
       status: SupportThreadStatus.Completed,
       channel: SupportChannel.InApp,
       category: SupportCategory.Other,
@@ -284,18 +291,20 @@ describe('MemberSupportComponent', () => {
     expect(el.querySelector('form.support-form')).toBeTruthy();
     expect(el.querySelector('.support-thread-list')).toBeNull();
 
-    // Switch to 'Past Requests': form is hidden, past threads list is rendered
+    // Switch to 'Past Requests': form is hidden, past threads list shows user subject + small admin reference title
     tabs[1].click();
     fixture.detectChanges();
     expect(el.querySelector('form.support-form')).toBeNull();
     expect(el.querySelector('.support-thread-list')).toBeTruthy();
     expect(el.textContent).toContain('Previous issue');
+    expect(el.textContent).toContain('Support team title: Billing refund #42');
   });
 
-  it('shows a loading spinner while messages load on a thread page and displays Add another remark above the composer', () => {
+  it('shows a loading spinner while messages load, shows admin reference title, and lets member rename their subject', async () => {
     const thread: SupportThread = {
       docId: 'thr_loading',
-      subject: 'Thread under load',
+      requesterSpecifiedSubject: 'Thread under load',
+      adminThreadSubject: 'Internal VOD Case #9',
       status: SupportThreadStatus.Open,
       channel: SupportChannel.InApp,
       category: SupportCategory.Other,
@@ -336,6 +345,18 @@ describe('MemberSupportComponent', () => {
     const el = fixture.nativeElement as HTMLElement;
     expect(el.textContent).toContain('Loading messages...');
     expect(el.querySelector('.composer-label')?.textContent?.trim()).toBe('Add another remark');
+    expect(el.querySelector('.thread-subject-title')?.textContent?.trim()).toBe('Thread under load');
+    expect(el.textContent).toContain('Support team title: Internal VOD Case #9');
+
+    // Member edits their own subject inline
+    component.startEditSubject();
+    component.subjectDraft.set('Clarified member title');
+    await component.saveSubject();
+    expect(mockSupportService.updateSubject).toHaveBeenCalledWith({
+      threadId: 'thr_loading',
+      subject: 'Clarified member title',
+      asRole: 'member',
+    });
 
     emitMessages!([]);
     fixture.detectChanges();

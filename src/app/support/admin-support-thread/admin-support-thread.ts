@@ -45,6 +45,8 @@ import {
   SupportStatusAction,
   SupportThread,
   SupportThreadStatus,
+  getAdminDisplaySubject,
+  getAdminReferenceSubject,
 } from '../../../../functions/src/data-model/support';
 
 export type SupportTimelineItem =
@@ -90,6 +92,8 @@ export class AdminSupportThreadComponent {
   readonly SupportMessageAuthorRole = SupportMessageAuthorRole;
   readonly SupportInternalNoteKind = SupportInternalNoteKind;
   readonly categoryLabels = SUPPORT_CATEGORY_LABELS;
+  readonly adminDisplaySubject = getAdminDisplaySubject;
+  readonly adminReferenceSubject = getAdminReferenceSubject;
   readonly editorFeatures: MarkdownFeature[] = [
     'bold',
     'italic',
@@ -117,6 +121,11 @@ export class AdminSupportThreadComponent {
   readonly savingEditMessageId = signal<string | null>(null);
   readonly errorMessage = signal('');
 
+  // Admin subject editing state
+  readonly isEditingSubject = signal(false);
+  readonly subjectDraft = signal('');
+  readonly isSavingSubject = signal(false);
+
   // Composer state
   readonly composerMode = signal<'reply' | 'note'>('reply');
   readonly draftText = signal('');
@@ -136,6 +145,37 @@ export class AdminSupportThreadComponent {
 
   toggleMemberContext(): void {
     this.showMemberContext.update((open) => !open);
+  }
+
+  startEditSubject(): void {
+    const t = this.thread();
+    if (!t) return;
+    this.subjectDraft.set(t.adminThreadSubject || t.requesterSpecifiedSubject || '');
+    this.isEditingSubject.set(true);
+  }
+
+  cancelEditSubject(): void {
+    this.isEditingSubject.set(false);
+  }
+
+  async saveSubject(clearOverride = false): Promise<void> {
+    const t = this.thread();
+    if (!t) return;
+    const nextSubject = clearOverride ? '' : this.subjectDraft().trim();
+    this.isSavingSubject.set(true);
+    this.errorMessage.set('');
+    try {
+      await this.supportService.updateSubject({
+        threadId: t.docId,
+        subject: nextSubject,
+        asRole: 'admin',
+      });
+      this.isEditingSubject.set(false);
+    } catch (err: unknown) {
+      this.errorMessage.set(err instanceof Error ? err.message : 'Failed to update subject.');
+    } finally {
+      this.isSavingSubject.set(false);
+    }
   }
 
   readonly currentAdminEmail = computed(() =>
@@ -198,6 +238,7 @@ export class AdminSupportThreadComponent {
       this.isLoading.set(true);
       this.isLoadingMessages.set(true);
       this.isLoadingNotes.set(true);
+      this.isEditingSubject.set(false);
       this.pendingMessages.set([]);
       this.messageDocMeta.set({});
       this.errorMessage.set('');
@@ -210,8 +251,8 @@ export class AdminSupportThreadComponent {
           (t) => {
             this.thread.set(t);
             this.isLoading.set(false);
-            if (t?.subject) {
-              this.titleLoaded.emit(t.subject);
+            if (t) {
+              this.titleLoaded.emit(getAdminDisplaySubject(t));
             }
             if (t?.unreadByAdmin) {
               this.supportService.markRead({ threadId: id, asRole: 'admin' }).catch(() => {});

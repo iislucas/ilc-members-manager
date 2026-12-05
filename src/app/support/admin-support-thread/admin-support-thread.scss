@@ -23,6 +23,43 @@
   border-bottom: 2px solid v.$border-color-light;
 }
 
+.thread-subject-header {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.subject-display-row {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+
+.thread-subject-title {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 600;
+  color: v.$text-primary;
+}
+
+.thread-alt-subject {
+  font-size: 0.82rem;
+  color: v.$text-muted;
+}
+
+.subject-edit-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.subject-edit-input {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
 .toolbar-meta-row {
   display: flex;
   align-items: center;

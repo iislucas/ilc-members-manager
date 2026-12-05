@@ -165,6 +165,53 @@
       }
 
       <div class="thread-summary-bar">
+        <div class="thread-subject-header">
+          @if (isEditingSubject()) {
+            <div class="subject-edit-row">
+              <input
+                type="text"
+                class="subject-edit-input"
+                maxlength="200"
+                placeholder="Subject for your conversation"
+                aria-label="Conversation subject"
+                [ngModel]="subjectDraft()"
+                (ngModelChange)="subjectDraft.set($event)"
+                (keydown.enter)="saveSubject()"
+                (keydown.escape)="cancelEditSubject()"
+              />
+              @if (isSavingSubject()) {
+                <app-spinner>Saving...</app-spinner>
+              } @else {
+                <button
+                  type="button"
+                  class="primary-button"
+                  [disabled]="subjectDraft().trim().length < 2"
+                  (click)="saveSubject()"
+                >
+                  Save
+                </button>
+                <button type="button" (click)="cancelEditSubject()">Cancel</button>
+              }
+            </div>
+          } @else {
+            <div class="subject-display-row">
+              <h2 class="thread-subject-title">{{ memberDisplaySubject(t) }}</h2>
+              <button
+                type="button"
+                class="icon-only-button"
+                title="Rename subject"
+                aria-label="Edit subject"
+                (click)="startEditSubject()"
+              >
+                <app-icon name="edit" width="16px" height="16px"></app-icon>
+              </button>
+            </div>
+          }
+          @if (memberReferenceSubject(t); as adminSubject) {
+            <div class="thread-alt-subject">Support team title: {{ adminSubject }}</div>
+          }
+        </div>
+
         <div class="level-info">
           <span
             class="identifier-chip"
@@ -424,12 +471,17 @@
               [href]="threadHref(t.docId)"
             >
               <div class="thread-row-top">
-                <span class="thread-subject">
-                  @if (t.unreadByMember) {
-                    <span class="unread-dot" aria-label="New reply"></span>
+                <div class="thread-subject-group">
+                  <span class="thread-subject">
+                    @if (t.unreadByMember) {
+                      <span class="unread-dot" aria-label="New reply"></span>
+                    }
+                    {{ memberDisplaySubject(t) }}
+                  </span>
+                  @if (memberReferenceSubject(t); as adminSubject) {
+                    <span class="thread-alt-subject">Support team title: {{ adminSubject }}</span>
                   }
-                  {{ t.subject }}
-                </span>
+                </div>
                 <span class="support-meta">{{ t.lastMessageAt | date: 'short' }}</span>
               </div>
               <p class="thread-preview">{{ t.lastMessagePreview }}</p>

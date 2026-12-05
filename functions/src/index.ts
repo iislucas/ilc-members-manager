@@ -224,6 +224,7 @@ lazyAll(() => require('./support/support-actions') as typeof import('./support/s
   'replyToSupportThread',
   'editSupportMessage',
   'markSupportMessagesViewed',
+  'updateSupportThreadSubject',
   'claimSupportThread',
   'handoffSupportThread',
   'updateSupportThreadStatus',

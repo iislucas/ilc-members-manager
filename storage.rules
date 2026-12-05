@@ -35,7 +35,9 @@ service firebase.storage {
     function getUserMemberDocIds() {
       let email = getUserEmail();
       let aclPath = getAclPath();
-      return (email != '' && firestore.exists(aclPath)) ? firestore.get(aclPath).data.memberDocIds : [];
+      return (email != '' && firestore.exists(aclPath))
+        ? firestore.get(aclPath).data.get('memberDocIds', [])
+        : [];
     }
 
     // Returns the list of school document IDs this user owns or manages,
@@ -43,7 +45,9 @@ service firebase.storage {
     function getUserSchoolDocIds() {
       let email = getUserEmail();
       let aclPath = getAclPath();
-      return (email != '' && firestore.exists(aclPath)) ? firestore.get(aclPath).data.schoolDocIds : [];
+      return (email != '' && firestore.exists(aclPath))
+        ? firestore.get(aclPath).data.get('schoolDocIds', [])
+        : [];
     }
 
     match /backups/{backupFile} {
@@ -267,7 +271,9 @@ service firebase.storage {
     }
 
     // Support thread attachments (screenshots, receipts, PDFs).
-    // Readable and uploadable by admins or the authenticated thread requester.
+    // Readable and creatable by admins or the authenticated thread requester.
+    // Attachments are immutable once uploaded (no `update`) so neither party can
+    // silently swap a sent file; only admins may delete thread attachments.
     // Pending uploads for a new thread can be staged under support/pending/{email}/{fileId}
     // by the verified owner before thread creation, then referenced on the message.
     match /support/{threadId}/attachments/{fileId} {
@@ -276,20 +282,26 @@ service firebase.storage {
         let threadPath = /databases/(default)/documents/support_threads/$(threadId);
         return email != '' && firestore.exists(threadPath) && (
           firestore.get(threadPath).data.get('requesterEmail', '') == email.lower() ||
-          firestore.get(threadPath).data.get('memberDocId', '') in getUserMemberDocIds()
+          (firestore.get(threadPath).data.get('memberDocId', '') != '' &&
+           firestore.get(threadPath).data.get('memberDocId', '') in getUserMemberDocIds())
         );
       }
       allow read: if isAdmin() || isSupportThreadRequester();
-      allow write: if (isAdmin() || isSupportThreadRequester()) &&
+      allow create: if (isAdmin() || isSupportThreadRequester()) &&
         request.resource.size < 10 * 1024 * 1024 &&
         request.resource.contentType.matches('(image/(jpeg|png|webp|gif)|application/pdf)');
+      allow delete: if isAdmin();
     }
 
     match /support/pending/{ownerEmail}/{fileId} {
-      allow read: if isAdmin() || (getUserEmail() != '' && getUserEmail().lower() == ownerEmail.lower());
-      allow write: if (isAdmin() || (getUserEmail() != '' && getUserEmail().lower() == ownerEmail.lower())) &&
+      function isPendingOwner() {
+        return getUserEmail() != '' && getUserEmail().lower() == ownerEmail.lower();
+      }
+      allow read: if isAdmin() || isPendingOwner();
+      allow create: if (isAdmin() || isPendingOwner()) &&
         request.resource.size < 10 * 1024 * 1024 &&
         request.resource.contentType.matches('(image/(jpeg|png|webp|gif)|application/pdf)');
+      allow delete: if isAdmin() || isPendingOwner();
     }
 
     match /{allPaths=**} {

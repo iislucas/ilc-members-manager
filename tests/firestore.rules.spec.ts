@@ -3000,7 +3000,8 @@ describe('Firestore Rules', () => {
 
         await db.collection('support_threads').doc('thread-1').set({
           docId: 'thread-1',
-          subject: 'Need help with videos',
+          requesterSpecifiedSubject: 'Need help with videos',
+          adminThreadSubject: 'VOD migration - Phoenix Eye',
           status: 'open',
           channel: 'in_app',
           requesterEmail: REQUESTER_EMAIL,
@@ -3045,6 +3046,24 @@ describe('Firestore Rules', () => {
       );
     });
 
+    it('denies an unverified email account even if its email matches requesterEmail', async () => {
+      const unverifiedDb = testEnv
+        .authenticatedContext('req-unverified', { email: REQUESTER_EMAIL, email_verified: false })
+        .firestore();
+      await assertFails(unverifiedDb.collection('support_threads').doc('thread-1').get());
+      await assertFails(
+        unverifiedDb.collection('support_threads').doc('thread-1').collection('messages').doc('msg-1').get(),
+      );
+    });
+
+    it('denies non-admin unfiltered collection-wide queries on support_threads', async () => {
+      const requesterDb = testEnv.authenticatedContext('req-1', { email: REQUESTER_EMAIL }).firestore();
+      await assertFails(requesterDb.collection('support_threads').get());
+      await assertSucceeds(
+        requesterDb.collection('support_threads').where('requesterEmail', '==', REQUESTER_EMAIL).get(),
+      );
+    });
+
     it('denies the requester from reading admin-only internal_notes even on their own thread', async () => {
       const requesterDb = testEnv.authenticatedContext('req-1', { email: REQUESTER_EMAIL }).firestore();
       await assertFails(
@@ -3085,10 +3104,10 @@ describe('Firestore Rules', () => {
       const adminDb = testEnv.authenticatedContext('admin-1', { email: ADMIN_EMAIL }).firestore();
       for (const db of [requesterDb, adminDb]) {
         await assertFails(
-          db.collection('support_threads').doc('thread-new').set({ subject: 'Bypass' }),
+          db.collection('support_threads').doc('thread-new').set({ requesterSpecifiedSubject: 'Bypass' }),
         );
         await assertFails(
-          db.collection('support_threads').doc('thread-1').update({ status: 'completed' }),
+          db.collection('support_threads').doc('thread-1').update({ adminThreadSubject: 'Bypass' }),
         );
         await assertFails(
           db.collection('support_threads').doc('thread-1').collection('messages').doc('msg-2').set({ bodyText: 'Bypass' }),

@@ -17,7 +17,7 @@ import {
 function makeThread(overrides: Partial<SupportThread>): SupportThread {
   return {
     docId: 'thr_1',
-    subject: 'Missing Vimeo Video',
+    requesterSpecifiedSubject: 'Missing Vimeo Video',
     status: SupportThreadStatus.Open,
     channel: SupportChannel.Email,
     category: SupportCategory.Videos,
@@ -113,7 +113,8 @@ describe('AdminSupportInboxComponent', () => {
       makeThread({ docId: 'thr_open', status: SupportThreadStatus.Open, channel: SupportChannel.Email }),
       makeThread({
         docId: 'thr_mine',
-        subject: 'Grading question',
+        requesterSpecifiedSubject: 'Grading question',
+        adminThreadSubject: 'HK10 Student Level 3 Grading',
         status: SupportThreadStatus.Assigned,
         channel: SupportChannel.InApp,
         assigneeEmail: 'lucas.dixon@iliqchuan.com',
@@ -121,7 +122,7 @@ describe('AdminSupportInboxComponent', () => {
       }),
       makeThread({
         docId: 'thr_done',
-        subject: 'Resolved ticket',
+        requesterSpecifiedSubject: 'Resolved ticket',
         status: SupportThreadStatus.Completed,
         assigneeEmail: 'yen@iliqchuan.com',
       }),
@@ -137,7 +138,11 @@ describe('AdminSupportInboxComponent', () => {
     expect(component.filteredThreads().map((t) => t.docId)).toEqual(['thr_open']);
 
     component.selectTab('mine');
+    fixture.detectChanges();
     expect(component.filteredThreads().map((t) => t.docId)).toEqual(['thr_mine']);
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.textContent).toContain('HK10 Student Level 3 Grading');
+    expect(el.textContent).toContain('User subject: Grading question');
 
     component.selectTab('all');
     expect(component.filteredThreads().length).toBe(2);
@@ -146,7 +151,10 @@ describe('AdminSupportInboxComponent', () => {
     expect(component.filteredThreads().map((t) => t.docId)).toEqual(['thr_open']);
 
     component.channelFilter.set('all');
+    // Search matches requesterSpecifiedSubject AND adminThreadSubject
     component.searchQuery.set('grading');
+    expect(component.filteredThreads().map((t) => t.docId)).toEqual(['thr_mine']);
+    component.searchQuery.set('student level 3');
     expect(component.filteredThreads().map((t) => t.docId)).toEqual(['thr_mine']);
   });
 

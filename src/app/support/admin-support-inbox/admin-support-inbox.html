@@ -152,15 +152,20 @@
           [href]="threadHref(thread.docId)"
         >
           <div class="thread-top">
-            <span class="thread-subject">
-              @if (thread.unreadByAdmin) {
-                <span class="unread-dot" aria-label="Unread"></span>
-              }
-              <span class="identifier-chip">
-                {{ thread.channel === SupportChannel.Email ? 'Email' : 'In-App' }}
+            <div class="thread-subject-group">
+              <span class="thread-subject">
+                @if (thread.unreadByAdmin) {
+                  <span class="unread-dot" aria-label="Unread"></span>
+                }
+                <span class="identifier-chip">
+                  {{ thread.channel === SupportChannel.Email ? 'Email' : 'In-App' }}
+                </span>
+                <span>{{ adminDisplaySubject(thread) }}</span>
               </span>
-              <span>{{ thread.subject }}</span>
-            </span>
+              @if (adminReferenceSubject(thread); as userSubject) {
+                <span class="thread-alt-subject">User subject: {{ userSubject }}</span>
+              }
+            </div>
             <span class="thread-meta">{{ thread.lastMessageAt | date: 'short' }}</span>
           </div>
 
