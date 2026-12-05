@@ -51,7 +51,7 @@ Make sure the following Google Cloud Project APIs are enabled in your console:
 To set the quota project on your authenticated CLI:
 
 ```bash
-export PROJECT="ilc-paris-class-tracker"
+export PROJECT="your-firebase-project-name"
 gcloud auth application-default set-quota-project "${PROJECT}"
 ```
 
@@ -67,7 +67,7 @@ In remote or cloud devboxes (without a local browser), you do **not** need Servi
    Open the printed URL in your browser and paste the verification code back into the prompt.
 3. Configure the project, quota project, and pull secrets:
    ```bash
-   export PROJECT="ilc-paris-class-tracker"
+   export PROJECT="your-firebase-project-name"
    gcloud config set project "${PROJECT}"
    gcloud auth application-default set-quota-project "${PROJECT}"
    export GOOGLE_APPLICATION_CREDENTIALS="$HOME/.config/gcloud/application_default_credentials.json"

@@ -155,7 +155,7 @@ gcloud auth login
 Set project, application default credentials, Login to Firebase:
 
 ```sh
-export PROJECT="ilc-paris-class-tracker"
+export PROJECT="your-firebase-project-name"
 gcloud config set project ${PROJECT}
 gcloud auth application-default login
 pnpm exec firebase login
@@ -169,7 +169,7 @@ On remote VMs or cloud sandboxes without a local browser, you do not need Servic
 
 ```sh
 gcloud auth login --no-launch-browser --update-adc
-export PROJECT="ilc-paris-class-tracker"
+export PROJECT="your-firebase-project-name"
 gcloud config set project "${PROJECT}"
 gcloud auth application-default set-quota-project "${PROJECT}"
 export GOOGLE_APPLICATION_CREDENTIALS="$HOME/.config/gcloud/application_default_credentials.json"

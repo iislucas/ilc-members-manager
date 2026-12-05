@@ -72,7 +72,7 @@ This service used Firebase for the backend.
 - **Storage:** Firebase Cloud Storage.
 - **Firebase functions:** are used to do things like cache data from one collection to another (used for ACLs, and also to make the web client more efficient).
 
-The current Firebase project ID can be found in `.firebaserc` (default: `ilc-paris-class-tracker`), `src/environments/environment.local.ts`, and `functions/src/environment/environment.ts`.
+The current Firebase project ID can be found in `.firebaserc`, `src/environments/environment.local.ts`, and `functions/src/environment/environment.ts`.
 
 ### Cloud / Headless Environment Authentication (AI Agents)
 
@@ -89,9 +89,9 @@ When setting up secrets or deploying from a remote/cloud VM without a local brow
    gcloud auth login --no-launch-browser --update-adc
    ```
    Read the generated `https://accounts.google.com/o/oauth2/auth?...` link from stdout and send it straight to the user in one step so they can sign in and paste back the verification code.
-4. **Once the user replies with the code**, send it to the running `gcloud` process's stdin, then configure the project, ADC quota project, environment variables, and secrets:
+4. **Once the user replies with the code**, send it to the running `gcloud` process's stdin, resolve `PROJECT` from `.firebaserc` (or the target project ID), and configure the project, ADC quota project, environment variables, and secrets:
    ```bash
-   PROJECT="ilc-paris-class-tracker"
+   PROJECT="$(jq -r '.projects.default' .firebaserc)" # or your target Firebase project ID
    gcloud config set project "$PROJECT"
    gcloud auth application-default set-quota-project "$PROJECT"
    export GOOGLE_APPLICATION_CREDENTIALS="$HOME/.config/gcloud/application_default_credentials.json"
@@ -99,14 +99,14 @@ When setting up secrets or deploying from a remote/cloud VM without a local brow
    # Persist for future non-interactive shells:
    sed -i '/case \$- in/,/esac/d' ~/.bashrc 2>/dev/null || true
    grep -qxF 'export GOOGLE_APPLICATION_CREDENTIALS="$HOME/.config/gcloud/application_default_credentials.json"' ~/.bashrc || echo 'export GOOGLE_APPLICATION_CREDENTIALS="$HOME/.config/gcloud/application_default_credentials.json"' >> ~/.bashrc
-   grep -qxF 'export GOOGLE_CLOUD_QUOTA_PROJECT="ilc-paris-class-tracker"' ~/.bashrc || echo 'export GOOGLE_CLOUD_QUOTA_PROJECT="ilc-paris-class-tracker"' >> ~/.bashrc
+   grep -qxF "export GOOGLE_CLOUD_QUOTA_PROJECT=\"$PROJECT\"" ~/.bashrc || echo "export GOOGLE_CLOUD_QUOTA_PROJECT=\"$PROJECT\"" >> ~/.bashrc
    pnpm env:pull -- --force
    pnpm env:check
    ```
 5. **Deploy directly via ADC** (no `firebase login` needed; `GOOGLE_CLOUD_QUOTA_PROJECT` satisfies `firebase.googleapis.com` quota headers):
    ```bash
    pnpm build:all
-   pnpm exec firebase deploy --project ilc-paris-class-tracker --non-interactive
+   pnpm exec firebase deploy --project "$PROJECT" --non-interactive
    ```
 
 ---
