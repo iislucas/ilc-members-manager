@@ -129,11 +129,11 @@
           @switch (activeTab()) {
             @case ('unassigned') {
               <h3>All caught up</h3>
-              <p>No unassigned support messages waiting to be accepted.</p>
+              <p>No unassigned support messages waiting to be handled.</p>
             }
             @case ('mine') {
               <h3>No conversations assigned to you</h3>
-              <p>Accept an unassigned conversation or ask a teammate to hand one off to you.</p>
+              <p>Click "I'll handle this" on an unassigned conversation or ask a teammate to hand one off to you.</p>
             }
             @default {
               <h3>No conversations match your filters</h3>
@@ -196,14 +196,14 @@
 
             @if (thread.status === SupportThreadStatus.Open) {
               @if (claimingThreadId() === thread.docId) {
-                <app-spinner>Accepting...</app-spinner>
+                <app-spinner>Assigning...</app-spinner>
               } @else {
                 <button
                   type="button"
                   class="primary-button"
                   (click)="quickAccept($event, thread)"
                 >
-                  Accept
+                  I'll handle this
                 </button>
               }
             }

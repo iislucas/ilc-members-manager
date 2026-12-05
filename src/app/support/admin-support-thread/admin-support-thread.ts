@@ -4,7 +4,6 @@ import {
   computed,
   DestroyRef,
   effect,
-  HostListener,
   inject,
   input,
   output,
@@ -101,7 +100,7 @@ export class AdminSupportThreadComponent {
   readonly pendingAttachments = signal<SupportAttachment[]>([]);
   readonly isUploading = signal(false);
 
-  // Handoff & Member Context dropdown state
+  // Handoff & inline Member Context panel state
   readonly showHandoffPanel = signal(false);
   readonly handoffTargetEmail = signal('');
   readonly handoffNote = signal('');
@@ -110,19 +109,8 @@ export class AdminSupportThreadComponent {
   // Link member state
   readonly linkMemberQuery = signal('');
 
-  @HostListener('document:keydown.escape')
-  onEscape(): void {
-    if (this.showMemberContext()) {
-      this.showMemberContext.set(false);
-    }
-  }
-
   toggleMemberContext(): void {
     this.showMemberContext.update((open) => !open);
-  }
-
-  closeMemberContext(): void {
-    this.showMemberContext.set(false);
   }
 
   readonly currentAdminEmail = computed(() =>

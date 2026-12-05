@@ -46,121 +46,35 @@
             {{ t.channel === SupportChannel.Email ? 'Via Email' : 'Via Portal Chat' }}
           </span>
           @if (t.assigneeName) {
-            <span class="tag-chip">Owner: {{ t.assigneeName }}</span>
+            <span class="tag-chip">Being handled by: {{ t.assigneeName }}</span>
           }
         </div>
 
-        <!-- Member Context Dropdown anchored to row header -->
-        <div class="member-context-wrap">
-          <button
-            type="button"
-            class="subtle-button member-context-trigger"
-            aria-haspopup="true"
-            [attr.aria-expanded]="showMemberContext()"
-            (click)="toggleMemberContext()"
-          >
-            <app-icon name="person" width="18px" height="18px"></app-icon>
-            @if (linkedMember(); as m) {
-              <span>Member Context</span>
-              @if (m.memberId) {
-                <span class="identifier-chip">{{ m.memberId }}</span>
-              }
-            } @else {
-              <span>Link Member</span>
+        <!-- Inline Member Context toggle button -->
+        <button
+          type="button"
+          class="subtle-button member-context-trigger"
+          [attr.aria-expanded]="showMemberContext()"
+          aria-controls="member-context-panel"
+          (click)="toggleMemberContext()"
+        >
+          <app-icon name="person" width="18px" height="18px"></app-icon>
+          @if (linkedMember(); as m) {
+            <span>Member Context</span>
+            @if (m.memberId) {
+              <span class="identifier-chip">{{ m.memberId }}</span>
             }
-            <app-icon
-              name="chevron_right"
-              width="16px"
-              height="16px"
-              class="context-chevron"
-              [class.open]="showMemberContext()"
-            ></app-icon>
-          </button>
-
-          @if (showMemberContext()) {
-            <div class="menu-overlay transparent" (click)="closeMemberContext()"></div>
-            <div class="member-context-dropdown" role="region" aria-label="Member Context">
-              @if (linkedMember(); as m) {
-                <div class="member-summary">
-                  <div class="member-summary-top">
-                    <strong>{{ m.name || 'Unnamed Member' }}</strong>
-                    <div class="level-info">
-                      @if (m.memberId) {
-                        <span class="identifier-chip">{{ m.memberId }}</span>
-                      }
-                      <span class="tag-chip">{{ m.membershipType }}</span>
-                    </div>
-                  </div>
-                  <dl class="member-kv">
-                    @if (m.currentMembershipExpires) {
-                      <dt>Membership Expires</dt>
-                      <dd>{{ m.currentMembershipExpires }}</dd>
-                    }
-                    @if (m.studentLevel) {
-                      <dt>Student Level</dt>
-                      <dd>{{ m.studentLevel }}</dd>
-                    }
-                    @if (m.applicationLevel) {
-                      <dt>Application Level</dt>
-                      <dd>{{ m.applicationLevel }}</dd>
-                    }
-                    @if (m.instructorId) {
-                      <dt>Instructor ID</dt>
-                      <dd>{{ m.instructorId }}</dd>
-                    }
-                    <dt>Emails</dt>
-                    <dd>{{ m.emails.join(', ') }}</dd>
-                  </dl>
-
-                  <div class="dropdown-sep"></div>
-
-                  <div class="quick-links">
-                    <a class="menu-item" [href]="memberProfileHref(m)" (click)="closeMemberContext()">
-                      <app-icon name="person" width="18px" height="18px"></app-icon>
-                      <span>View Member Profile</span>
-                    </a>
-                    <a class="menu-item" [href]="memberOrdersHref(t.requesterEmail)" (click)="closeMemberContext()">
-                      <app-icon name="receipt_long" width="18px" height="18px"></app-icon>
-                      <span>View Orders</span>
-                    </a>
-                    <a class="menu-item" [href]="memberGradingsHref(m.docId)" (click)="closeMemberContext()">
-                      <app-icon name="mountain" width="18px" height="18px"></app-icon>
-                      <span>View Gradings</span>
-                    </a>
-                    <a class="menu-item" [href]="manageVodHref()" (click)="closeMemberContext()">
-                      <app-icon name="live_tv" width="18px" height="18px"></app-icon>
-                      <span>Manage VOD &amp; Grants</span>
-                    </a>
-                  </div>
-
-                  <div class="dropdown-sep"></div>
-
-                  <button
-                    type="button"
-                    class="delete-button unlink-btn"
-                    [disabled]="isBusy()"
-                    (click)="unlinkMember()"
-                  >
-                    Unlink Member
-                  </button>
-                </div>
-              } @else {
-                <div class="member-summary">
-                  <p class="thread-meta">
-                    No member record matched <strong>{{ t.requesterEmail }}</strong>. Search below to link:
-                  </p>
-                  <app-member-selector
-                    [value]="linkMemberQuery()"
-                    (valueChange)="linkMemberQuery.set($event)"
-                    (memberSelected)="onLinkMemberSelected($event)"
-                    placeholder="Search member to link..."
-                    [disabled]="isBusy()"
-                  ></app-member-selector>
-                </div>
-              }
-            </div>
+          } @else {
+            <span>Link Member</span>
           }
-        </div>
+          <app-icon
+            name="chevron_right"
+            width="16px"
+            height="16px"
+            class="context-chevron"
+            [class.open]="showMemberContext()"
+          ></app-icon>
+        </button>
       </div>
 
       <div class="thread-action-row">
@@ -172,7 +86,7 @@
             (click)="acceptThread(false)"
           >
             <app-icon name="check" width="16px" height="16px"></app-icon>
-            <span>Accept</span>
+            <span>I'll handle this</span>
           </button>
         } @else if (t.assigneeEmail && t.assigneeEmail !== currentAdminEmail() && t.status !== SupportThreadStatus.Completed && t.status !== SupportThreadStatus.Archived) {
           <button
@@ -237,6 +151,106 @@
           </button>
         }
       </div>
+
+      @if (showMemberContext()) {
+        <div
+          id="member-context-panel"
+          class="member-context-panel"
+          role="region"
+          aria-label="Member Context"
+        >
+          @if (linkedMember(); as m) {
+            <div class="member-context-grid">
+              <div class="member-summary">
+                <div class="member-summary-top">
+                  <strong>{{ m.name || 'Unnamed Member' }}</strong>
+                  <div class="level-info">
+                    @if (m.memberId) {
+                      <span class="identifier-chip">{{ m.memberId }}</span>
+                    }
+                    <span class="tag-chip">{{ m.membershipType }}</span>
+                  </div>
+                </div>
+                <dl class="member-kv">
+                  @if (m.currentMembershipExpires) {
+                    <div class="member-kv-item">
+                      <dt>Membership Expires</dt>
+                      <dd>{{ m.currentMembershipExpires }}</dd>
+                    </div>
+                  }
+                  @if (m.studentLevel) {
+                    <div class="member-kv-item">
+                      <dt>Student Level</dt>
+                      <dd>{{ m.studentLevel }}</dd>
+                    </div>
+                  }
+                  @if (m.applicationLevel) {
+                    <div class="member-kv-item">
+                      <dt>Application Level</dt>
+                      <dd>{{ m.applicationLevel }}</dd>
+                    </div>
+                  }
+                  @if (m.instructorId) {
+                    <div class="member-kv-item">
+                      <dt>Instructor ID</dt>
+                      <dd>{{ m.instructorId }}</dd>
+                    </div>
+                  }
+                  <div class="member-kv-item">
+                    <dt>Emails</dt>
+                    <dd>{{ m.emails.join(', ') }}</dd>
+                  </div>
+                </dl>
+              </div>
+
+              <div class="member-context-actions">
+                <div class="quick-links">
+                  <a class="button subtle-button" [href]="memberProfileHref(m)">
+                    <app-icon name="person" width="18px" height="18px"></app-icon>
+                    <span>View Member Profile</span>
+                  </a>
+                  <a class="button subtle-button" [href]="memberOrdersHref(t.requesterEmail)">
+                    <app-icon name="receipt_long" width="18px" height="18px"></app-icon>
+                    <span>View Orders</span>
+                  </a>
+                  <a class="button subtle-button" [href]="memberGradingsHref(m.docId)">
+                    <app-icon name="mountain" width="18px" height="18px"></app-icon>
+                    <span>View Gradings</span>
+                  </a>
+                  <a class="button subtle-button" [href]="manageVodHref()">
+                    <app-icon name="live_tv" width="18px" height="18px"></app-icon>
+                    <span>Manage VOD &amp; Grants</span>
+                  </a>
+                </div>
+
+                <button
+                  type="button"
+                  class="delete-button unlink-btn"
+                  [disabled]="isBusy()"
+                  (click)="unlinkMember()"
+                >
+                  Unlink Member
+                </button>
+              </div>
+            </div>
+          } @else {
+            <div class="member-summary">
+              <p class="thread-meta">
+                No member record matched <strong>{{ t.requesterEmail }}</strong>. Search below to link:
+              </p>
+              <div class="link-member-picker">
+                <app-member-selector
+                  [value]="linkMemberQuery()"
+                  (valueChange)="linkMemberQuery.set($event)"
+                  (memberSelected)="onLinkMemberSelected($event)"
+                  placeholder="Search member to link..."
+                  [disabled]="isBusy()"
+                ></app-member-selector>
+              </div>
+            </div>
+          }
+        </div>
+      }
 
       @if (showHandoffPanel()) {
         <div class="handoff-panel">

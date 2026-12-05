@@ -234,9 +234,11 @@ export class AdminSupportInboxComponent implements OnInit {
       case SupportThreadStatus.Open:
         return 'Unassigned';
       case SupportThreadStatus.Assigned:
-        return thread.assigneeName ? `Accepted · ${thread.assigneeName}` : 'Accepted';
+        return thread.assigneeName ? `Being handled by: ${thread.assigneeName}` : 'In progress';
       case SupportThreadStatus.WaitingOnMember:
-        return thread.assigneeName ? `Waiting on reply · ${thread.assigneeName}` : 'Waiting on reply';
+        return thread.assigneeName
+          ? `Waiting on reply · Being handled by: ${thread.assigneeName}`
+          : 'Waiting on reply';
       case SupportThreadStatus.Completed:
         return 'Completed';
       case SupportThreadStatus.Archived:
