@@ -1,4 +1,7 @@
-<div class="support-page">
+<div
+  class="support-page"
+  [class.has-header-tabs]="featureFlags.supportChatEnabled() && isSignedIn() && !threadId()"
+>
   @if (!featureFlags.supportChatEnabled()) {
     <div class="note-box early-access-card">
       <div class="note-header">
@@ -300,23 +303,40 @@
       </div>
     }
   } @else {
-    <!-- Signed-in Threads List + Ask the Admin Team Form -->
-    <div class="support-toolbar">
-      <div class="support-toolbar-text">
-        <span class="support-intro">
-          Message the ILC admin team directly here — or email
-          <a href="mailto:web-helper-team@iliqchuan.com">web-helper-team&#64;iliqchuan.com</a>.
-        </span>
+    <!-- Top-level header-extension pill-tabs flush under the nav bar -->
+    <div class="header-extension-tabs">
+      <div class="pill-tabs" role="tablist" aria-label="Support sections">
+        <button
+          type="button"
+          role="tab"
+          class="pill-tab"
+          data-label="New Request"
+          [class.active]="activeTab() === 'new'"
+          [attr.aria-selected]="activeTab() === 'new'"
+          (click)="selectTab('new')"
+        >
+          New Request
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="pill-tab"
+          [attr.data-label]="'Past Requests' + (threads().length > 0 ? ' (' + threads().length + ')' : '')"
+          [class.active]="activeTab() === 'past'"
+          [attr.aria-selected]="activeTab() === 'past'"
+          (click)="selectTab('past')"
+        >
+          <span class="tab-label-inline">
+            @if (hasUnreadThreads()) {
+              <span class="unread-dot" aria-label="Unread reply"></span>
+            }
+            <span>Past Requests@if (threads().length > 0) { ({{ threads().length }}) }</span>
+          </span>
+        </button>
       </div>
-      <button
-        type="button"
-        [class]="showNewForm() ? '' : 'primary-button'"
-        (click)="showNewForm.set(!showNewForm())"
-      >
-        <app-icon [name]="showNewForm() ? 'close' : 'add'" width="18px" height="18px"></app-icon>
-        <span>{{ showNewForm() ? 'Cancel' : 'New Message' }}</span>
-      </button>
     </div>
+
+    <app-password-setup [framed]="true" />
 
     @if (errorMessage()) {
       <div class="error-container" role="alert">
@@ -327,7 +347,12 @@
       </div>
     }
 
-    @if (showNewForm() || (!isLoadingList() && threads().length === 0)) {
+    @if (activeTab() === 'new') {
+      <p class="support-intro">
+        Message the ILC admin team directly here — or email
+        <a href="mailto:web-helper-team@iliqchuan.com">web-helper-team&#64;iliqchuan.com</a>.
+      </p>
+
       <form class="support-form" (ngSubmit)="submitMemberNewThread()">
         <div class="form-section">
           <h3>Ask the Admin Team</h3>
@@ -400,46 +425,61 @@
           }
         </div>
       </form>
-    }
-
-    @if (isLoadingList()) {
-      <app-spinner>Loading your conversations...</app-spinner>
-    } @else if (threads().length > 0) {
-      <div class="support-thread-list">
-        @for (t of threads(); track t.docId) {
-          <a
-            class="support-thread-row"
-            [class.unread]="t.unreadByMember"
-            [href]="threadHref(t.docId)"
-          >
-            <div class="thread-row-top">
-              <span class="thread-subject">
-                @if (t.unreadByMember) {
-                  <span class="unread-dot" aria-label="New reply"></span>
-                }
-                {{ t.subject }}
-              </span>
-              <span class="support-meta">{{ t.lastMessageAt | date: 'short' }}</span>
+    } @else {
+      @if (isLoadingList()) {
+        <app-spinner>Loading your conversations...</app-spinner>
+      } @else if (threads().length === 0) {
+        <div class="note-box">
+          <div class="note-header">
+            <app-icon name="mail" width="24px" height="24px"></app-icon>
+            <div>
+              <h3>No past requests yet</h3>
+              <p>Need help with login, videos, membership, or events? Start a new request to message our admin team.</p>
             </div>
-            <p class="thread-preview">{{ t.lastMessagePreview }}</p>
-            <div class="level-info">
-              <span
-                class="identifier-chip"
-                [class.tag-chip]="t.status === SupportThreadStatus.WaitingOnMember || t.status === SupportThreadStatus.Assigned"
-              >
-                {{ memberStatusLabel(t) }}
-              </span>
-              <span class="support-meta">
-                @if (lastReplyAuthorName(t); as authorName) {
-                  Reply by {{ authorName }}
-                } @else {
-                  You replied
-                }
-              </span>
-            </div>
-          </a>
-        }
-      </div>
+          </div>
+          <div class="support-actions-row">
+            <button type="button" class="primary-button" (click)="selectTab('new')">
+              New Request
+            </button>
+          </div>
+        </div>
+      } @else {
+        <div class="support-thread-list">
+          @for (t of threads(); track t.docId) {
+            <a
+              class="support-thread-row"
+              [class.unread]="t.unreadByMember"
+              [href]="threadHref(t.docId)"
+            >
+              <div class="thread-row-top">
+                <span class="thread-subject">
+                  @if (t.unreadByMember) {
+                    <span class="unread-dot" aria-label="New reply"></span>
+                  }
+                  {{ t.subject }}
+                </span>
+                <span class="support-meta">{{ t.lastMessageAt | date: 'short' }}</span>
+              </div>
+              <p class="thread-preview">{{ t.lastMessagePreview }}</p>
+              <div class="level-info">
+                <span
+                  class="identifier-chip"
+                  [class.tag-chip]="t.status === SupportThreadStatus.WaitingOnMember || t.status === SupportThreadStatus.Assigned"
+                >
+                  {{ memberStatusLabel(t) }}
+                </span>
+                <span class="support-meta">
+                  @if (lastReplyAuthorName(t); as authorName) {
+                    Reply by {{ authorName }}
+                  } @else {
+                    You replied
+                  }
+                </span>
+              </div>
+            </a>
+          }
+        </div>
+      }
     }
   }
 </div>

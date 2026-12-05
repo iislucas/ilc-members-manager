@@ -119,6 +119,7 @@ const VIEWS_WITH_OWN_PASSWORD_SETUP: ReadonlySet<Views> = new Set([
   Views.AppNotificationSettings,
   Views.Settings,
   Views.ImportExport,
+  Views.MySupport,
 ]);
 
 @Component({

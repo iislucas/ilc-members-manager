@@ -21,6 +21,7 @@ import { IconComponent } from '../../icons/icon.component';
 import { SpinnerComponent } from '../../spinner/spinner.component';
 import { MarkdownEditor, MarkdownFeature } from '../../markdown-editor/markdown-editor';
 import { MarkdownViewer } from '../../markdown-editor/markdown-viewer';
+import { PasswordSetupComponent } from '../../inline-auth/password-setup.component';
 import {
   SupportAttachment,
   SupportCategory,
@@ -32,6 +33,8 @@ import {
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
+export type MemberSupportTab = 'new' | 'past';
+
 @Component({
   selector: 'app-member-support',
   standalone: true,
@@ -42,6 +45,7 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
     SpinnerComponent,
     MarkdownEditor,
     MarkdownViewer,
+    PasswordSetupComponent,
   ],
   templateUrl: './member-support.html',
   styleUrl: './member-support.scss',
@@ -54,7 +58,7 @@ export class MemberSupportComponent {
   public routingService: RoutingService<AppPathPatterns> = inject(RoutingService);
   private destroyRef = inject(DestroyRef);
 
-  // Optional: when provided, renders the single conversation view; otherwise list/new form
+  // Optional: when provided, renders the single conversation view; otherwise tabbed list/new form
   readonly threadId = input<string>('');
   readonly titleLoaded = output<string>();
 
@@ -77,10 +81,11 @@ export class MemberSupportComponent {
   readonly user = this.firebaseState.user;
   readonly isSignedIn = computed(() => Boolean(this.user()));
 
-  // List state
+  // List & top-level tab state ('new' = New Request, 'past' = Past Requests)
   readonly threads = signal<SupportThread[]>([]);
   readonly isLoadingList = signal(false);
-  readonly showNewForm = signal(false);
+  readonly activeTab = signal<MemberSupportTab>('new');
+  readonly hasUnreadThreads = computed(() => this.threads().some((t) => t.unreadByMember));
 
   // Single thread state
   readonly activeThread = signal<SupportThread | null>(null);
@@ -133,21 +138,30 @@ export class MemberSupportComponent {
   private lastPrefillKey = '';
 
   constructor() {
-    // Pre-fill "Ask the Admin Team" when navigated from the footer's
-    // "I have an issue with this page" action.
+    // Sync active tab and pre-fill "New Request" when navigated via URL params
+    // (e.g., `?tab=past`, `?tab=new`, or footer's `?new=1&page=...&subject=...`).
     effect(() => {
       const params = this.routingService.signals?.[Views.MySupport]?.urlParams;
       if (!params) return;
+      const tabParam = (params.tab?.() || '').trim().toLowerCase();
       const openNew = params.new?.() || '';
       const page = (params.page?.() || '').trim();
       const subject = (params.subject?.() || '').trim();
+
+      if (tabParam === 'past' && !openNew && !page && !subject) {
+        this.activeTab.set('past');
+        return;
+      }
+      if (tabParam === 'new' || openNew || page || subject) {
+        this.activeTab.set('new');
+      }
+
       if (!openNew && !page && !subject) return;
 
       const key = `${openNew}|${page}|${subject}`;
       if (key === this.lastPrefillKey) return;
       this.lastPrefillKey = key;
 
-      this.showNewForm.set(true);
       if (subject) {
         this.newSubject.set(subject);
       }
@@ -430,7 +444,6 @@ export class MemberSupportComponent {
       this.newBodyInitial.set('');
       this.newBodyResetKey.update((k) => k + 1);
       this.newAttachments.set([]);
-      this.showNewForm.set(false);
       this.routingService.navigateTo(`support/${res.threadId}`);
     } catch (err: unknown) {
       this.errorMessage.set(
@@ -438,6 +451,19 @@ export class MemberSupportComponent {
       );
     } finally {
       this.isSubmitting.set(false);
+    }
+  }
+
+  selectTab(tab: MemberSupportTab): void {
+    this.activeTab.set(tab);
+    const params = this.routingService.signals?.[Views.MySupport]?.urlParams;
+    if (params) {
+      params.tab?.set(tab);
+      if (tab === 'past') {
+        params.new?.set('');
+        params.page?.set('');
+        params.subject?.set('');
+      }
     }
   }
 

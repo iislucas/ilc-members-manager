@@ -11,6 +11,7 @@ import { FirebaseStateService } from '../firebase-state.service';
 import { NetworkStateService } from '../network-state.service';
 import { ActionQueueService } from '../action-queue.service';
 import { IncrementalSyncService } from '../incremental-sync.service';
+import { FeatureFlagsService } from '../feature-flags.service';
 import { OfflineBannerComponent } from '../offline-banner/offline-banner.component';
 import { Views } from '../app.config';
 
@@ -44,6 +45,7 @@ export class HeaderComponent {
   networkState = inject(NetworkStateService);
   actionQueue = inject(ActionQueueService);
   incrementalSync = inject(IncrementalSyncService);
+  featureFlags = inject(FeatureFlagsService, { optional: true });
 
   breadcrumbs = input<Breadcrumb[]>([]);
   abbreviateParents = input<boolean>(true);
@@ -95,6 +97,9 @@ export class HeaderComponent {
     if (view === Views.Articles || view === Views.ArticlesCategory) return true;
     if (view === Views.MemberGradings) {
       return !!this.firebaseService.user()?.member?.instructorId;
+    }
+    if (view === Views.MySupport) {
+      return !!this.firebaseService.user() && (this.featureFlags?.supportChatEnabled() ?? true);
     }
     if (view === Views.Notifications) return true;
     if (view === Views.Videos) return true;
