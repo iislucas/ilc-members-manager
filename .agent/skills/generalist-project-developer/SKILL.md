@@ -377,6 +377,8 @@ When implementing work defined by a plan in `docs/plans/`:
   - Always verify with `git log origin/dev..origin/main` (which must be empty) to guarantee `main` never gets ahead of `dev`.
 - **Static Assets & GitHub Pages (`ghpages-site/`)**:
   - Even changes to documentation or `ghpages-site/` (e.g. Logo Maker) must be developed on a branch off `dev`, merged into `dev`, and released to `main`. Never edit or push directly to `main`.
+- **Clickable PR & Issue Links**:
+  - Whenever mentioning a GitHub Pull Request or issue number in chat or documentation, always format it as a clickable Markdown link — e.g. `[PR #<N>](https://github.com/<owner>/<repo>/pull/<N>)` or `[#<N>](https://github.com/<owner>/<repo>/issues/<N>)` (resolving `<owner>/<repo>` from `git remote get-url origin` or `gh repo view`) — so the user can click straight through without searching.
 
 ---
 

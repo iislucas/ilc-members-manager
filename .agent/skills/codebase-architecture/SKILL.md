@@ -328,6 +328,7 @@ Rules tests are in [tests/firestore.rules.spec.ts](../../tests/firestore.rules.s
 - All development and bug fixes branch off and merge into `dev`.
 - `main` is only updated when releasing `dev` to production.
 - Whenever `dev` is merged into `main` (e.g. via GitHub PR), `dev` must immediately be fast-forwarded (`git merge --ff-only origin/main`) and pushed to `origin/dev` so `dev` retains all release merge commits and remains the latest tip.
+- **Clickable PR & Issue Links**: Always format PR and issue numbers as clickable Markdown links (`[PR #<N>](https://github.com/<owner>/<repo>/pull/<N>)`) in responses so the user can open them directly.
 - Full details in [`.agent/skills/generalist-project-developer/SKILL.md`](../generalist-project-developer/SKILL.md).
 
 
