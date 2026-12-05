@@ -155,12 +155,29 @@ gcloud auth login
 Set project, application default credentials, Login to Firebase:
 
 ```sh
-export PROJECT= # ... YOUR PROJECT NAME ...
+export PROJECT="your-firebase-project-name"
 gcloud config set project ${PROJECT}
 gcloud auth application-default login
 pnpm exec firebase login
 # and then select your project
 pnpm exec firebase use --add ${PROJECT}
+```
+
+#### Headless / Cloud Environments (Single-Step via `gcloud` ADC)
+
+On remote VMs or cloud sandboxes without a local browser, you do not need Service Account JSON keys or a separate `firebase login`. Authenticate once with `gcloud` + ADC:
+
+```sh
+gcloud auth login --no-launch-browser --update-adc
+export PROJECT="your-firebase-project-name"
+gcloud config set project "${PROJECT}"
+gcloud auth application-default set-quota-project "${PROJECT}"
+export GOOGLE_APPLICATION_CREDENTIALS="$HOME/.config/gcloud/application_default_credentials.json"
+export GOOGLE_CLOUD_QUOTA_PROJECT="${PROJECT}"
+pnpm env:pull -- --force
+pnpm env:check
+pnpm build:all
+pnpm exec firebase deploy --project "${PROJECT}" --non-interactive
 ```
 
 ### Deploy

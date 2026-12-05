@@ -72,7 +72,42 @@ This service used Firebase for the backend.
 - **Storage:** Firebase Cloud Storage.
 - **Firebase functions:** are used to do things like cache data from one collection to another (used for ACLs, and also to make the web client more efficient).
 
-The current Firebase project ID can be found in the file: `src/environments/environment.local.ts` and `functions/src/environments/environment.ts`.
+The current Firebase project ID can be found in `.firebaserc`, `src/environments/environment.local.ts`, and `functions/src/environment/environment.ts`.
+
+### Cloud / Headless Environment Authentication (AI Agents)
+
+When setting up secrets or deploying from a remote/cloud VM without a local browser:
+
+1. **Do NOT ask the user for Service Account JSON keys** and **do NOT run a separate `firebase login`**. A single `gcloud` OAuth + ADC flow authenticates both `gcloud` (Secret Manager / `pnpm env:pull` / `pnpm env:check`) and `firebase-tools` (`firebase deploy`).
+2. **Ensure Google Cloud SDK (`gcloud`) is installed** (`which gcloud`). If missing, install it non-interactively:
+   ```bash
+   curl -sSL https://sdk.cloud.google.com | bash -s -- --disable-prompts --install-dir="$HOME"
+   export PATH="$HOME/google-cloud-sdk/bin:$PATH"
+   ```
+3. **Start the single headless login immediately** (as a persistent background/daemon process so stdin stays open across turns):
+   ```bash
+   gcloud auth login --no-launch-browser --update-adc
+   ```
+   Read the generated `https://accounts.google.com/o/oauth2/auth?...` link from stdout and send it straight to the user in one step so they can sign in and paste back the verification code.
+4. **Once the user replies with the code**, send it to the running `gcloud` process's stdin, resolve `PROJECT` from `.firebaserc` (or the target project ID), and configure the project, ADC quota project, environment variables, and secrets:
+   ```bash
+   PROJECT="$(jq -r '.projects.default' .firebaserc)" # or your target Firebase project ID
+   gcloud config set project "$PROJECT"
+   gcloud auth application-default set-quota-project "$PROJECT"
+   export GOOGLE_APPLICATION_CREDENTIALS="$HOME/.config/gcloud/application_default_credentials.json"
+   export GOOGLE_CLOUD_QUOTA_PROJECT="$PROJECT"
+   # Persist for future non-interactive shells:
+   sed -i '/case \$- in/,/esac/d' ~/.bashrc 2>/dev/null || true
+   grep -qxF 'export GOOGLE_APPLICATION_CREDENTIALS="$HOME/.config/gcloud/application_default_credentials.json"' ~/.bashrc || echo 'export GOOGLE_APPLICATION_CREDENTIALS="$HOME/.config/gcloud/application_default_credentials.json"' >> ~/.bashrc
+   grep -qxF "export GOOGLE_CLOUD_QUOTA_PROJECT=\"$PROJECT\"" ~/.bashrc || echo "export GOOGLE_CLOUD_QUOTA_PROJECT=\"$PROJECT\"" >> ~/.bashrc
+   pnpm env:pull -- --force
+   pnpm env:check
+   ```
+5. **Deploy directly via ADC** (no `firebase login` needed; `GOOGLE_CLOUD_QUOTA_PROJECT` satisfies `firebase.googleapis.com` quota headers):
+   ```bash
+   pnpm build:all
+   pnpm exec firebase deploy --project "$PROJECT" --non-interactive
+   ```
 
 ---
 
@@ -342,6 +377,8 @@ When implementing work defined by a plan in `docs/plans/`:
   - Always verify with `git log origin/dev..origin/main` (which must be empty) to guarantee `main` never gets ahead of `dev`.
 - **Static Assets & GitHub Pages (`ghpages-site/`)**:
   - Even changes to documentation or `ghpages-site/` (e.g. Logo Maker) must be developed on a branch off `dev`, merged into `dev`, and released to `main`. Never edit or push directly to `main`.
+- **Clickable PR & Issue Links**:
+  - Whenever mentioning a GitHub Pull Request or issue number in chat or documentation, always format it as a clickable Markdown link — e.g. `[PR #<N>](https://github.com/<owner>/<repo>/pull/<N>)` or `[#<N>](https://github.com/<owner>/<repo>/issues/<N>)` (resolving `<owner>/<repo>` from `git remote get-url origin` or `gh repo view`) — so the user can click straight through without searching.
 
 ---
 

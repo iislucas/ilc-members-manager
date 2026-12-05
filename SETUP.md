@@ -52,8 +52,30 @@ To set the quota project on your authenticated CLI:
 
 ```bash
 export PROJECT="your-firebase-project-name"
-gcloud auth application-default set-quota-project ${PROJECT}
+gcloud auth application-default set-quota-project "${PROJECT}"
 ```
+
+### Headless / Cloud Environment Authentication (Single-Step via `gcloud` ADC)
+
+In remote or cloud devboxes (without a local browser), you do **not** need Service Account JSON keys or a separate `firebase login`. One `gcloud` OAuth flow updates Application Default Credentials (ADC) for both Secret Manager (`pnpm env:pull` / `pnpm env:check`) and `firebase-tools`:
+
+1. Ensure `gcloud` is installed (install non-interactively via `curl -sSL https://sdk.cloud.google.com | bash -s -- --disable-prompts` if missing).
+2. Run:
+   ```bash
+   gcloud auth login --no-launch-browser --update-adc
+   ```
+   Open the printed URL in your browser and paste the verification code back into the prompt.
+3. Configure the project, quota project, and pull secrets:
+   ```bash
+   export PROJECT="your-firebase-project-name"
+   gcloud config set project "${PROJECT}"
+   gcloud auth application-default set-quota-project "${PROJECT}"
+   export GOOGLE_APPLICATION_CREDENTIALS="$HOME/.config/gcloud/application_default_credentials.json"
+   export GOOGLE_CLOUD_QUOTA_PROJECT="${PROJECT}"
+   pnpm env:pull -- --force
+   pnpm env:check
+   ```
+4. Deploy directly using `pnpm build:all && pnpm exec firebase deploy --project "${PROJECT}" --non-interactive`.
 
 ### Cloud Functions Environment Configuration
 
