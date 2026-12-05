@@ -73,7 +73,15 @@ describe('MemberSupportComponent', () => {
       imports: [MemberSupportComponent],
       providers: [
         { provide: SupportService, useValue: mockSupportService },
-        { provide: FirebaseStateService, useValue: { user: userSignal } },
+        {
+          provide: FirebaseStateService,
+          useValue: {
+            user: userSignal,
+            offerPasswordSetup: signal(false),
+            passwordSavedNotice: signal(false),
+            completedEmailLinkSignIn: signal<string | null>(null),
+          },
+        },
         {
           provide: FeatureFlagsService,
           useValue: {
@@ -212,5 +220,56 @@ describe('MemberSupportComponent', () => {
       attachments: [],
       asRole: 'member',
     });
+  });
+
+  it('separates New Request form and Past Requests list into top-level header-extension pill-tabs', () => {
+    const pastThread: SupportThread = {
+      docId: 'thr_old',
+      subject: 'Previous issue',
+      status: SupportThreadStatus.Completed,
+      channel: SupportChannel.InApp,
+      category: SupportCategory.Other,
+      requesterEmail: 'me@nik-orlov.com',
+      requesterName: 'Nik Orlov',
+      lastMessagePreview: 'All sorted!',
+      lastMessageAt: '2026-12-01T10:00:00.000Z',
+      lastMessageRole: SupportMessageAuthorRole.Admin,
+      messageCount: 2,
+      internalNoteCount: 0,
+      hasAttachments: false,
+      unreadByAdmin: false,
+      unreadByMember: false,
+      createdAt: '2026-12-01T09:00:00.000Z',
+    };
+    mockSupportService.watchMyThreads.mockImplementation(
+      (_e: string, _m: string | undefined, cb: (list: SupportThread[]) => void) => {
+        cb([pastThread]);
+        return () => {};
+      },
+    );
+
+    userSignal.set({
+      isAdmin: false,
+      firebaseUser: { email: 'me@nik-orlov.com' },
+      member: { docId: 'mem_nik', name: 'Nik Orlov' },
+    });
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    const tabs = Array.from(el.querySelectorAll('.header-extension-tabs .pill-tab')) as HTMLButtonElement[];
+    expect(tabs.length).toBe(2);
+    expect(tabs[0].textContent?.trim()).toBe('New Request');
+    expect(tabs[1].textContent?.trim()).toContain('Past Requests (1)');
+
+    // Default tab ('new'): form is visible, past threads list is NOT rendered underneath
+    expect(el.querySelector('form.support-form')).toBeTruthy();
+    expect(el.querySelector('.support-thread-list')).toBeNull();
+
+    // Switch to 'Past Requests': form is hidden, past threads list is rendered
+    tabs[1].click();
+    fixture.detectChanges();
+    expect(el.querySelector('form.support-form')).toBeNull();
+    expect(el.querySelector('.support-thread-list')).toBeTruthy();
+    expect(el.textContent).toContain('Previous issue');
   });
 });
