@@ -1,10 +1,4 @@
 <div class="support-inbox-page">
-  <app-activity-bar
-    [active]="isSyncing() || claimingThreadId() !== null"
-    [sticky]="true"
-    label="Updating support inbox..."
-  ></app-activity-bar>
-
   <!-- Standard global pill-tabs (from src/styles.scss) -->
   <div class="pill-tabs" role="tablist" aria-label="Support inbox queues">
     <button
@@ -75,15 +69,12 @@
       <span>Manage</span>
     </a>
 
-    @if (isSyncing()) {
-      <app-spinner>Syncing email...</app-spinner>
-    } @else {
-      <button type="button" (click)="syncEmailNow()">
-        <app-icon name="sync" width="18px" height="18px"></app-icon>
-        <span>Sync Email</span>
-      </button>
-    }
+    <button type="button" [disabled]="isSyncing()" (click)="syncEmailNow()">
+      <app-icon name="sync" width="18px" height="18px"></app-icon>
+      <span>{{ isSyncing() ? 'Syncing...' : 'Sync Email' }}</span>
+    </button>
   </div>
+  <app-activity-bar [active]="isSyncing()" label="Syncing email..."></app-activity-bar>
 
   @if (errorMessage()) {
     <div class="error-container" role="alert">
@@ -206,19 +197,22 @@
             </div>
 
             @if (thread.status === SupportThreadStatus.Open) {
-              @if (claimingThreadId() === thread.docId) {
-                <app-spinner>Assigning...</app-spinner>
-              } @else {
-                <button
-                  type="button"
-                  class="primary-button"
-                  (click)="quickAccept($event, thread)"
-                >
-                  I'll handle this
-                </button>
-              }
+              <button
+                type="button"
+                class="primary-button"
+                [disabled]="claimingThreadId() === thread.docId"
+                (click)="quickAccept($event, thread)"
+              >
+                {{ claimingThreadId() === thread.docId ? 'Assigning...' : "I'll handle this" }}
+              </button>
             }
           </div>
+          @if (thread.status === SupportThreadStatus.Open) {
+            <app-activity-bar
+              [active]="claimingThreadId() === thread.docId"
+              label="Assigning conversation..."
+            ></app-activity-bar>
+          }
         </a>
       }
     </div>

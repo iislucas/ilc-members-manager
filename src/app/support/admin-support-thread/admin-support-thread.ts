@@ -119,7 +119,17 @@ export class AdminSupportThreadComponent {
   readonly isLoading = signal(true);
   readonly isLoadingMessages = signal(true);
   readonly isLoadingNotes = signal(true);
-  readonly isBusy = signal(false);
+  readonly isToolbarActionBusy = signal(false);
+  readonly isHandoffBusy = signal(false);
+  readonly isMemberLinkBusy = signal(false);
+  readonly isSavingNote = signal(false);
+  readonly isBusy = computed(
+    () =>
+      this.isToolbarActionBusy() ||
+      this.isHandoffBusy() ||
+      this.isMemberLinkBusy() ||
+      this.isSavingNote(),
+  );
   readonly savingEditMessageId = signal<string | null>(null);
   readonly errorMessage = signal('');
 
@@ -139,19 +149,8 @@ export class AdminSupportThreadComponent {
   readonly hasSendingMessages = computed(() =>
     this.pendingMessages().some((p) => p.state === 'sending'),
   );
-  readonly isActionInProgress = computed(
-    () =>
-      this.isBusy() ||
-      this.isUploading() ||
-      this.isSavingSubject() ||
-      this.savingEditMessageId() !== null ||
-      this.hasSendingMessages(),
-  );
   readonly isComposerWorking = computed(
-    () =>
-      (this.composerMode() === 'note' && this.isBusy()) ||
-      this.isUploading() ||
-      this.hasSendingMessages(),
+    () => this.isSavingNote() || this.isUploading() || this.hasSendingMessages(),
   );
 
   // Handoff & inline Member Context panel state
@@ -387,14 +386,14 @@ export class AdminSupportThreadComponent {
   async acceptThread(force = false): Promise<void> {
     const t = this.thread();
     if (!t) return;
-    this.isBusy.set(true);
+    this.isToolbarActionBusy.set(true);
     this.errorMessage.set('');
     try {
       await this.supportService.claimThread({ threadId: t.docId, force });
     } catch (err: unknown) {
       this.errorMessage.set(err instanceof Error ? err.message : 'Failed to accept conversation.');
     } finally {
-      this.isBusy.set(false);
+      this.isToolbarActionBusy.set(false);
     }
   }
 
@@ -410,7 +409,7 @@ export class AdminSupportThreadComponent {
     const t = this.thread();
     const targetEmail = this.handoffTargetEmail().trim();
     if (!t || !targetEmail) return;
-    this.isBusy.set(true);
+    this.isHandoffBusy.set(true);
     this.errorMessage.set('');
     try {
       await this.supportService.handoffThread({
@@ -423,21 +422,21 @@ export class AdminSupportThreadComponent {
     } catch (err: unknown) {
       this.errorMessage.set(err instanceof Error ? err.message : 'Handoff failed.');
     } finally {
-      this.isBusy.set(false);
+      this.isHandoffBusy.set(false);
     }
   }
 
   async runStatusAction(action: SupportStatusAction): Promise<void> {
     const t = this.thread();
     if (!t) return;
-    this.isBusy.set(true);
+    this.isToolbarActionBusy.set(true);
     this.errorMessage.set('');
     try {
       await this.supportService.updateStatus({ threadId: t.docId, action });
     } catch (err: unknown) {
       this.errorMessage.set(err instanceof Error ? err.message : 'Failed to update status.');
     } finally {
-      this.isBusy.set(false);
+      this.isToolbarActionBusy.set(false);
     }
   }
 
@@ -473,7 +472,7 @@ export class AdminSupportThreadComponent {
     if (!t || !text) return;
 
     if (this.composerMode() === 'note') {
-      this.isBusy.set(true);
+      this.isSavingNote.set(true);
       this.errorMessage.set('');
       try {
         await this.supportService.addInternalNote({
@@ -485,7 +484,7 @@ export class AdminSupportThreadComponent {
       } catch (err: unknown) {
         this.errorMessage.set(err instanceof Error ? err.message : 'Failed to add internal note.');
       } finally {
-        this.isBusy.set(false);
+        this.isSavingNote.set(false);
       }
       return;
     }
@@ -621,7 +620,7 @@ export class AdminSupportThreadComponent {
   async onLinkMemberSelected(member: Member | null): Promise<void> {
     const t = this.thread();
     if (!t || !member) return;
-    this.isBusy.set(true);
+    this.isMemberLinkBusy.set(true);
     this.errorMessage.set('');
     try {
       await this.supportService.linkMember({
@@ -632,21 +631,21 @@ export class AdminSupportThreadComponent {
     } catch (err: unknown) {
       this.errorMessage.set(err instanceof Error ? err.message : 'Failed to link member.');
     } finally {
-      this.isBusy.set(false);
+      this.isMemberLinkBusy.set(false);
     }
   }
 
   async unlinkMember(): Promise<void> {
     const t = this.thread();
     if (!t) return;
-    this.isBusy.set(true);
+    this.isMemberLinkBusy.set(true);
     this.errorMessage.set('');
     try {
       await this.supportService.linkMember({ threadId: t.docId, memberDocId: '' });
     } catch (err: unknown) {
       this.errorMessage.set(err instanceof Error ? err.message : 'Failed to unlink member.');
     } finally {
-      this.isBusy.set(false);
+      this.isMemberLinkBusy.set(false);
     }
   }
 }

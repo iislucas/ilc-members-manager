@@ -2,12 +2,6 @@
   class="support-page"
   [class.has-header-tabs]="featureFlags.supportChatEnabled() && isSignedIn() && !threadId()"
 >
-  <app-activity-bar
-    [active]="isActionInProgress()"
-    [sticky]="true"
-    label="Updating support request..."
-  ></app-activity-bar>
-
   @if (!featureFlags.supportChatEnabled()) {
     <div class="note-box early-access-card">
       <div class="note-header">
@@ -134,14 +128,11 @@
             <a class="inline-link-button" [href]="loginHref()">Sign in</a>
             to attach screenshots and track all replies.
           </span>
-          @if (isSubmitting()) {
-            <app-spinner>Sending message...</app-spinner>
-          } @else {
-            <button type="submit" class="primary-button" [disabled]="!canSubmitGuest()">
-              Send Message
-            </button>
-          }
+          <button type="submit" class="primary-button" [disabled]="!canSubmitGuest()">
+            {{ isSubmitting() ? 'Sending...' : 'Send Message' }}
+          </button>
         </div>
+        <app-activity-bar [active]="isSubmitting()" label="Sending message..."></app-activity-bar>
       </form>
     }
   } @else if (threadId()) {
@@ -198,6 +189,7 @@
                 Cancel
               </button>
             </div>
+            <app-activity-bar [active]="isSavingSubject()" label="Saving subject..."></app-activity-bar>
           } @else {
             <div class="subject-display-row">
               <h2 class="thread-subject-title">{{ memberDisplaySubject(t) }}</h2>
@@ -259,7 +251,6 @@
       </div>
 
       <div class="support-composer">
-        <app-activity-bar [active]="isComposerWorking()" label="Sending reply..."></app-activity-bar>
         <div class="composer-label">Add another remark</div>
 
         @if (t.status === SupportThreadStatus.Completed) {
@@ -327,6 +318,7 @@
             Send Reply
           </button>
         </div>
+        <app-activity-bar [active]="isComposerWorking()" label="Sending reply..."></app-activity-bar>
       </div>
     }
   } @else {
@@ -427,28 +419,28 @@
         }
 
         <div class="form-actions">
-          @if (isUploading()) {
-            <app-spinner>Uploading attachment...</app-spinner>
-          } @else {
-            <label class="button outlined-button file-upload-trigger">
-              <app-icon name="upload_file" width="18px" height="18px"></app-icon>
-              <span>Attach Screenshot / PDF</span>
-              <input
-                type="file"
-                accept="image/png,image/jpeg,image/webp,image/gif,application/pdf"
-                multiple
-                (change)="onNewFileSelected($event)"
-              />
-            </label>
-          }
-          @if (isSubmitting()) {
-            <app-spinner>Sending message...</app-spinner>
-          } @else {
-            <button type="submit" class="primary-button" [disabled]="!canSubmitMemberNew()">
-              Send Message
-            </button>
-          }
+          <label
+            class="button outlined-button file-upload-trigger"
+            [class.disabled]="isUploading()"
+          >
+            <app-icon name="upload_file" width="18px" height="18px"></app-icon>
+            <span>{{ isUploading() ? 'Uploading...' : 'Attach Screenshot / PDF' }}</span>
+            <input
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif,application/pdf"
+              multiple
+              [disabled]="isUploading()"
+              (change)="onNewFileSelected($event)"
+            />
+          </label>
+          <button type="submit" class="primary-button" [disabled]="!canSubmitMemberNew()">
+            {{ isSubmitting() ? 'Sending...' : 'Send Message' }}
+          </button>
         </div>
+        <app-activity-bar
+          [active]="isSubmitting() || isUploading()"
+          [label]="isUploading() ? 'Uploading attachment...' : 'Sending message...'"
+        ></app-activity-bar>
       </form>
     } @else {
       @if (isLoadingList()) {
