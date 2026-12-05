@@ -2,6 +2,7 @@
 @use "../../styles" as *;
 
 footer {
+  position: relative;
   display: flex;
   justify-content: center;
   align-items: center;
@@ -58,6 +59,7 @@ footer {
   z-index: 1001;
   color: $text-primary;
   text-align: left;
+  box-sizing: border-box;
 
   a.menu-item {
     color: $text-primary;
@@ -83,9 +85,22 @@ footer {
 }
 
 @media (max-width: 600px) {
+  .footer-support-wrap {
+    position: static;
+  }
+
   .support-popup-menu {
-    right: auto;
-    left: 50%;
-    transform: translateX(-50%);
+    left: 1rem;
+    right: 1rem;
+    bottom: calc(100% + 8px);
+    min-width: 0;
+    width: auto;
+    max-width: 360px;
+    margin: 0 auto;
+    transform: none;
+
+    a.menu-item {
+      white-space: normal;
+    }
   }
 }
