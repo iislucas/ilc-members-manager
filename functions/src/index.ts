@@ -238,6 +238,24 @@ lazyAll(
   ['syncInboundSupportEmails', 'manualSyncSupportEmails'],
 );
 
+lazyAll(
+  () =>
+    require('./class-attendance/class-attendance-actions') as typeof import('./class-attendance/class-attendance-actions'),
+  ['checkInToClass', 'cancelClassCheckIn', 'manualCheckInStudent'],
+);
+
+lazyAll(
+  () =>
+    require('./class-attendance/class-index') as typeof import('./class-attendance/class-index'),
+  ['refreshClassIndex', 'syncClassCalendarIndex'],
+);
+
+lazy(
+  () =>
+    require('./class-attendance/checkin-manifest') as typeof import('./class-attendance/checkin-manifest'),
+  'checkInManifest',
+);
+
 Object.defineProperty(exports, 'actions', {
   enumerable: true,
   configurable: true,

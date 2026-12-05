@@ -1,0 +1,184 @@
+@use "../../../scss_variables" as v;
+
+.calendar-checkin-page {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  padding: 0.75rem 0 2rem;
+}
+
+.owner-header-bar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.75rem;
+  padding-bottom: 0.75rem;
+  border-bottom: 1px solid v.$border-color-light;
+}
+
+.owner-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+
+  h2 {
+    margin: 0;
+  }
+}
+
+.owner-location {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  margin-top: 0.25rem;
+  font-size: 0.88rem;
+  color: v.$text-secondary;
+}
+
+.owner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+
+  button,
+  a {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+  }
+}
+
+.checkin-bar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.6rem;
+}
+
+.inline-auth-wrap {
+  margin-top: 0.75rem;
+}
+
+.status-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.classes-section-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+
+  h3 {
+    margin: 0;
+    color: v.$heading-accent-color;
+  }
+
+  button {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+  }
+}
+
+.calendar-classes-list {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid v.$row-border-color;
+}
+
+.class-option-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.9rem 0.75rem;
+  border-bottom: 1px solid v.$row-border-color;
+  @include v.row-highlight-base;
+
+  &:hover {
+    @include v.row-highlight-active;
+  }
+
+  &.class-option-featured {
+    border-left-color: v.$heading-accent-color;
+    background-color: v.$row-highlight-bg;
+  }
+}
+
+.class-option-main {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.class-option-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.live-badge {
+  border-color: v.$heading-accent-color;
+  color: v.$heading-accent-color;
+  font-weight: 600;
+}
+
+.class-time-meta {
+  font-size: 0.88rem;
+  color: v.$text-secondary;
+}
+
+.class-option-title {
+  font-size: 1.05rem;
+  font-weight: 600;
+  text-align: left;
+}
+
+.class-option-location {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.86rem;
+  color: v.$text-secondary;
+}
+
+.class-option-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  flex-shrink: 0;
+
+  button {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+  }
+}
+
+.checked-in-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-weight: 600;
+}
+
+@media (max-width: 600px) {
+  .class-option-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .class-option-actions {
+    justify-content: flex-start;
+  }
+}

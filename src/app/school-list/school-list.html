@@ -147,6 +147,14 @@
                   (click)="$event.stopPropagation()"
                   >Class Calendar</a
                 >
+                @if (featureFlags.classCheckInEnabled() && school.schoolId) {
+                  <a
+                    class="subtle-button"
+                    [href]="'/schools/' + school.schoolId + '/attendance'"
+                    (click)="$event.stopPropagation()"
+                    >Attendance &amp; QR</a
+                  >
+                }
               </div>
             }
           </div>

@@ -57,6 +57,16 @@ export class ClassCalendarService {
     return this.fetchEvents(calendarId, { timeMin, timeMax });
   }
 
+  // Fetches events within an explicit [timeMin, timeMax] ISO window (used by class check-in & QR rosters).
+  getEventsInRange(
+    calendarId: string,
+    timeMin: string,
+    timeMax: string,
+    maxResults = 30,
+  ): Promise<GoogleCalendarEventItem[]> {
+    return this.fetchEvents(calendarId, { timeMin, timeMax, maxResults });
+  }
+
   /**
    * Private helper method to fetch events using the getCalendarEvents Firebase function.
    * This centralizes the logic for making the callable request and handling responses.

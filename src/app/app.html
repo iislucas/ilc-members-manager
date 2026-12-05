@@ -86,6 +86,8 @@
               [calendarId]="instructorCalendarId()"
               [calendarOwnerName]="instructorCalendarOwnerName()"
               [calendarLoading]="findInstructorsService.instructors.loading()"
+              [ownerType]="ClassCalendarOwnerType.Instructor"
+              [ownerId]="routingService.signals[Views.ClassCalendarView].pathVars.instructorId()"
             ></app-class-calendar>
           } @loading (minimum 150ms) {
             <app-spinner class="view-loading">Loading calendar...</app-spinner>
@@ -99,6 +101,8 @@
               [calendarId]="schoolCalendarId()"
               [calendarOwnerName]="schoolCalendarOwnerName()"
               [calendarLoading]="dataService.schools.loading()"
+              [ownerType]="ClassCalendarOwnerType.School"
+              [ownerId]="routingService.signals[Views.SchoolCalendarView].pathVars.schoolId()"
             ></app-class-calendar>
           } @loading (minimum 150ms) {
             <app-spinner class="view-loading">Loading calendar...</app-spinner>
@@ -259,6 +263,69 @@
             <app-member-support></app-member-support>
           } @loading (minimum 150ms) {
             <app-spinner class="view-loading">Loading support...</app-spinner>
+          } @placeholder {
+            <div></div>
+          }
+        }
+        @case (Views.ClassCheckIn) {
+          @defer (prefetch on idle) {
+            <app-class-check-in></app-class-check-in>
+          } @loading (minimum 150ms) {
+            <app-spinner class="view-loading">Loading class check-in...</app-spinner>
+          } @placeholder {
+            <div></div>
+          }
+        }
+        @case (Views.SchoolCalendarCheckIn) {
+          @defer (prefetch on idle) {
+            <app-calendar-check-in
+              [ownerType]="ClassCalendarOwnerType.School"
+              [ownerId]="routingService.signals[Views.SchoolCalendarCheckIn].pathVars.schoolId()"
+              (titleLoaded)="onCheckInTitleLoaded($event)"
+            ></app-calendar-check-in>
+          } @loading (minimum 150ms) {
+            <app-spinner class="view-loading">Loading class check-in...</app-spinner>
+          } @placeholder {
+            <div></div>
+          }
+        }
+        @case (Views.InstructorCalendarCheckIn) {
+          @defer (prefetch on idle) {
+            <app-calendar-check-in
+              [ownerType]="ClassCalendarOwnerType.Instructor"
+              [ownerId]="routingService.signals[Views.InstructorCalendarCheckIn].pathVars.instructorId()"
+              (titleLoaded)="onCheckInTitleLoaded($event)"
+            ></app-calendar-check-in>
+          } @loading (minimum 150ms) {
+            <app-spinner class="view-loading">Loading class check-in...</app-spinner>
+          } @placeholder {
+            <div></div>
+          }
+        }
+        @case (Views.SchoolClassCheckIn) {
+          @defer (prefetch on idle) {
+            <app-class-specific-check-in
+              [ownerType]="ClassCalendarOwnerType.School"
+              [ownerId]="routingService.signals[Views.SchoolClassCheckIn].pathVars.schoolId()"
+              [eventId]="routingService.signals[Views.SchoolClassCheckIn].pathVars.eventId()"
+              (titleLoaded)="onCheckInTitleLoaded($event)"
+            ></app-class-specific-check-in>
+          } @loading (minimum 150ms) {
+            <app-spinner class="view-loading">Loading class check-in...</app-spinner>
+          } @placeholder {
+            <div></div>
+          }
+        }
+        @case (Views.InstructorClassCheckIn) {
+          @defer (prefetch on idle) {
+            <app-class-specific-check-in
+              [ownerType]="ClassCalendarOwnerType.Instructor"
+              [ownerId]="routingService.signals[Views.InstructorClassCheckIn].pathVars.instructorId()"
+              [eventId]="routingService.signals[Views.InstructorClassCheckIn].pathVars.eventId()"
+              (titleLoaded)="onCheckInTitleLoaded($event)"
+            ></app-class-specific-check-in>
+          } @loading (minimum 150ms) {
+            <app-spinner class="view-loading">Loading class check-in...</app-spinner>
           } @placeholder {
             <div></div>
           }
@@ -1240,6 +1307,32 @@
             }
           } @else {
             <app-not-found></app-not-found>
+          }
+        }
+        @case (Views.SchoolAttendance) {
+          @defer (prefetch on idle) {
+            <app-class-attendance-admin
+              [ownerType]="ClassCalendarOwnerType.School"
+              [ownerId]="routingService.signals[Views.SchoolAttendance].pathVars.schoolId()"
+              (titleLoaded)="onCheckInTitleLoaded($event)"
+            ></app-class-attendance-admin>
+          } @loading (minimum 150ms) {
+            <app-spinner class="view-loading">Loading school attendance...</app-spinner>
+          } @placeholder {
+            <div></div>
+          }
+        }
+        @case (Views.InstructorAttendance) {
+          @defer (prefetch on idle) {
+            <app-class-attendance-admin
+              [ownerType]="ClassCalendarOwnerType.Instructor"
+              [ownerId]="routingService.signals[Views.InstructorAttendance].pathVars.instructorId()"
+              (titleLoaded)="onCheckInTitleLoaded($event)"
+            ></app-class-attendance-admin>
+          } @loading (minimum 150ms) {
+            <app-spinner class="view-loading">Loading instructor attendance...</app-spinner>
+          } @placeholder {
+            <div></div>
           }
         }
         @default {

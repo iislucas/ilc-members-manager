@@ -26,6 +26,7 @@ import { collection, getDocs, getFirestore, query, where, limit } from 'firebase
 import { FIREBASE_APP, AppPathPatterns, Views } from '../app.config';
 import { DataManagerService } from '../data-manager.service';
 import { FirebaseStateService } from '../firebase-state.service';
+import { FeatureFlagsService } from '../feature-flags.service';
 import { RoutingService } from '../routing.service';
 import { IconComponent } from '../icons/icon.component';
 import { SpinnerComponent } from '../spinner/spinner.component';
@@ -51,6 +52,7 @@ import { EventItemComponent } from '../events-calendar/event-item/event-item';
 export class SchoolViewComponent implements OnInit {
   private dataService = inject(DataManagerService);
   private firebaseState = inject(FirebaseStateService);
+  protected featureFlags = inject(FeatureFlagsService);
   private firebaseApp = inject(FIREBASE_APP);
   private db = getFirestore(this.firebaseApp);
   routingService = inject(RoutingService<AppPathPatterns>);
@@ -117,6 +119,17 @@ export class SchoolViewComponent implements OnInit {
     });
   });
 
+  // Attendance & QR route for school owners/managers when ClassCheckIn feature is enabled.
+  schoolAttendanceHref = computed<string | null>(() => {
+    const s = this.school();
+    if (!s || !s.schoolId || !this.canManageSchool() || !this.featureFlags.classCheckInEnabled()) {
+      return null;
+    }
+    return this.routingService.hrefForView(Views.SchoolAttendance, {
+      schoolId: s.schoolId,
+    });
+  });
+
   toggleMenu() {
     this.menuOpen.update((v) => !v);
   }
@@ -133,6 +146,20 @@ export class SchoolViewComponent implements OnInit {
     const s = this.school();
     if (!s || !s.schoolClassGoogleCalendarId || !s.schoolId) return '';
     return `/calendar/school/${encodeURIComponent(s.schoolId)}`;
+  });
+
+  // Link to the school's class check-in page when configured and enabled.
+  classCheckInHref = computed(() => {
+    const s = this.school();
+    if (
+      !s ||
+      !s.schoolClassGoogleCalendarId ||
+      !s.schoolId ||
+      !this.featureFlags.classCheckInEnabled()
+    ) {
+      return '';
+    }
+    return `/check-in/school/${encodeURIComponent(s.schoolId)}`;
   });
 
   // Link to the events search page, pre-filtered to this school.

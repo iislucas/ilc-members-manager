@@ -244,6 +244,30 @@
 
       @case ('practice') {
         <div class="cards-grid">
+          @if (featureFlags.classCheckInEnabled()) {
+            <!-- Check-In to Class -->
+            <a class="card" [href]="routingService.hrefForView(Views.ClassCheckIn)">
+              <div class="icon-container">
+                <app-icon name="how_to_reg" width="48px" height="48px"></app-icon>
+              </div>
+              <div class="content">
+                <h2>
+                  Check-In to Class
+                  @if (featureFlags.classCheckInRollout(); as rollout) {
+                    <span
+                      class="rollout-icon-badge"
+                      [title]="rollout.label"
+                      [attr.aria-label]="rollout.label"
+                    >
+                      <app-icon [name]="rollout.icon" width="16px" height="16px"></app-icon>
+                    </span>
+                  }
+                </h2>
+                <p>Check in to classes at your favorite schools or nearby</p>
+              </div>
+            </a>
+          }
+
           <!-- Events & Workshops -->
           <a class="card" [href]="routingService.hrefForView(Views.EventsCalendar)">
             <div class="icon-container">

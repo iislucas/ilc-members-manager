@@ -45,6 +45,7 @@ import {
   IdAssignmentComponent,
 } from '../id-assignment/id-assignment';
 import { FirebaseStateService } from '../firebase-state.service';
+import { FeatureFlagsService } from '../feature-flags.service';
 
 @Component({
   selector: 'app-school-edit',
@@ -66,6 +67,7 @@ import { FirebaseStateService } from '../firebase-state.service';
 export class SchoolEditComponent {
   membersService = inject(DataManagerService);
   stateService = inject(FirebaseStateService);
+  protected featureFlags = inject(FeatureFlagsService);
   private firebaseApp = inject(FIREBASE_APP);
   private routingService: RoutingService<AppPathPatterns> =
     inject(RoutingService);

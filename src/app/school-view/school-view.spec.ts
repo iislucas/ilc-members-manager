@@ -77,6 +77,9 @@ describe('SchoolViewComponent', () => {
       if (view === Views.SchoolMembers) {
         return `/school/${pathVars?.['schoolId']}/members`;
       }
+      if (view === Views.SchoolAttendance) {
+        return `/schools/${pathVars?.['schoolId']}/attendance`;
+      }
       return '#';
     });
 
@@ -277,10 +280,12 @@ describe('SchoolViewComponent', () => {
       const menuItems: HTMLAnchorElement[] = Array.from(
         fixture.nativeElement.querySelectorAll('.profile-actions-menu a.menu-item'),
       );
-      expect(menuItems.length).toBe(2);
+      expect(menuItems.length).toBe(3);
       expect(menuItems[0].getAttribute('href')).toBe('/schools/SCH-1/edit');
       expect(menuItems[1].textContent).toContain('View students');
       expect(menuItems[1].getAttribute('href')).toBe('/school/SCH-1/members');
+      expect(menuItems[2].textContent).toContain('Class Attendance');
+      expect(menuItems[2].getAttribute('href')).toBe('/schools/SCH-1/attendance');
     });
   });
 });

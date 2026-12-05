@@ -1,0 +1,385 @@
+/* calendar-check-in.ts
+ *
+ * Calendar-level Class Check-In page:
+ *   - /check-in/school/:schoolId
+ *   - /check-in/instructor/:instructorId
+ *
+ * Target of the permanent Calendar QR code and installable as a dedicated
+ * standalone PWA (`start_url` points directly back to this calendar).
+ * Displays the calendar's most relevant classes with respect to current time,
+ * linking each option to its class-specific check-in URL and supporting 1-tap check-in.
+ */
+
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  effect,
+  inject,
+  input,
+  OnDestroy,
+  output,
+  signal,
+  untracked,
+} from '@angular/core';
+import { DatePipe } from '@angular/common';
+import {
+  collection,
+  getDocs,
+  getFirestore,
+  limit,
+  query,
+  where,
+} from 'firebase/firestore';
+import { AppPathPatterns, FIREBASE_APP, Views } from '../../app.config';
+import { RoutingService } from '../../routing.service';
+import { FirebaseStateService } from '../../firebase-state.service';
+import { FeatureFlagsService } from '../../feature-flags.service';
+import { DataManagerService } from '../../data-manager.service';
+import { FindInstructorsService } from '../../find-instructors.service';
+import {
+  CalendarOwnerMetadata,
+  ClassAttendanceService,
+} from '../class-attendance.service';
+import { PwaManifestService } from '../pwa-manifest.service';
+import { IconComponent } from '../../icons/icon.component';
+import { SpinnerComponent } from '../../spinner/spinner.component';
+import { InlineAuthComponent } from '../../inline-auth/inline-auth.component';
+import { FirestoreCollection } from '../../../../functions/src/data-model/collections';
+import {
+  firestoreDocToSchool,
+  School,
+} from '../../../../functions/src/data-model/schools';
+import {
+  firestoreDocToInstructorPublicData,
+  InstructorPublicData,
+} from '../../../../functions/src/data-model/members';
+import { extractGoogleCalendarId } from '../../../../functions/src/calendar.types';
+import {
+  buildFavoriteKey,
+  ClassCalendarOwnerType,
+  ClassCheckInMethod,
+  ClassIndexEntry,
+  ClassTimeProximity,
+  rankCalendarClassesByTime,
+  RankedClassProposal,
+} from '../../../../functions/src/data-model/class-attendance';
+
+@Component({
+  selector: 'app-calendar-check-in',
+  standalone: true,
+  imports: [DatePipe, IconComponent, SpinnerComponent, InlineAuthComponent],
+  templateUrl: './calendar-check-in.html',
+  styleUrl: './calendar-check-in.scss',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+})
+export class CalendarCheckInComponent implements OnDestroy {
+  private firebaseApp = inject(FIREBASE_APP);
+  private db = getFirestore(this.firebaseApp);
+  protected routingService: RoutingService<AppPathPatterns> = inject(RoutingService);
+  protected firebaseState = inject(FirebaseStateService);
+  protected featureFlags = inject(FeatureFlagsService);
+  private dataService = inject(DataManagerService);
+  private findInstructorsService = inject(FindInstructorsService);
+  protected attendanceService = inject(ClassAttendanceService);
+  protected pwaManifest = inject(PwaManifestService);
+
+  ownerType = input.required<ClassCalendarOwnerType>();
+  ownerId = input.required<string>();
+  titleLoaded = output<string>();
+
+  protected readonly Views = Views;
+  protected readonly ClassCalendarOwnerType = ClassCalendarOwnerType;
+  protected readonly ClassTimeProximity = ClassTimeProximity;
+  protected readonly ClassCheckInMethod = ClassCheckInMethod;
+
+  protected readonly user = this.firebaseState.user;
+  protected readonly isSignedIn = computed(() => Boolean(this.user()));
+
+  protected readonly ownerMeta = signal<CalendarOwnerMetadata | null>(null);
+  protected readonly ownerLoading = signal(true);
+  protected readonly ownerError = signal<string | null>(null);
+
+  protected readonly classes = signal<ClassIndexEntry[]>([]);
+  protected readonly classesLoading = signal(false);
+  protected readonly classesError = signal<string | null>(null);
+
+  protected readonly busyEventId = signal<string | null>(null);
+  protected readonly actionError = signal<string | null>(null);
+  protected readonly actionSuccess = signal<string | null>(null);
+  protected readonly showIosInstallTip = signal(false);
+  protected readonly showInlineSignIn = signal(false);
+
+  protected readonly rankedClasses = computed<RankedClassProposal[]>(() =>
+    rankCalendarClassesByTime(this.classes()),
+  );
+
+  protected readonly isFavorited = computed(() => {
+    const meta = this.ownerMeta();
+    if (!meta) return false;
+    return this.attendanceService.isFavorite(meta.ownerType, meta.ownerId);
+  });
+
+  protected readonly canManageAttendance = computed(() => {
+    const u = this.user();
+    const meta = this.ownerMeta();
+    if (!u || !meta) return false;
+    if (u.isAdmin) return true;
+    if (meta.ownerType === ClassCalendarOwnerType.School) {
+      return (
+        u.schoolsManaged.includes(meta.ownerDocId) ||
+        u.schoolsManaged.includes(meta.ownerId)
+      );
+    }
+    return (
+      u.member.docId === meta.ownerDocId ||
+      u.member.instructorId === meta.ownerId
+    );
+  });
+
+  constructor() {
+    effect(() => {
+      const type = this.ownerType();
+      const id = this.ownerId();
+      if (!id) return;
+      untracked(() => this.loadOwnerAndClasses(type, id));
+    });
+  }
+
+  ngOnDestroy(): void {
+    this.pwaManifest.resetToDefaultManifest();
+  }
+
+  protected async loadOwnerAndClasses(
+    ownerType: ClassCalendarOwnerType,
+    rawOwnerId: string,
+  ): Promise<void> {
+    this.ownerLoading.set(true);
+    this.ownerError.set(null);
+    this.classesError.set(null);
+
+    try {
+      const meta = await this.resolveOwner(ownerType, rawOwnerId);
+      if (!meta) {
+        this.ownerMeta.set(null);
+        this.ownerError.set(
+          ownerType === ClassCalendarOwnerType.School
+            ? `School "${rawOwnerId}" was not found.`
+            : `Instructor "${rawOwnerId}" was not found.`,
+        );
+        return;
+      }
+
+      this.ownerMeta.set(meta);
+      this.titleLoaded.emit(`${meta.ownerName} Check-In`);
+      this.pwaManifest.setCheckInManifest({
+        ownerType: meta.ownerType,
+        ownerId: meta.ownerId,
+        ownerName: meta.ownerName,
+      });
+
+      if (!meta.calendarId) {
+        this.classes.set([]);
+        return;
+      }
+
+      await this.refreshClasses(meta);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to load class calendar.';
+      this.ownerError.set(msg);
+    } finally {
+      this.ownerLoading.set(false);
+    }
+  }
+
+  protected async refreshClasses(metaArg?: CalendarOwnerMetadata): Promise<void> {
+    const meta = metaArg ?? this.ownerMeta();
+    if (!meta || !meta.calendarId) return;
+    this.classesLoading.set(true);
+    this.classesError.set(null);
+    try {
+      const items = await this.attendanceService.loadLiveCalendarClasses(meta, {
+        lookbackHours: 12,
+        lookaheadDays: 14,
+        maxResults: 30,
+      });
+      this.classes.set(items);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not load upcoming classes.';
+      this.classesError.set(msg);
+    } finally {
+      this.classesLoading.set(false);
+    }
+  }
+
+  private async resolveOwner(
+    ownerType: ClassCalendarOwnerType,
+    rawOwnerId: string,
+  ): Promise<CalendarOwnerMetadata | null> {
+    const ownerId = rawOwnerId.trim();
+    if (ownerType === ClassCalendarOwnerType.School) {
+      let school: School | null =
+        this.dataService.schools.get(ownerId) ??
+        this.dataService.schools.entries().find((s) => s.schoolId === ownerId) ??
+        null;
+      if (!school) {
+        const snap = await getDocs(
+          query(
+            collection(this.db, FirestoreCollection.Schools),
+            where('schoolId', '==', ownerId),
+            limit(1),
+          ),
+        );
+        if (!snap.empty) {
+          school = firestoreDocToSchool(snap.docs[0]);
+        }
+      }
+      if (!school) return null;
+      return {
+        ownerType: ClassCalendarOwnerType.School,
+        ownerId: school.schoolId || school.docId,
+        ownerDocId: school.docId,
+        ownerName: school.schoolName || school.schoolId,
+        calendarId: extractGoogleCalendarId(school.schoolClassGoogleCalendarId || ''),
+        defaultLocation: [
+          school.schoolAddress,
+          school.schoolCity,
+          school.schoolCountyOrState,
+          school.schoolCountry,
+        ]
+          .filter(Boolean)
+          .join(', '),
+        city: school.schoolCity || '',
+        country: school.schoolCountry || '',
+      };
+    }
+
+    let instructor: InstructorPublicData | null =
+      this.findInstructorsService.instructors.get(ownerId) ??
+      this.findInstructorsService.instructors
+        .entries()
+        .find((i) => i.instructorId === ownerId) ??
+      null;
+    if (!instructor) {
+      const snap = await getDocs(
+        query(
+          collection(this.db, FirestoreCollection.Instructors),
+          where('instructorId', '==', ownerId),
+          limit(1),
+        ),
+      );
+      if (!snap.empty) {
+        instructor = firestoreDocToInstructorPublicData(snap.docs[0]);
+      }
+    }
+    if (!instructor) return null;
+    return {
+      ownerType: ClassCalendarOwnerType.Instructor,
+      ownerId: instructor.instructorId || instructor.docId,
+      ownerDocId: instructor.docId,
+      ownerName: instructor.name || instructor.instructorId,
+      calendarId: extractGoogleCalendarId(instructor.publicClassGoogleCalendarId || ''),
+      defaultLocation: [
+        instructor.publicRegionOrCity,
+        instructor.publicCountyOrState,
+        instructor.country,
+      ]
+        .filter(Boolean)
+        .join(', '),
+      city: instructor.publicRegionOrCity || '',
+      country: instructor.country || '',
+    };
+  }
+
+  protected async toggleFavorite(): Promise<void> {
+    const meta = this.ownerMeta();
+    if (!meta || !meta.calendarId) return;
+    const key = buildFavoriteKey(meta.ownerType, meta.ownerId);
+    if (this.isFavorited()) {
+      await this.attendanceService.removeFavorite(key);
+      this.actionSuccess.set(`Removed "${meta.ownerName}" from your favorites.`);
+    } else {
+      await this.attendanceService.addFavorite({
+        ownerType: meta.ownerType,
+        ownerId: meta.ownerId,
+        ownerDocId: meta.ownerDocId,
+        ownerName: meta.ownerName,
+        calendarId: meta.calendarId,
+      });
+      this.actionSuccess.set(`Saved "${meta.ownerName}" to your check-in favorites.`);
+    }
+  }
+
+  protected async installAsPwa(): Promise<void> {
+    if (this.pwaManifest.canPromptInstall()) {
+      await this.pwaManifest.promptInstall();
+    } else {
+      this.showIosInstallTip.update((v) => !v);
+    }
+  }
+
+  protected activeCheckInFor(entry: ClassIndexEntry) {
+    const key = this.attendanceService.classLookupKey(
+      entry.ownerType,
+      entry.ownerId,
+      entry.calendarEventId,
+    );
+    return this.attendanceService.activeCheckInByClassKey().get(key) ?? null;
+  }
+
+  protected async checkInTo(entry: ClassIndexEntry): Promise<void> {
+    if (!this.isSignedIn()) {
+      this.showInlineSignIn.set(true);
+      return;
+    }
+    this.busyEventId.set(entry.calendarEventId);
+    this.actionError.set(null);
+    this.actionSuccess.set(null);
+    try {
+      const res = await this.attendanceService.checkIn({
+        ownerType: entry.ownerType,
+        ownerId: entry.ownerId,
+        calendarEventId: entry.calendarEventId,
+        classSummary: entry.summary,
+        classStartTime: entry.startTime,
+        classEndTime: entry.endTime,
+        classLocation: entry.location,
+        method: ClassCheckInMethod.CalendarQr,
+      });
+      this.actionSuccess.set(
+        res.alreadyCheckedIn
+          ? `You are already checked in to "${entry.summary}".`
+          : `Checked in to "${entry.summary}"!`,
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Check-in failed.';
+      this.actionError.set(msg);
+    } finally {
+      this.busyEventId.set(null);
+    }
+  }
+
+  protected async undoCheckIn(checkInDocId: string, summary: string): Promise<void> {
+    this.actionError.set(null);
+    this.actionSuccess.set(null);
+    try {
+      await this.attendanceService.cancelCheckIn(checkInDocId);
+      this.actionSuccess.set(`Cancelled check-in for "${summary}".`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not cancel check-in.';
+      this.actionError.set(msg);
+    }
+  }
+
+  protected loginHref(): string {
+    const returnUrl = this.attendanceService.calendarCheckInPath(
+      this.ownerType(),
+      this.ownerId(),
+    );
+    return this.routingService.hrefForView(Views.Login, { returnUrl });
+  }
+
+  protected googleMapsUrl(location: string): string {
+    return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(location)}`;
+  }
+}
