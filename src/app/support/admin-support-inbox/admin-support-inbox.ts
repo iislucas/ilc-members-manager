@@ -24,6 +24,8 @@ import {
   SupportChannel,
   SupportThread,
   SupportThreadStatus,
+  getAdminDisplaySubject,
+  getAdminReferenceSubject,
 } from '../../../../functions/src/data-model/support';
 
 export type SupportInboxTab = 'unassigned' | 'mine' | 'all' | 'completed' | 'archived';
@@ -48,6 +50,8 @@ export class AdminSupportInboxComponent implements OnInit {
   readonly SupportChannel = SupportChannel;
   readonly categoryLabels = SUPPORT_CATEGORY_LABELS;
   readonly rolloutStageLabels = FEATURE_ROLLOUT_STAGE_LABELS;
+  readonly adminDisplaySubject = getAdminDisplaySubject;
+  readonly adminReferenceSubject = getAdminReferenceSubject;
 
   readonly featureSettingsHref = computed(() =>
     this.routingService.hrefForView(Views.Settings, { tab: 'features' }),
@@ -133,7 +137,8 @@ export class AdminSupportInboxComponent implements OnInit {
 
       if (q) {
         const hay = [
-          t.subject,
+          t.adminThreadSubject || '',
+          t.requesterSpecifiedSubject,
           t.requesterName,
           t.requesterEmail,
           t.memberId || '',
@@ -195,7 +200,7 @@ export class AdminSupportInboxComponent implements OnInit {
     this.statusMessage.set('');
     try {
       await this.supportService.claimThread({ threadId: thread.docId });
-      this.statusMessage.set(`Accepted "${thread.subject}".`);
+      this.statusMessage.set(`Accepted "${this.adminDisplaySubject(thread)}".`);
       this.openThread(thread.docId);
     } catch (err: unknown) {
       this.errorMessage.set(

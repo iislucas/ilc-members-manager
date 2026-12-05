@@ -59,7 +59,10 @@ export interface SupportAttachment {
 
 export interface SupportThread {
   docId: string;
-  subject: string;
+  /** Subject specified/edited by the requester (member or guest). */
+  requesterSpecifiedSubject: string;
+  /** Optional subject set by admins for internal clarity/memory. */
+  adminThreadSubject?: string;
   status: SupportThreadStatus;
   channel: SupportChannel;
   category: SupportCategory;
@@ -332,6 +335,24 @@ export interface MarkSupportThreadReadResponse {
   success: boolean;
 }
 
+export interface UpdateSupportThreadSubjectRequest {
+  threadId: string;
+  /**
+   * New subject text.
+   * - When `asRole === 'admin'`, updates `adminThreadSubject` (empty string clears it).
+   * - When `asRole === 'member'`, updates `requesterSpecifiedSubject` (2-200 chars).
+   */
+  subject: string;
+  asRole: SupportReplyRole;
+}
+
+export interface UpdateSupportThreadSubjectResponse {
+  success: boolean;
+  threadId: string;
+  requesterSpecifiedSubject: string;
+  adminThreadSubject?: string;
+}
+
 export interface SyncInboundSupportEmailsResponse {
   success: boolean;
   configured: boolean;
@@ -345,11 +366,47 @@ export interface SyncInboundSupportEmailsResponse {
 // Pure Helpers & Parsers
 // ---------------------------------------------------------------------------
 
+type ThreadSubjectFields = Partial<
+  Pick<SupportThread, 'requesterSpecifiedSubject' | 'adminThreadSubject'>
+> & { subject?: string };
+
+/** Returns the requester's subject (with fallback to legacy `subject` field). */
+export function getRequesterSubject(thread: ThreadSubjectFields): string {
+  return (thread.requesterSpecifiedSubject || thread.subject || '(No Subject)').trim();
+}
+
+/** Admin primary subject: prefers `adminThreadSubject`, falls back to `requesterSpecifiedSubject`. */
+export function getAdminDisplaySubject(thread: ThreadSubjectFields): string {
+  return (thread.adminThreadSubject || '').trim() || getRequesterSubject(thread);
+}
+
+/** Small secondary reference subject for admins: requester's subject when admin set a different one. */
+export function getAdminReferenceSubject(thread: ThreadSubjectFields): string | null {
+  const adminSubj = (thread.adminThreadSubject || '').trim();
+  const reqSubj = getRequesterSubject(thread);
+  if (!adminSubj || adminSubj === reqSubj) return null;
+  return reqSubj;
+}
+
+/** Member primary subject: prefers `requesterSpecifiedSubject`, falls back to `adminThreadSubject`. */
+export function getMemberDisplaySubject(thread: ThreadSubjectFields): string {
+  const reqSubj = (thread.requesterSpecifiedSubject || thread.subject || '').trim();
+  return reqSubj || (thread.adminThreadSubject || '').trim() || '(No Subject)';
+}
+
+/** Small secondary reference subject for members: admin's subject when set and different from requester's. */
+export function getMemberReferenceSubject(thread: ThreadSubjectFields): string | null {
+  const adminSubj = (thread.adminThreadSubject || '').trim();
+  const reqSubj = getRequesterSubject(thread);
+  if (!adminSubj || adminSubj === reqSubj) return null;
+  return adminSubj;
+}
+
 export function initSupportThread(): SupportThread {
   const now = new Date().toISOString();
   return {
     docId: '',
-    subject: '',
+    requesterSpecifiedSubject: '',
     status: SupportThreadStatus.Open,
     channel: SupportChannel.InApp,
     category: SupportCategory.Other,
@@ -368,12 +425,24 @@ export function initSupportThread(): SupportThread {
 }
 
 export function firestoreDocToSupportThread(doc: GenericFsDoc): SupportThread {
-  const data = (doc.data() || {}) as Partial<SupportThread>;
-  return {
+  const data = (doc.data() || {}) as Partial<SupportThread> & { subject?: string };
+  const requesterSpecifiedSubject = (
+    data.requesterSpecifiedSubject ||
+    data.subject ||
+    ''
+  ).trim();
+  const adminThreadSubject = (data.adminThreadSubject || '').trim() || undefined;
+  const thread: SupportThread = {
     ...initSupportThread(),
     ...data,
     docId: doc.id,
+    requesterSpecifiedSubject,
+    ...(adminThreadSubject ? { adminThreadSubject } : {}),
   };
+  if (!adminThreadSubject) {
+    delete thread.adminThreadSubject;
+  }
+  return thread;
 }
 
 export function firestoreDocToSupportMessage(doc: GenericFsDoc): SupportMessage {

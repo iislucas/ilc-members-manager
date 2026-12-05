@@ -12,6 +12,7 @@ import {
   replyToSupportThreadCore,
   SupportCallerContext,
   updateSupportThreadStatusCore,
+  updateSupportThreadSubjectCore,
 } from './support-actions';
 import {
   SUPPORT_MESSAGE_SCHEMA_VERSION,
@@ -820,5 +821,131 @@ describe('support-actions', () => {
     });
     expect(reply2.messageId).toBe(reply1.messageId);
     expect(mem.listCollection(`support_threads/${created.threadId}/messages`).length).toBe(2);
+  });
+
+  it('allows admins to set/clear adminThreadSubject and members to rename requesterSpecifiedSubject independently', async () => {
+    const created = await createSupportThreadCore(db, memberNik, {
+      subject: 'Question about videos',
+      bodyText: 'Need access to my videos.',
+    });
+
+    const threadPath = `support_threads/${created.threadId}`;
+    expect(mem.getDoc(threadPath)?.requesterSpecifiedSubject).toBe('Question about videos');
+    expect(mem.getDoc(threadPath)?.adminThreadSubject).toBeUndefined();
+
+    // Admin sets internal clarity title without modifying requesterSpecifiedSubject
+    const adminRenamed = await updateSupportThreadSubjectCore(db, adminLucas, {
+      threadId: created.threadId,
+      subject: 'HK10 Vimeo Migration - 13 titles',
+      asRole: 'admin',
+    });
+    expect(adminRenamed.adminThreadSubject).toBe('HK10 Vimeo Migration - 13 titles');
+    expect(adminRenamed.requesterSpecifiedSubject).toBe('Question about videos');
+    expect(mem.getDoc(threadPath)?.adminThreadSubject).toBe('HK10 Vimeo Migration - 13 titles');
+    expect(mem.getDoc(threadPath)?.requesterSpecifiedSubject).toBe('Question about videos');
+
+    // Member updates their own subject without affecting adminThreadSubject
+    const memberRenamed = await updateSupportThreadSubjectCore(db, memberNik, {
+      threadId: created.threadId,
+      subject: 'My Vimeo video library access',
+      asRole: 'member',
+    });
+    expect(memberRenamed.requesterSpecifiedSubject).toBe('My Vimeo video library access');
+    expect(memberRenamed.adminThreadSubject).toBe('HK10 Vimeo Migration - 13 titles');
+    expect(mem.getDoc(threadPath)?.requesterSpecifiedSubject).toBe('My Vimeo video library access');
+    expect(mem.getDoc(threadPath)?.adminThreadSubject).toBe('HK10 Vimeo Migration - 13 titles');
+
+    // Member cannot edit adminThreadSubject
+    await expect(
+      updateSupportThreadSubjectCore(db, memberNik, {
+        threadId: created.threadId,
+        subject: 'Spoofed admin title',
+        asRole: 'admin',
+      }),
+    ).rejects.toThrow(/admin privileges/i);
+
+    // Non-requester admin cannot edit requesterSpecifiedSubject in member role
+    await expect(
+      updateSupportThreadSubjectCore(db, adminLucas, {
+        threadId: created.threadId,
+        subject: 'Admin overwriting user title',
+        asRole: 'member',
+      }),
+    ).rejects.toThrow(/only the thread requester/i);
+
+    // Admin can clear adminThreadSubject back to empty so UI falls back to requesterSpecifiedSubject
+    const cleared = await updateSupportThreadSubjectCore(db, adminLucas, {
+      threadId: created.threadId,
+      subject: '   ',
+      asRole: 'admin',
+    });
+    expect(cleared.adminThreadSubject).toBeUndefined();
+    expect(mem.getDoc(threadPath)?.adminThreadSubject).toBeUndefined();
+  });
+
+  it('rejects cross-thread and traversal attachment storage paths on thread creation and replies', async () => {
+    const created = await createSupportThreadCore(db, memberNik, {
+      subject: 'Attachment check',
+      bodyText: 'Testing attachment scoping',
+      attachments: [
+        {
+          id: 'ok_pending',
+          fileName: 'receipt.png',
+          contentType: 'image/png',
+          sizeBytes: 1024,
+          storagePath: 'support/pending/me@nik-orlov.com/123_receipt.png',
+        },
+        {
+          id: 'evil_other_user',
+          fileName: 'victim.pdf',
+          contentType: 'application/pdf',
+          sizeBytes: 1024,
+          storagePath: 'support/pending/victim@example.com/secret.pdf',
+        },
+        {
+          id: 'evil_other_thread',
+          fileName: 'other.pdf',
+          contentType: 'application/pdf',
+          sizeBytes: 1024,
+          storagePath: 'support/thr_victim/attachments/secret.pdf',
+        },
+        {
+          id: 'evil_traversal',
+          fileName: 'trav.png',
+          contentType: 'image/png',
+          sizeBytes: 1024,
+          storagePath: 'support/pending/me@nik-orlov.com/../victim@example.com/a.png',
+        },
+      ],
+    });
+
+    const initialMsg = mem.getDoc(`support_threads/${created.threadId}/messages/${created.messageId}`);
+    const initialAtts = initialMsg?.attachments as Array<{ id: string }>;
+    expect(initialAtts.map((a) => a.id)).toEqual(['ok_pending']);
+
+    const reply = await replyToSupportThreadCore(db, memberNik, {
+      threadId: created.threadId,
+      bodyText: 'Adding reply attachment',
+      asRole: 'member',
+      attachments: [
+        {
+          id: 'ok_thread',
+          fileName: 'screen.png',
+          contentType: 'image/png',
+          sizeBytes: 512,
+          storagePath: `support/${created.threadId}/attachments/456_screen.png`,
+        },
+        {
+          id: 'evil_other_thread_reply',
+          fileName: 'stolen.pdf',
+          contentType: 'application/pdf',
+          sizeBytes: 512,
+          storagePath: 'support/thr_other/attachments/stolen.pdf',
+        },
+      ],
+    });
+    const replyMsg = mem.getDoc(`support_threads/${created.threadId}/messages/${reply.messageId}`);
+    const replyAtts = replyMsg?.attachments as Array<{ id: string }>;
+    expect(replyAtts.map((a) => a.id)).toEqual(['ok_thread']);
   });
 });

@@ -25,6 +25,59 @@
 
     <!-- Flat thread toolbar header (distinct from message bubbles below) -->
     <div class="thread-toolbar-header">
+      <div class="thread-subject-header">
+        @if (isEditingSubject()) {
+          <div class="subject-edit-row">
+            <input
+              type="text"
+              class="subject-edit-input"
+              maxlength="200"
+              placeholder="Admin subject (leave blank to use user's subject)"
+              aria-label="Admin thread subject"
+              [ngModel]="subjectDraft()"
+              (ngModelChange)="subjectDraft.set($event)"
+              (keydown.enter)="saveSubject()"
+              (keydown.escape)="cancelEditSubject()"
+            />
+            @if (isSavingSubject()) {
+              <app-spinner>Saving...</app-spinner>
+            } @else {
+              <button type="button" class="primary-button" (click)="saveSubject()">Save</button>
+              @if (t.adminThreadSubject) {
+                <button
+                  type="button"
+                  class="subtle-button"
+                  title="Clear custom admin subject and fall back to user's subject"
+                  (click)="saveSubject(true)"
+                >
+                  Reset
+                </button>
+              }
+              <button type="button" (click)="cancelEditSubject()">Cancel</button>
+            }
+          </div>
+          @if (t.requesterSpecifiedSubject) {
+            <div class="thread-alt-subject">User subject: {{ t.requesterSpecifiedSubject }}</div>
+          }
+        } @else {
+          <div class="subject-display-row">
+            <h2 class="thread-subject-title">{{ adminDisplaySubject(t) }}</h2>
+            <button
+              type="button"
+              class="icon-only-button"
+              title="Edit admin subject"
+              aria-label="Edit admin subject"
+              (click)="startEditSubject()"
+            >
+              <app-icon name="edit" width="16px" height="16px"></app-icon>
+            </button>
+          </div>
+          @if (adminReferenceSubject(t); as userSubject) {
+            <div class="thread-alt-subject">User subject: {{ userSubject }}</div>
+          }
+        }
+      </div>
+
       <div class="toolbar-meta-row">
         <div class="level-info">
           <span

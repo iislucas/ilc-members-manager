@@ -41,6 +41,8 @@ import {
   SupportThreadStatus,
   SyncInboundSupportEmailsResponse,
   extractSupportThreadRef,
+  getAdminDisplaySubject,
+  getMemberDisplaySubject,
   isAutoReplyOrBounce,
   makeSupportPreview,
   stripQuotedEmailReply,
@@ -382,7 +384,7 @@ export async function ingestInboundEmailMessage(
   if (!existingThread) {
     const subject = (parsed.subject || '(No Subject)').trim().slice(0, 200);
     const threadDoc: Omit<SupportThread, 'docId'> = {
-      subject,
+      requesterSpecifiedSubject: subject,
       status: SupportThreadStatus.Open,
       channel: SupportChannel.Email,
       category: inferCategoryFromSubject(subject, cleanText),
@@ -496,6 +498,8 @@ export async function ingestInboundEmailMessage(
   await batch.commit();
 
   const replySnippet = makeSupportNotificationSnippet(cleanText);
+  const adminSubject = getAdminDisplaySubject(existingThread);
+  const memberSubject = getMemberDisplaySubject(existingThread);
   if (!senderIsAdmin) {
     // Notify ONLY the assigned admin when assigned; otherwise notify all admins
     if (ownerStillAdmin) {
@@ -503,12 +507,12 @@ export async function ingestInboundEmailMessage(
         await notifyMemberDocIds(db, assigneeIds, {
           kind: NotificationKind.SupportThreadMemberReplied,
           audience: NotificationAudience.You,
-          markdown: `New email reply in [${existingThread.subject}](/admin/support/${threadRef.id}) — **${authorName}**: "${replySnippet}"`,
+          markdown: `New email reply in [${adminSubject}](/admin/support/${threadRef.id}) — **${authorName}**: "${replySnippet}"`,
           createdAt: nowIso,
           dismissed: false,
           data: {
             threadId: threadRef.id,
-            subject: existingThread.subject,
+            subject: adminSubject,
             messageId: messageRef.id,
             requesterName: authorName,
             actorName: authorName,
@@ -524,12 +528,12 @@ export async function ingestInboundEmailMessage(
         {
           kind: NotificationKind.SupportThreadMemberReplied,
           audience: NotificationAudience.Admin,
-          markdown: `New email reply in unassigned thread [${existingThread.subject}](/admin/support/${threadRef.id}) — **${authorName}**: "${replySnippet}"`,
+          markdown: `New email reply in unassigned thread [${adminSubject}](/admin/support/${threadRef.id}) — **${authorName}**: "${replySnippet}"`,
           createdAt: nowIso,
           dismissed: false,
           data: {
             threadId: threadRef.id,
-            subject: existingThread.subject,
+            subject: adminSubject,
             messageId: messageRef.id,
             requesterName: authorName,
             actorName: authorName,
@@ -542,12 +546,12 @@ export async function ingestInboundEmailMessage(
     await notifyMemberDocIds(db, [existingThread.memberDocId], {
       kind: NotificationKind.SupportThreadAdminReplied,
       audience: NotificationAudience.You,
-      markdown: `Reply in [${existingThread.subject}](/support/${threadRef.id}) — **${authorName}**: "${replySnippet}"`,
+      markdown: `Reply in [${memberSubject}](/support/${threadRef.id}) — **${authorName}**: "${replySnippet}"`,
       createdAt: nowIso,
       dismissed: false,
       data: {
         threadId: threadRef.id,
-        subject: existingThread.subject,
+        subject: memberSubject,
         messageId: messageRef.id,
         actorName: authorName,
         latestSnippet: replySnippet,

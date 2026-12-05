@@ -49,6 +49,8 @@ import {
   SyncInboundSupportEmailsResponse,
   UpdateSupportThreadStatusRequest,
   UpdateSupportThreadStatusResponse,
+  UpdateSupportThreadSubjectRequest,
+  UpdateSupportThreadSubjectResponse,
   firestoreDocToSupportInternalNote,
   firestoreDocToSupportMessage,
   firestoreDocToSupportThread,
@@ -449,6 +451,16 @@ export class SupportService {
     const fn = httpsCallable<MarkSupportThreadReadRequest, MarkSupportThreadReadResponse>(
       this.requireFunctions(),
       'markSupportThreadRead',
+    );
+    return (await fn(req)).data;
+  }
+
+  async updateSubject(
+    req: UpdateSupportThreadSubjectRequest,
+  ): Promise<UpdateSupportThreadSubjectResponse> {
+    const fn = httpsCallable<UpdateSupportThreadSubjectRequest, UpdateSupportThreadSubjectResponse>(
+      this.requireFunctions(),
+      'updateSupportThreadSubject',
     );
     return (await fn(req)).data;
   }

@@ -65,7 +65,7 @@ service cloud.firestore {
     }
 
     function getUserMemberDocIds() {
-      return hasAcl() ? get(aclPath()).data.memberDocIds : [];
+      return hasAcl() ? get(aclPath()).data.get('memberDocIds', []) : [];
     }
 
     function isFullMember() {
@@ -585,10 +585,11 @@ service cloud.firestore {
 
       match /messages/{messageId} {
         function isParentThreadRequester() {
-          let t = get(/databases/$(database)/documents/support_threads/$(threadId)).data;
-          return hasAuthEmail() && (
-            authEmailLower() == t.requesterEmail ||
-            (t.get('memberDocId', '') != '' && t.memberDocId in getUserMemberDocIds())
+          let threadPath = /databases/$(database)/documents/support_threads/$(threadId);
+          return hasAuthEmail() && exists(threadPath) && (
+            authEmailLower() == get(threadPath).data.get('requesterEmail', '') ||
+            (get(threadPath).data.get('memberDocId', '') != '' &&
+             get(threadPath).data.get('memberDocId', '') in getUserMemberDocIds())
           );
         }
         allow read: if isAdmin() || isParentThreadRequester();
