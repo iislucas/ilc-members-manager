@@ -1,10 +1,4 @@
 <div class="support-thread-page">
-  <app-activity-bar
-    [active]="isActionInProgress()"
-    [sticky]="true"
-    label="Updating support conversation..."
-  ></app-activity-bar>
-
   @if (isLoading()) {
     <app-spinner>Loading conversation...</app-spinner>
   } @else if (!thread()) {
@@ -69,6 +63,7 @@
               Cancel
             </button>
           </div>
+          <app-activity-bar [active]="isSavingSubject()" label="Saving subject..."></app-activity-bar>
           @if (t.requesterSpecifiedSubject) {
             <div class="thread-alt-subject">User subject: {{ t.requesterSpecifiedSubject }}</div>
           }
@@ -217,6 +212,10 @@
           </button>
         }
       </div>
+      <app-activity-bar
+        [active]="isToolbarActionBusy()"
+        label="Updating conversation status..."
+      ></app-activity-bar>
 
       @if (showMemberContext()) {
         <div
@@ -315,6 +314,10 @@
               </div>
             </div>
           }
+          <app-activity-bar
+            [active]="isMemberLinkBusy()"
+            label="Updating linked member..."
+          ></app-activity-bar>
         </div>
       }
 
@@ -344,7 +347,7 @@
             />
           </div>
           <div class="thread-action-row">
-            <button type="button" (click)="showHandoffPanel.set(false)">
+            <button type="button" [disabled]="isHandoffBusy()" (click)="showHandoffPanel.set(false)">
               Cancel
             </button>
             <button
@@ -353,9 +356,13 @@
               [disabled]="isBusy() || !handoffTargetEmail()"
               (click)="submitHandoff()"
             >
-              Confirm Hand Off
+              {{ isHandoffBusy() ? 'Handing off...' : 'Confirm Hand Off' }}
             </button>
           </div>
+          <app-activity-bar
+            [active]="isHandoffBusy()"
+            label="Handing off conversation..."
+          ></app-activity-bar>
         </div>
       }
     </div>
@@ -413,11 +420,6 @@
 
       <!-- Dual-mode Composer aligned and bordered like "us" messages above -->
       <div class="support-composer" [class.is-note]="composerMode() === 'note'">
-        <app-activity-bar
-          [active]="isComposerWorking()"
-          [label]="composerMode() === 'note' ? 'Saving internal note...' : 'Sending reply...'"
-        ></app-activity-bar>
-
         <div class="pill-tabs" role="tablist" aria-label="Composer mode">
           <button
             type="button"
@@ -511,16 +513,20 @@
           <button
             type="button"
             [class]="composerMode() === 'note' ? 'admin-button' : 'primary-button'"
-            [disabled]="isUploading() || (composerMode() === 'note' && isBusy()) || !draftText().trim()"
+            [disabled]="isUploading() || (composerMode() === 'note' && isSavingNote()) || !draftText().trim()"
             (click)="submitComposer()"
           >
             @if (composerMode() === 'note') {
-              {{ isBusy() ? 'Saving note...' : 'Add Internal Note' }}
+              {{ isSavingNote() ? 'Saving note...' : 'Add Internal Note' }}
             } @else {
               Send Reply
             }
           </button>
         </div>
+        <app-activity-bar
+          [active]="isComposerWorking()"
+          [label]="composerMode() === 'note' ? 'Saving internal note...' : 'Sending reply...'"
+        ></app-activity-bar>
       </div>
     </div>
   }

@@ -126,7 +126,6 @@
 
   @if (isEditing()) {
     <div class="inline-edit-box">
-      <app-activity-bar [active]="isSavingEdit()" label="Saving message edit..."></app-activity-bar>
       <div class="markdown-editor-slot">
         @for (k of [editSessionKey()]; track k) {
           <app-markdown-editor
@@ -158,6 +157,7 @@
           </button>
         </div>
       </div>
+      <app-activity-bar [active]="isSavingEdit()" label="Saving message edit..."></app-activity-bar>
     </div>
   } @else {
     <div class="message-body">

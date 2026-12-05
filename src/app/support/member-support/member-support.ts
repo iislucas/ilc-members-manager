@@ -150,14 +150,6 @@ export class MemberSupportComponent {
   readonly hasSendingMessages = computed(() =>
     this.pendingMessages().some((p) => p.state === 'sending'),
   );
-  readonly isActionInProgress = computed(
-    () =>
-      this.isSubmitting() ||
-      this.isUploading() ||
-      this.isSavingSubject() ||
-      this.savingEditMessageId() !== null ||
-      this.hasSendingMessages(),
-  );
   readonly isComposerWorking = computed(
     () => this.isUploading() || this.hasSendingMessages(),
   );
