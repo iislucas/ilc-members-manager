@@ -55,9 +55,9 @@
                   <dt>Recorded</dt>
                   <dd>{{ range }}</dd>
                 }
-                @if (s.instructorName) {
-                  <dt>Instructor</dt>
-                  <dd>{{ s.instructorName }}</dd>
+                @if (formatVideoInstructors(s); as instructorsLabel) {
+                  <dt>{{ (s.instructors?.length || 0) > 1 ? 'Instructors' : 'Instructor' }}</dt>
+                  <dd>{{ instructorsLabel }}</dd>
                 }
                 <dt>Series ID</dt>
                 <dd><code>{{ s.seriesId }}</code></dd>

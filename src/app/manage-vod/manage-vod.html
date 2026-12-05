@@ -325,10 +325,10 @@
                   }
                 </div>
                 <div class="video-sub-row">
-                  @if (video.instructorName) {
+                  @if (formatInstructors(video); as instNames) {
                     <span class="instructor-tag">
                       <app-icon name="person"></app-icon>
-                      {{ video.instructorName }}
+                      {{ instNames }}
                     </span>
                   }
                   @if (video.recordedDate) {
@@ -606,11 +606,11 @@
                 <app-icon name="schedule"></app-icon>
                 <span>{{ formatDuration(series.totalDurationSeconds) }} Total Runtime</span>
               </span>
-              @if (series.instructorName) {
+              @if (formatInstructors(series); as seriesInsts) {
                 <span class="dot-sep">&bull;</span>
                 <span class="meta-item">
                   <app-icon name="person"></app-icon>
-                  <span>{{ series.instructorName }}</span>
+                  <span>{{ seriesInsts }}</span>
                 </span>
               }
               @if (series.recordedDate) {
@@ -855,7 +855,7 @@
             </div>
             <div class="drawer-preview-meta">
               <h4>{{ d.title }}</h4>
-              <p class="drawer-instructor">{{ d.instructorName || 'Featured Instructor' }}</p>
+              <p class="drawer-instructor">{{ formatInstructors(d) || 'Featured Instructor' }}</p>
               <div class="drawer-chips">
                 <span class="status-badge" [class]="getStatusClass(d.vodStatus)">
                   {{ d.vodStatus }}

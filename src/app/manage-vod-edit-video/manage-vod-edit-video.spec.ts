@@ -81,6 +81,7 @@ describe('ManageVodEditVideoComponent', () => {
       getVideoById: vi.fn((id: string) => Promise.resolve(sampleVideos.find((v) => v.docId === id) ?? null)),
       updateVideoMetadata: vi.fn().mockResolvedValue(undefined),
       systemTags: signal([]),
+      instructors: new SearchableSet<'instructorId', any>(['name', 'instructorId'], 'instructorId', []),
       tagsSet: new SearchableSet<'tag', any>(['tag', 'label', 'description'], 'tag', []),
       getTagMeta: vi.fn().mockReturnValue(null),
     };
@@ -233,5 +234,50 @@ describe('ManageVodEditVideoComponent', () => {
     expect(modal.spriteSheetUrl()).toBe('https://example.com/sprite.jpg');
     expect(modal.spriteFrameCount()).toBe(100);
     expect(modal.spriteWidth()).toBe(160);
+  });
+
+  it('should add, deduplicate, remove, and save multiple featured instructors', async () => {
+    component.onInstructorSelected({
+      docId: 'inst-hsin',
+      instructorId: '3',
+      name: 'Hsin Chin',
+    } as any);
+    component.onInstructorSelected({
+      docId: 'inst-sam',
+      instructorId: '1',
+      name: 'Sam Chin',
+    } as any);
+    // Duplicate should be ignored
+    component.onInstructorSelected({
+      docId: 'inst-hsin',
+      instructorId: '3',
+      name: 'Hsin Chin',
+    } as any);
+
+    expect(component.instructors()).toEqual([
+      { memberDocId: 'inst-hsin', instructorId: '3', name: 'Hsin Chin' },
+      { memberDocId: 'inst-sam', instructorId: '1', name: 'Sam Chin' },
+    ]);
+
+    await component.saveVideoChanges();
+
+    expect(mockDataService.updateVideoMetadata).toHaveBeenCalledWith(
+      'v1',
+      expect.objectContaining({
+        instructors: [
+          { memberDocId: 'inst-hsin', instructorId: '3', name: 'Hsin Chin' },
+          { memberDocId: 'inst-sam', instructorId: '1', name: 'Sam Chin' },
+        ],
+        instructorDocIds: ['inst-hsin', 'inst-sam'],
+        instructorDocId: 'inst-hsin',
+        instructorId: '3',
+        instructorName: 'Hsin Chin',
+      }),
+    );
+
+    component.removeInstructor(0);
+    expect(component.instructors()).toEqual([
+      { memberDocId: 'inst-sam', instructorId: '1', name: 'Sam Chin' },
+    ]);
   });
 });

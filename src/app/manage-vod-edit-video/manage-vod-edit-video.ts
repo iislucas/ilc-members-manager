@@ -15,16 +15,21 @@ import { FirebaseStateService } from '../firebase-state.service';
 import { IconComponent } from '../icons/icon.component';
 import { SpinnerComponent } from '../spinner/spinner.component';
 import { TagInputComponent } from '../tag-input/tag-input';
+import { AutocompleteComponent, DisplayFns } from '../autocomplete/autocomplete';
 import {
   ThumbnailEditorModalComponent,
   ThumbnailSelectedEvent,
 } from '../thumbnail-editor-modal/thumbnail-editor-modal';
+import { InstructorPublicData } from '../../../functions/src/data-model/members';
 import {
   VideoItem,
   VideoSeries,
+  VideoInstructorRef,
   VodAccessTier,
   VodStatus,
   findSeriesForVideo,
+  getVideoInstructors,
+  buildVideoInstructorFields,
 } from '../../../functions/src/data-model/vod';
 
 @Component({
@@ -35,6 +40,7 @@ import {
     IconComponent,
     SpinnerComponent,
     TagInputComponent,
+    AutocompleteComponent,
     ThumbnailEditorModalComponent,
   ],
   templateUrl: './manage-vod-edit-video.html',
@@ -69,7 +75,15 @@ export class ManageVodEditVideoComponent {
   description = signal<string>('');
   recordedDate = signal<string>('');
   tags = signal<string[]>([]);
+  instructors = signal<VideoInstructorRef[]>([]);
+  instructorSearchInput = signal<string>('');
   thumbnailUrl = signal<string>('');
+
+  instructorDisplayFns: DisplayFns<InstructorPublicData> = {
+    toChipId: (inst) => inst.docId,
+    toName: (inst) =>
+      `${inst.name || 'Unknown'}${inst.instructorId ? ' [' + inst.instructorId + ']' : ''}`,
+  };
 
   // Series linkage
   seriesId = signal<string>('');
@@ -152,6 +166,8 @@ export class ManageVodEditVideoComponent {
       this.description.set(v.description || '');
       this.recordedDate.set(v.recordedDate || '');
       this.tags.set([...(v.tags || [])]);
+      this.instructors.set(getVideoInstructors(v));
+      this.instructorSearchInput.set('');
       this.thumbnailUrl.set(v.thumbnailUrl || '');
 
       this.seriesId.set(v.seriesId || v.forVodPageId || '');
@@ -176,6 +192,28 @@ export class ManageVodEditVideoComponent {
       this.isPublished.set(v.isPublished !== false);
       this.featured.set(Boolean(v.featured));
     });
+  }
+
+  onInstructorSelected(inst: InstructorPublicData): void {
+    if (!inst) return;
+    this.instructors.update((list) => {
+      if (list.some((i) => i.memberDocId === inst.docId || (inst.instructorId && i.instructorId === inst.instructorId))) {
+        return list;
+      }
+      return [
+        ...list,
+        {
+          memberDocId: inst.docId,
+          instructorId: inst.instructorId || '',
+          name: inst.name || '',
+        },
+      ];
+    });
+    this.instructorSearchInput.set('');
+  }
+
+  removeInstructor(index: number): void {
+    this.instructors.update((list) => list.filter((_, i) => i !== index));
   }
 
   getFreeAccessTier(video: VideoItem): VodAccessTier {
@@ -265,6 +303,7 @@ export class ManageVodEditVideoComponent {
         featured: this.featured(),
         isPublished: this.isPublished(),
         tags,
+        ...buildVideoInstructorFields(this.instructors()),
       };
 
       if (isSeriesVideo) {

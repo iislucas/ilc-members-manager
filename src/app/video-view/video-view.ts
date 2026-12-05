@@ -26,6 +26,7 @@ import {
 import {
   VideoItem,
   VideoSeries,
+  VideoInstructorRef,
   groupVideosIntoSeries,
   findSeriesForVideo,
   isVideoGrantActive,
@@ -35,6 +36,8 @@ import {
   VideoTimeRange,
   VideoGrant,
   VideoGrantKind,
+  getVideoInstructors,
+  formatVideoInstructorNames,
 } from '../../../functions/src/data-model/vod';
 import { MailSendingStatus } from '../../../functions/src/data-model/mail';
 import { DataManagerService } from '../data-manager.service';
@@ -798,12 +801,22 @@ export class VideoViewComponent implements OnInit {
     return `${val.toFixed(i === 0 ? 0 : 1)} ${units[i] || 'B'}`;
   }
 
+  videoInstructors = computed<VideoInstructorRef[]>(() => getVideoInstructors(this.video()));
+
   getInstructorHref(): string {
-    const v = this.video();
-    if (!v || (!v.instructorDocId && !v.instructorId)) return '#';
+    const first = this.videoInstructors()[0];
+    return first ? this.getInstructorHrefFor(first) : '#';
+  }
+
+  getInstructorHrefFor(inst: VideoInstructorRef): string {
+    if (!inst || (!inst.memberDocId && !inst.instructorId)) return '#';
     return this.routingService.hrefForView(Views.InstructorView, {
-      instructorId: v.instructorId || v.instructorDocId,
+      instructorId: inst.instructorId || inst.memberDocId,
     });
+  }
+
+  formatVideoInstructors(video: VideoItem): string {
+    return formatVideoInstructorNames(video);
   }
 
   async toggleSaveOffline(video: VideoItem): Promise<void> {

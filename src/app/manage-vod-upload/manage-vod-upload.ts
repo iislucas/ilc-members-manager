@@ -22,7 +22,16 @@ import { ref, uploadBytes, getDownloadURL, UploadTask } from 'firebase/storage';
 import { IlcEvent } from '../../../functions/src/data-model/events';
 import { UploadItem, UploadItemSource } from '../../../functions/src/data-model/materials';
 import { InstructorPublicData } from '../../../functions/src/data-model/members';
-import { VideoItem, VideoSeries, VodAccessTier } from '../../../functions/src/data-model/vod';
+import {
+  VideoInstructorRef,
+  VideoItem,
+  VideoSeries,
+  VodAccessTier,
+  buildVideoInstructorFields,
+  formatVideoInstructorNames,
+  getVideoInstructors,
+  normalizeVideoInstructors,
+} from '../../../functions/src/data-model/vod';
 import { DataManagerService } from '../data-manager.service';
 import { FirebaseStateService } from '../firebase-state.service';
 import { AppPathPatterns, Views } from '../app.config';
@@ -111,6 +120,7 @@ export class ManageVodUploadComponent implements OnInit {
   isFeatured = signal(false);
 
   // Instructor & Event Credits
+  selectedInstructors = signal<VideoInstructorRef[]>([]);
   selectedInstructorDocId = signal('');
   selectedInstructorId = signal('');
   selectedInstructorName = signal('');
@@ -259,15 +269,9 @@ export class ManageVodUploadComponent implements OnInit {
     } else {
       this.tags.set([]);
     }
-    if (series.instructorDocId) {
-      this.selectedInstructorDocId.set(series.instructorDocId);
-      this.selectedInstructorName.set(series.instructorName || '');
-      this.selectedInstructorId.set(series.instructorId || '');
-    } else {
-      this.selectedInstructorDocId.set('');
-      this.selectedInstructorName.set('');
-      this.selectedInstructorId.set('');
-    }
+    const seriesInstructors = getVideoInstructors(series);
+    this.selectedInstructors.set(seriesInstructors);
+    this.syncPrimaryInstructorSignals(seriesInstructors);
     if (series.eventDocId) {
       this.selectedEventDocId.set(series.eventDocId);
       this.selectedEventTitle.set(series.eventTitle || '');
@@ -335,21 +339,42 @@ export class ManageVodUploadComponent implements OnInit {
     });
   }
 
+  private syncPrimaryInstructorSignals(list: VideoInstructorRef[]): void {
+    const primary = list[0];
+    this.selectedInstructorDocId.set(primary?.memberDocId || '');
+    this.selectedInstructorId.set(primary?.instructorId || '');
+    this.selectedInstructorName.set(primary?.name || '');
+  }
+
+  formatVideoInstructors(
+    source: Pick<VideoSeries, 'instructors' | 'instructorDocId' | 'instructorId' | 'instructorName'>,
+  ): string {
+    return formatVideoInstructorNames(source);
+  }
+
   // --- Autocomplete Handlers ---
   onInstructorSelected(inst: InstructorPublicData): void {
-    this.selectedInstructorDocId.set(inst.docId);
-    this.selectedInstructorId.set(inst.instructorId);
-    this.selectedInstructorName.set(inst.name);
-    this.instructorSearchInput.set(this.instructorDisplayFns.toName(inst));
+    const updated = normalizeVideoInstructors([
+      ...this.selectedInstructors(),
+      {
+        memberDocId: inst.docId,
+        instructorId: inst.instructorId,
+        name: inst.name,
+      },
+    ]);
+    this.selectedInstructors.set(updated);
+    this.syncPrimaryInstructorSignals(updated);
+    this.instructorSearchInput.set('');
+  }
+
+  removeInstructor(index: number): void {
+    const updated = this.selectedInstructors().filter((_, i) => i !== index);
+    this.selectedInstructors.set(updated);
+    this.syncPrimaryInstructorSignals(updated);
   }
 
   onInstructorTextUpdated(text: string): void {
     this.instructorSearchInput.set(text);
-    if (!text.trim()) {
-      this.selectedInstructorDocId.set('');
-      this.selectedInstructorId.set('');
-      this.selectedInstructorName.set('');
-    }
   }
 
   onEventSelected(event: IlcEvent): void {
@@ -813,12 +838,18 @@ export class ManageVodUploadComponent implements OnInit {
         }
       }
 
+      const instructorsForUpload =
+        mode === 'existing_series'
+          ? getVideoInstructors(existingSeries || {})
+          : this.selectedInstructors();
+      const instructorFields = buildVideoInstructorFields(instructorsForUpload);
+
       // 4. Create UploadItem record in Firestore
       const uploadItemPayload: Omit<UploadItem, 'docId'> = {
         memberDocId: adminDocId,
         memberId: adminMember?.memberId || 'ADMIN',
         memberName: adminMember?.name || 'Administrator',
-        instructorId: (mode === 'existing_series' ? existingSeries?.instructorId : this.selectedInstructorId()) || adminMember?.instructorId || '',
+        instructorId: instructorFields.instructorId || adminMember?.instructorId || '',
         name: entry.title || entry.file.name,
         contentType: entry.file.type || 'video/mp4',
         size: entry.file.size,
@@ -878,9 +909,7 @@ export class ManageVodUploadComponent implements OnInit {
         seriesPriceCents: priceCents,
         seriesStripeProductId: mode === 'existing_series' ? (existingSeries?.stripeProductId || undefined) : undefined,
         seriesStripePriceId: mode === 'existing_series' ? (existingSeries?.stripePriceId || undefined) : undefined,
-        instructorDocId: mode === 'existing_series' ? (existingSeries?.instructorDocId || undefined) : (this.selectedInstructorDocId() || undefined),
-        instructorName: mode === 'existing_series' ? (existingSeries?.instructorName || undefined) : (this.selectedInstructorName() || undefined),
-        instructorId: mode === 'existing_series' ? (existingSeries?.instructorId || undefined) : (this.selectedInstructorId() || undefined),
+        ...instructorFields,
         eventDocId: mode === 'existing_series' ? (existingSeries?.eventDocId || undefined) : (this.selectedEventDocId() || undefined),
         eventTitle: mode === 'existing_series' ? (existingSeries?.eventTitle || undefined) : (this.selectedEventTitle() || undefined),
         recordedDate: mode === 'existing_series' ? (existingSeries?.recordedDate || this.recordedDate()) : this.recordedDate(),

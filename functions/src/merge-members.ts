@@ -46,9 +46,11 @@ import {
   MemberVideoTimeRanges,
   VideoGrant,
   VideoProgress,
+  buildVideoInstructorFields,
   firestoreDocToMemberVideoTimeRanges,
   firestoreDocToVideoGrant,
   firestoreDocToVideoProgress,
+  getVideoInstructors,
 } from './data-model/vod';
 import { EventRegistration } from './data-model/events';
 import { Grading } from './data-model/gradings';
@@ -455,19 +457,28 @@ export async function mergeMembersHandler(
   }
 
   // 7. Transfer Member Uploads Subcollection & Update Catalog Videos referencing removeMemberDocId
-  const [keepUploadsSnap, removeUploadsSnap, sourceVideosSnap, instructorVideosSnap] =
-    await Promise.all([
-      keepRef.collection(FirestoreSubcollection.Uploads).get(),
-      removeRef.collection(FirestoreSubcollection.Uploads).get(),
-      db
-        .collection(FirestoreCollection.Videos)
-        .where('sourceMemberDocId', '==', removeMemberDocId)
-        .get(),
-      db
-        .collection(FirestoreCollection.Videos)
-        .where('instructorDocId', '==', removeMemberDocId)
-        .get(),
-    ]);
+  const [
+    keepUploadsSnap,
+    removeUploadsSnap,
+    sourceVideosSnap,
+    instructorVideosSnap,
+    multiInstructorVideosSnap,
+  ] = await Promise.all([
+    keepRef.collection(FirestoreSubcollection.Uploads).get(),
+    removeRef.collection(FirestoreSubcollection.Uploads).get(),
+    db
+      .collection(FirestoreCollection.Videos)
+      .where('sourceMemberDocId', '==', removeMemberDocId)
+      .get(),
+    db
+      .collection(FirestoreCollection.Videos)
+      .where('instructorDocId', '==', removeMemberDocId)
+      .get(),
+    db
+      .collection(FirestoreCollection.Videos)
+      .where('instructorDocIds', 'array-contains', removeMemberDocId)
+      .get(),
+  ]);
   const keepUploadIds = new Set(keepUploadsSnap.docs.map((d) => d.id));
   for (const doc of removeUploadsSnap.docs) {
     if (!keepUploadIds.has(doc.id)) {
@@ -492,10 +503,25 @@ export async function mergeMembersHandler(
     );
     updatedVideoIds.add(doc.id);
   }
-  for (const doc of instructorVideosSnap.docs) {
+  const instructorVideoDocs = new Map<string, FirebaseFirestore.QueryDocumentSnapshot>();
+  for (const doc of [...instructorVideosSnap.docs, ...multiInstructorVideosSnap.docs]) {
+    instructorVideoDocs.set(doc.id, doc);
+  }
+  for (const doc of instructorVideoDocs.values()) {
+    const data = doc.data() as Record<string, unknown>;
+    const rewrittenRefs = getVideoInstructors(data).map((ref) =>
+      ref.memberDocId === removeMemberDocId
+        ? {
+            memberDocId: keepMemberDocId,
+            instructorId: mergedMember.instructorId || ref.instructorId,
+            name: mergedMember.name || ref.name,
+          }
+        : ref,
+    );
+    const instructorFields = buildVideoInstructorFields(rewrittenRefs);
     ops.push((batch) =>
       batch.update(doc.ref, {
-        instructorDocId: keepMemberDocId,
+        ...instructorFields,
         lastUpdated: FieldValue.serverTimestamp(),
       }),
     );

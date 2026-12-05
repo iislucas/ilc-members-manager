@@ -145,9 +145,9 @@
 
           <h2 class="hero-title">{{ feat.title }}</h2>
 
-          @if (feat.instructorName) {
+          @if (formatVideoInstructors(feat); as featInstructors) {
             <p class="hero-instructor">
-              Instructor: <strong>{{ feat.instructorName }}</strong>
+              {{ feat.instructors.length > 1 ? 'Instructors' : 'Instructor' }}: <strong>{{ featInstructors }}</strong>
             </p>
           }
 

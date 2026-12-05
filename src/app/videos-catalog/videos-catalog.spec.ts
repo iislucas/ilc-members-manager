@@ -628,4 +628,61 @@ describe('VideosCatalogComponent', () => {
       expect(component.getEntryPurchasedBadgeLabel(seriesEntry)).toBe('Purchased');
     });
   });
+
+  describe('Multi-instructor videos display, search, and filtering', () => {
+    it('should display all instructors and filter by any co-instructor', () => {
+      mockDataService.videos.entries.set([
+        {
+          ...initVideoItem(),
+          docId: 'v-cotaught',
+          title: 'Hip Roll Seminar',
+          accessTier: VodAccessTier.Public,
+          isPublished: true,
+          isBuyable: true,
+          priceCents: 2500,
+          instructors: [
+            { memberDocId: 'doc-hsin', instructorId: '3', name: 'Hsin Chin' },
+            { memberDocId: 'doc-sam', instructorId: '1', name: 'Sam Chin' },
+          ],
+          instructorDocIds: ['doc-hsin', 'doc-sam'],
+          instructorDocId: 'doc-hsin',
+          instructorId: '3',
+          instructorName: 'Hsin Chin',
+        },
+        {
+          ...initVideoItem(),
+          docId: 'v-solo',
+          title: 'Solo Form Review',
+          accessTier: VodAccessTier.Public,
+          isPublished: true,
+          isBuyable: true,
+          priceCents: 1900,
+          instructorDocId: 'doc-rich',
+          instructorId: '20',
+          instructorName: 'Richard Kelly',
+        },
+      ]);
+
+      const allEntries = component.filteredCatalogEntries();
+      const cotaught = allEntries.find((e) => e.id === 'v-cotaught');
+      expect(cotaught?.instructorName).toBe('Hsin Chin, Sam Chin');
+
+      // Search by co-instructor name
+      mockRoutingService.signals.videos.urlParams.q.set('Sam Chin');
+      expect(component.filteredCatalogEntries().map((e) => e.id)).toEqual(['v-cotaught']);
+
+      // Clear search and filter by secondary instructor ID
+      mockRoutingService.signals.videos.urlParams.q.set(null);
+      mockRoutingService.signals.videos.urlParams.instructorId.set('doc-sam');
+      expect(component.filteredCatalogEntries().map((e) => e.id)).toEqual(['v-cotaught']);
+
+      // Filter by instructorId number
+      mockRoutingService.signals.videos.urlParams.instructorId.set('1');
+      expect(component.filteredCatalogEntries().map((e) => e.id)).toEqual(['v-cotaught']);
+
+      // Filter by another instructor returns only their video
+      mockRoutingService.signals.videos.urlParams.instructorId.set('doc-rich');
+      expect(component.filteredCatalogEntries().map((e) => e.id)).toEqual(['v-solo']);
+    });
+  });
 });

@@ -12,7 +12,15 @@ import * as logger from 'firebase-functions/logger';
 import * as admin from 'firebase-admin';
 import { assertAdmin, allowedOrigins } from '../common';
 import { UploadItem, firestoreDocToUploadItem } from '../data-model/materials';
-import { VideoItem, VodStatus, VodAccessTier, initVideoItem, firestoreDocToVideoItem } from '../data-model/vod';
+import {
+  VideoItem,
+  VideoInstructorRef,
+  VodStatus,
+  VodAccessTier,
+  initVideoItem,
+  firestoreDocToVideoItem,
+  buildVideoInstructorFields,
+} from '../data-model/vod';
 
 export interface TranscodeVideoRequest {
   uploadDocId: string;
@@ -40,6 +48,7 @@ export interface TranscodeVideoRequest {
     instructorDocId?: string;
     instructorName?: string;
     instructorId?: string;
+    instructors?: VideoInstructorRef[];
     eventDocId?: string;
     eventTitle?: string;
     recordedDate?: string;
@@ -117,6 +126,15 @@ export const transcodeVideoForVod = onCall(
           ? existingVideo.resolutions
           : ['360p', '480p', '720p', '1080p'];
 
+    const instructorFields = buildVideoInstructorFields(
+      config.instructors,
+      {
+        instructorDocId: config.instructorDocId || uploadItem.memberDocId || '',
+        instructorName: config.instructorName || uploadItem.memberName || '',
+        instructorId: config.instructorId || uploadItem.instructorId || '',
+      },
+    );
+
     const updatedVideo: VideoItem = {
       ...existingVideo,
       docId: videoId,
@@ -125,9 +143,7 @@ export const transcodeVideoForVod = onCall(
       title: config.title || uploadItem.name || 'Untitled Video',
       description: config.description || uploadItem.notes || '',
       tags: Array.isArray(config.tags) ? config.tags : uploadItem.tags || [],
-      instructorDocId: config.instructorDocId || uploadItem.memberDocId || '',
-      instructorName: config.instructorName || uploadItem.memberName || '',
-      instructorId: config.instructorId || uploadItem.instructorId || '',
+      ...instructorFields,
       eventDocId: config.eventDocId || uploadItem.eventDocId || '',
       eventTitle: config.eventTitle || uploadItem.eventTitle || '',
       recordedDate: config.recordedDate || uploadItem.date || nowIso.split('T')[0],

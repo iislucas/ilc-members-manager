@@ -20,6 +20,7 @@ import {
   VideoSeries,
   VodAccessTier,
   VodStatus,
+  formatVideoInstructorNames,
 } from '../../../functions/src/data-model/vod';
 
 
@@ -107,8 +108,9 @@ export class ManageVodEditSeriesComponent {
       } else {
         parts.push('[Standalone]');
       }
-      if (v.instructorName) {
-        parts.push(`(${v.instructorName})`);
+      const instNames = formatVideoInstructorNames(v);
+      if (instNames) {
+        parts.push(`(${instNames})`);
       }
       const dateStr = v.recordedDate || (v.createdAt ? v.createdAt.slice(0, 10) : '');
       if (dateStr) {

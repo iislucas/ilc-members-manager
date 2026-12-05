@@ -735,11 +735,20 @@
           </div>
 
           <div class="meta-row">
-            @if (v.instructorName) {
-              <a class="instructor-link" [href]="getInstructorHref()">
-                <app-icon name="person"></app-icon>
-                <span>{{ v.instructorName }}</span>
-              </a>
+            @for (inst of videoInstructors(); track inst.memberDocId || inst.instructorId || inst.name) {
+              @if (inst.name) {
+                @if (inst.memberDocId || inst.instructorId) {
+                  <a class="instructor-link" [href]="getInstructorHrefFor(inst)">
+                    <app-icon name="person"></app-icon>
+                    <span>{{ inst.name }}</span>
+                  </a>
+                } @else {
+                  <span class="meta-item">
+                    <app-icon name="person"></app-icon>
+                    <span>{{ inst.name }}</span>
+                  </span>
+                }
+              }
             }
             @if (v.recordedDate) {
               <span class="meta-item">
@@ -892,8 +901,8 @@
               </div>
               <div class="rel-info">
                 <h4 class="rel-title">{{ rel.title }}</h4>
-                @if (rel.instructorName) {
-                  <span class="rel-inst">{{ rel.instructorName }}</span>
+                @if (formatVideoInstructors(rel); as relInsts) {
+                  <span class="rel-inst">{{ relInsts }}</span>
                 }
               </div>
             </a>
