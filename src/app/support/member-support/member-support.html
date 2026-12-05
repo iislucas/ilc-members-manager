@@ -184,53 +184,31 @@
       </div>
 
       <div class="support-timeline">
-        @for (msg of messages(); track msg.docId) {
-          <div
-            class="support-message"
-            [class.from-them]="msg.authorRole === SupportMessageAuthorRole.Admin"
-            [class.from-us]="msg.authorRole !== SupportMessageAuthorRole.Admin"
-          >
-            <div class="message-header">
-              <span class="message-author">
-                <strong>{{ msg.authorName }}</strong>
-                @if (msg.authorRole === SupportMessageAuthorRole.Admin) {
-                  <span class="admin-chip">ILC Support</span>
-                }
-              </span>
-              <time class="support-meta">{{ msg.createdAt | date: 'short' }}</time>
-            </div>
-            <div class="message-body">
-              <app-markdown-viewer [markdown]="msg.bodyText"></app-markdown-viewer>
-            </div>
-
-            @if (msg.attachments.length > 0) {
-              <div class="attachments-grid">
-                @for (att of msg.attachments; track att.id) {
-                  @let url = attachmentUrls()[att.storagePath];
-                  @if (isImageAttachment(att) && url) {
-                    <a class="attachment-image-link" [href]="url" target="_blank" rel="noopener noreferrer">
-                      <img [src]="url" [alt]="att.fileName" loading="lazy" />
-                      <span>{{ att.fileName }}</span>
-                    </a>
-                  } @else {
-                    <a
-                      class="button subtle-button"
-                      [href]="url || '#'"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      <app-icon name="download" width="16px" height="16px"></app-icon>
-                      <span>{{ att.fileName }}</span>
-                    </a>
-                  }
-                }
-              </div>
-            }
-          </div>
+        @if (isLoadingMessages()) {
+          <app-spinner>Loading messages...</app-spinner>
+        } @else {
+          @for (item of displayedMessages(); track item.message.clientMessageId || item.message.docId) {
+            <app-support-message-card
+              [message]="item.message"
+              [deliveryState]="item.deliveryState"
+              [alignment]="item.message.authorRole === SupportMessageAuthorRole.Admin ? 'from-them' : 'from-us'"
+              viewerRole="member"
+              [canEdit]="item.message.authorRole !== SupportMessageAuthorRole.Admin"
+              [showChannel]="false"
+              [attachmentUrls]="attachmentUrls()"
+              [isSavingEdit]="savingEditMessageId() === item.message.docId"
+              (saveEdit)="onSaveMessageEdit($event)"
+              (viewedForThreshold)="onMessageViewed($event)"
+              (retrySend)="retryPendingMessage($event)"
+              (discardFailed)="discardPendingMessage($event)"
+            ></app-support-message-card>
+          }
         }
       </div>
 
       <div class="support-composer">
+        <div class="composer-label">Add another remark</div>
+
         @if (t.status === SupportThreadStatus.Completed) {
           <div class="note-box">
             <div class="note-header">
@@ -287,18 +265,14 @@
               />
             </label>
           }
-          @if (isSubmitting()) {
-            <app-spinner>Sending reply...</app-spinner>
-          } @else {
-            <button
-              type="button"
-              class="primary-button"
-              [disabled]="isUploading() || !replyText().trim()"
-              (click)="submitReply()"
-            >
-              Send Reply
-            </button>
-          }
+          <button
+            type="button"
+            class="primary-button"
+            [disabled]="isUploading() || !replyText().trim()"
+            (click)="submitReply()"
+          >
+            Send Reply
+          </button>
         </div>
       </div>
     }
@@ -355,8 +329,6 @@
 
       <form class="support-form" (ngSubmit)="submitMemberNewThread()">
         <div class="form-section">
-          <h3>Ask the Admin Team</h3>
-
           <label for="member-subject">Subject *</label>
           <input
             id="member-subject"

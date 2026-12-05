@@ -28,6 +28,7 @@ import { FirestoreCollection, FirestoreSubcollection } from '../data-model/colle
 import { normalizeEmail } from '../data-model/email';
 import { NotificationAudience, NotificationKind } from '../data-model/notifications';
 import {
+  SUPPORT_MESSAGE_SCHEMA_VERSION,
   SupportAttachment,
   SupportCategory,
   SupportChannel,
@@ -363,6 +364,7 @@ export async function ingestInboundEmailMessage(
 
   const messageDoc: Omit<SupportMessage, 'docId'> = {
     threadId: threadRef.id,
+    schemaVersion: SUPPORT_MESSAGE_SCHEMA_VERSION,
     authorRole,
     authorEmail: sender.email,
     authorName,
@@ -373,6 +375,8 @@ export async function ingestInboundEmailMessage(
     attachments: storedAttachments,
     ...(normalizedMsgId ? { externalMessageId: normalizedMsgId } : {}),
     createdAt: nowIso,
+    editHistory: [],
+    serverUpdatedAt: admin.firestore.FieldValue.serverTimestamp(),
   };
 
   if (!existingThread) {

@@ -28,6 +28,8 @@ describe('MemberSupportComponent', () => {
     watchMessages: ReturnType<typeof vi.fn>;
     createThread: ReturnType<typeof vi.fn>;
     replyToThread: ReturnType<typeof vi.fn>;
+    editMessage: ReturnType<typeof vi.fn>;
+    markMessagesViewed: ReturnType<typeof vi.fn>;
     markRead: ReturnType<typeof vi.fn>;
     uploadAttachment: ReturnType<typeof vi.fn>;
     getAttachmentDownloadUrl: ReturnType<typeof vi.fn>;
@@ -59,6 +61,17 @@ describe('MemberSupportComponent', () => {
         threadId: 'thr_1',
         messageId: 'msg_2',
         status: SupportThreadStatus.Assigned,
+      }),
+      editMessage: vi.fn().mockResolvedValue({
+        success: true,
+        threadId: 'thr_1',
+        messageId: 'msg_1',
+        recordedHistory: false,
+      }),
+      markMessagesViewed: vi.fn().mockResolvedValue({
+        success: true,
+        markedCount: 1,
+        viewedAt: '2026-12-05T10:00:00.000Z',
       }),
       markRead: vi.fn().mockResolvedValue({ success: true }),
       uploadAttachment: vi.fn(),
@@ -214,15 +227,18 @@ describe('MemberSupportComponent', () => {
     component.replyText.set('Replying in user role');
 
     await component.submitReply();
-    expect(mockSupportService.replyToThread).toHaveBeenCalledWith({
-      threadId: 'thr_self',
-      bodyText: 'Replying in user role',
-      attachments: [],
-      asRole: 'member',
-    });
+    expect(mockSupportService.replyToThread).toHaveBeenCalledWith(
+      expect.objectContaining({
+        threadId: 'thr_self',
+        bodyText: 'Replying in user role',
+        attachments: [],
+        asRole: 'member',
+        clientMessageId: expect.any(String),
+      }),
+    );
   });
 
-  it('separates New Request form and Past Requests list into top-level header-extension pill-tabs', () => {
+  it('separates New Request form and Past Requests list into top-level header-extension pill-tabs without redundant Ask the Admin Team heading', () => {
     const pastThread: SupportThread = {
       docId: 'thr_old',
       subject: 'Previous issue',
@@ -261,6 +277,9 @@ describe('MemberSupportComponent', () => {
     expect(tabs[0].textContent?.trim()).toBe('New Request');
     expect(tabs[1].textContent?.trim()).toContain('Past Requests (1)');
 
+    // Redundant heading removed
+    expect(el.textContent).not.toContain('Ask the Admin Team');
+
     // Default tab ('new'): form is visible, past threads list is NOT rendered underneath
     expect(el.querySelector('form.support-form')).toBeTruthy();
     expect(el.querySelector('.support-thread-list')).toBeNull();
@@ -271,5 +290,55 @@ describe('MemberSupportComponent', () => {
     expect(el.querySelector('form.support-form')).toBeNull();
     expect(el.querySelector('.support-thread-list')).toBeTruthy();
     expect(el.textContent).toContain('Previous issue');
+  });
+
+  it('shows a loading spinner while messages load on a thread page and displays Add another remark above the composer', () => {
+    const thread: SupportThread = {
+      docId: 'thr_loading',
+      subject: 'Thread under load',
+      status: SupportThreadStatus.Open,
+      channel: SupportChannel.InApp,
+      category: SupportCategory.Other,
+      requesterEmail: 'me@nik-orlov.com',
+      requesterName: 'Nik Orlov',
+      lastMessagePreview: 'Initial question',
+      lastMessageAt: '2026-12-05T10:00:00.000Z',
+      lastMessageRole: SupportMessageAuthorRole.Member,
+      messageCount: 1,
+      internalNoteCount: 0,
+      hasAttachments: false,
+      unreadByAdmin: true,
+      unreadByMember: false,
+      createdAt: '2026-12-05T10:00:00.000Z',
+    };
+    let emitMessages: ((msgs: unknown[]) => void) | null = null;
+    mockSupportService.watchThread.mockImplementation(
+      (_id: string, cb: (t: SupportThread | null) => void) => {
+        cb(thread);
+        return () => {};
+      },
+    );
+    mockSupportService.watchMessages.mockImplementation(
+      (_id: string, cb: (msgs: unknown[]) => void) => {
+        emitMessages = cb;
+        return () => {};
+      },
+    );
+
+    userSignal.set({
+      isAdmin: false,
+      firebaseUser: { email: 'me@nik-orlov.com' },
+      member: { docId: 'mem_nik', name: 'Nik Orlov' },
+    });
+    fixture.componentRef.setInput('threadId', 'thr_loading');
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.textContent).toContain('Loading messages...');
+    expect(el.querySelector('.composer-label')?.textContent?.trim()).toBe('Add another remark');
+
+    emitMessages!([]);
+    fixture.detectChanges();
+    expect(el.textContent).not.toContain('Loading messages...');
   });
 });

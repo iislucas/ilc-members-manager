@@ -160,7 +160,7 @@
   flex-wrap: wrap;
 }
 
-// Messages: "us" on left with red left border; "them" indented right with dark right border
+// Internal admin notes retain dashed left border aligned like "us" messages
 .support-message {
   display: flex;
   flex-direction: column;
@@ -175,13 +175,6 @@
     margin-right: 2.5rem;
     border-left: 4px solid v.$heading-accent-color;
     background-color: v.$theme-bg-color;
-  }
-
-  &.from-them {
-    margin-left: 2.5rem;
-    margin-right: 0;
-    border-right: 4px solid v.$theme-border-color;
-    background-color: v.$separator-color;
   }
 
   &.internal-note {
@@ -205,40 +198,6 @@
 .thread-meta {
   font-size: 0.85rem;
   color: v.$text-muted;
-}
-
-.delivery-foot {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  font-size: 0.8rem;
-  color: v.$text-muted;
-  margin-top: 0.2rem;
-}
-
-.attachments-grid {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.6rem;
-  margin-top: 0.35rem;
-}
-
-.attachment-image-link {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  max-width: 180px;
-  padding: 0.35rem;
-  border: 1px solid v.$border-color-light;
-  border-radius: 4px;
-  font-size: 0.8rem;
-
-  img {
-    max-width: 100%;
-    max-height: 130px;
-    object-fit: cover;
-    border-radius: 2px;
-  }
 }
 
 // Composer matches "us" message alignment and left border highlight
@@ -313,10 +272,6 @@
   .support-message.from-us,
   .support-composer {
     margin-right: 1rem;
-  }
-
-  .support-message.from-them {
-    margin-left: 1rem;
   }
 
   .form-actions {

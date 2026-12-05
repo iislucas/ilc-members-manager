@@ -1,0 +1,251 @@
+@let msg = message();
+<div
+  class="support-message"
+  [class.from-us]="alignment() === 'from-us'"
+  [class.from-them]="alignment() === 'from-them'"
+  [class.is-pending]="deliveryState() === 'sending'"
+  [class.is-failed]="deliveryState() === 'failed'"
+>
+  <div class="message-header">
+    <div class="level-info">
+      <strong>{{ msg.authorName }}</strong>
+      @if (msg.authorRole === SupportMessageAuthorRole.Admin) {
+        <span class="admin-chip">{{ viewerRole() === 'admin' ? 'Admin' : 'ILC Support' }}</span>
+      } @else if (viewerRole() === 'admin' && msg.authorRole === SupportMessageAuthorRole.Guest) {
+        <span class="identifier-chip">Guest</span>
+      }
+      @if (hasEditHistory() && msg.editedAt) {
+        <button
+          type="button"
+          class="inline-link-button edited-chip"
+          [attr.aria-expanded]="showHistory()"
+          title="View message edit history"
+          (click)="toggleHistory()"
+        >
+          Edited ({{ msg.editedAt | date: 'short' }})
+        </button>
+      }
+    </div>
+
+    <div class="message-meta-right">
+      <span class="message-meta">
+        @if (showChannel()) {
+          {{ msg.channel === SupportChannel.Email ? 'Email' : 'Portal' }} ·
+        }
+        {{ msg.createdAt | date: 'short' }}
+      </span>
+
+      <!-- Modern messaging delivery state marker: client vs server vs viewed -->
+      @if (alignment() === 'from-us') {
+        <span
+          class="delivery-indicator"
+          [class.state-sending]="deliveryState() === 'sending'"
+          [class.state-cached]="deliveryState() === 'cached'"
+          [class.state-sent]="deliveryState() === 'sent'"
+          [class.state-viewed]="deliveryState() === 'viewed'"
+          [class.state-failed]="deliveryState() === 'failed'"
+          [title]="deliveryTooltip()"
+          [attr.aria-label]="deliveryTooltip()"
+        >
+          @switch (deliveryState()) {
+            @case ('sending') {
+              <app-icon name="schedule" width="14px" height="14px"></app-icon>
+              <span class="delivery-text">Sending</span>
+            }
+            @case ('cached') {
+              <app-icon name="cloud_off" width="14px" height="14px"></app-icon>
+              <span class="delivery-text">Local</span>
+            }
+            @case ('viewed') {
+              <app-icon name="done_all" width="15px" height="15px"></app-icon>
+            }
+            @case ('failed') {
+              <app-icon name="warning" width="14px" height="14px"></app-icon>
+              <span class="delivery-text">Not sent</span>
+            }
+            @default {
+              <app-icon name="check" width="14px" height="14px"></app-icon>
+            }
+          }
+        </span>
+      } @else if (deliveryState() === 'cached') {
+        <span
+          class="delivery-indicator state-cached"
+          title="Loaded from local cache"
+          aria-label="Loaded from local cache"
+        >
+          <app-icon name="cloud_off" width="14px" height="14px"></app-icon>
+        </span>
+      }
+
+      @if (canShowMenu()) {
+        <div class="message-menu-wrap">
+          <button
+            type="button"
+            class="icon-only-button message-menu-trigger"
+            aria-haspopup="menu"
+            [attr.aria-expanded]="menuOpen()"
+            aria-label="Message actions"
+            (click)="toggleMenu()"
+          >
+            <app-icon name="more_vert" width="18px" height="18px"></app-icon>
+          </button>
+
+          @if (menuOpen()) {
+            <div class="menu-overlay transparent" (click)="closeMenu()"></div>
+            <div class="message-actions-menu" role="menu">
+              @if (canEdit() && deliveryState() !== 'sending' && deliveryState() !== 'failed') {
+                <button type="button" class="menu-item" role="menuitem" (click)="startEdit()">
+                  <app-icon name="edit" width="16px" height="16px"></app-icon>
+                  <span>Edit message</span>
+                </button>
+              }
+              @if (hasEditHistory()) {
+                <button type="button" class="menu-item" role="menuitem" (click)="toggleHistory()">
+                  <app-icon name="history" width="16px" height="16px"></app-icon>
+                  <span>{{ showHistory() ? 'Hide edit history' : 'View edit history' }}</span>
+                </button>
+              }
+              @if (msg.viewedByRecipient; as receipt) {
+                <div class="menu-info-foot">
+                  <app-icon name="done_all" width="14px" height="14px"></app-icon>
+                  <span>
+                    Viewed {{ receipt.viewedAt | date: 'short' }}
+                    @if (receipt.viewerName) {
+                      by {{ receipt.viewerName }}
+                    }
+                  </span>
+                </div>
+              }
+            </div>
+          }
+        </div>
+      }
+    </div>
+  </div>
+
+  @if (isEditing()) {
+    <div class="inline-edit-box">
+      <div class="markdown-editor-slot">
+        @for (k of [editSessionKey()]; track k) {
+          <app-markdown-editor
+            [initialValue]="editDraft()"
+            [enabledFeatures]="editorFeatures"
+            [bordered]="true"
+            [autoHeight]="true"
+            (changed)="editDraft.set($event)"
+          ></app-markdown-editor>
+        }
+      </div>
+      <div class="inline-edit-footer">
+        <span class="message-meta">
+          @if (msg.viewedByRecipient) {
+            Already viewed — previous version will be kept in edit history.
+          } @else {
+            Not yet viewed — updates directly without adding an edit marker.
+          }
+        </span>
+        <div class="inline-edit-buttons">
+          <button type="button" [disabled]="isSavingEdit()" (click)="cancelEdit()">Cancel</button>
+          @if (isSavingEdit()) {
+            <app-spinner>Saving...</app-spinner>
+          } @else {
+            <button
+              type="button"
+              class="primary-button"
+              [disabled]="!canSaveEdit()"
+              (click)="submitEdit()"
+            >
+              Save
+            </button>
+          }
+        </div>
+      </div>
+    </div>
+  } @else {
+    <div class="message-body">
+      <app-markdown-viewer [markdown]="msg.bodyText"></app-markdown-viewer>
+    </div>
+  }
+
+  @if (showHistory() && hasEditHistory()) {
+    <div class="edit-history-panel" role="region" aria-label="Message edit history">
+      <div class="edit-history-header">
+        <span class="edit-history-title">
+          <app-icon name="history" width="15px" height="15px"></app-icon>
+          <span>Message Evolution ({{ msg.editHistory.length + 1 }} versions)</span>
+        </span>
+        <button
+          type="button"
+          class="inline-link-button"
+          (click)="showHistory.set(false)"
+        >
+          Hide
+        </button>
+      </div>
+      <ol class="edit-history-list">
+        @for (rev of msg.editHistory; track $index) {
+          <li class="edit-history-entry">
+            <div class="edit-history-meta">
+              <strong>{{ $index === 0 ? 'Original (v1)' : 'Version ' + ($index + 1) }}</strong>
+              <span class="message-meta">{{ rev.versionCreatedAt | date: 'short' }}</span>
+            </div>
+            <div class="edit-history-body">
+              <app-markdown-viewer [markdown]="rev.bodyText"></app-markdown-viewer>
+            </div>
+          </li>
+        }
+        <li class="edit-history-entry current-version">
+          <div class="edit-history-meta">
+            <strong>Current (v{{ msg.editHistory.length + 1 }})</strong>
+            <span class="message-meta">
+              Edited {{ (msg.editedAt || msg.createdAt) | date: 'short' }}
+            </span>
+          </div>
+          <div class="edit-history-body">
+            <app-markdown-viewer [markdown]="msg.bodyText"></app-markdown-viewer>
+          </div>
+        </li>
+      </ol>
+    </div>
+  }
+
+  @if (msg.attachments.length > 0) {
+    <div class="attachments-grid">
+      @for (att of msg.attachments; track att.id) {
+        @let url = attachmentUrls()[att.storagePath];
+        @if (isImageAttachment(att) && url) {
+          <a class="attachment-image-link" [href]="url" target="_blank" rel="noopener noreferrer">
+            <img [src]="url" [alt]="att.fileName" loading="lazy" />
+            <span>{{ att.fileName }}</span>
+          </a>
+        } @else {
+          <a
+            class="button subtle-button"
+            [href]="url || '#'"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <app-icon name="download" width="16px" height="16px"></app-icon>
+            <span>{{ att.fileName }}</span>
+          </a>
+        }
+      }
+    </div>
+  }
+
+  @if (deliveryState() === 'failed') {
+    <div class="failed-bar">
+      <span class="failed-note">Message not saved on server yet (client only).</span>
+      <div class="failed-actions">
+        <button type="button" class="primary-button" (click)="retrySend.emit(msg)">Retry</button>
+        <button type="button" class="delete-button" (click)="discardFailed.emit(msg)">Discard</button>
+      </div>
+    </div>
+  } @else if (viewerRole() === 'admin' && msg.mailQueueDocId && requesterEmail()) {
+    <div class="delivery-foot">
+      <app-icon name="mail" width="14px" height="14px"></app-icon>
+      <span>Email copy queued to {{ requesterEmail() }}</span>
+    </div>
+  }
+</div>

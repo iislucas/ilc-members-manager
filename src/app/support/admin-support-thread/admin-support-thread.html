@@ -297,85 +297,50 @@
     <!-- Full-width Conversation Timeline + Composer -->
     <div class="conversation-column">
       <div class="support-timeline">
-        @for (item of timeline(); track item.id) {
-          @if (item.kind === 'internal_note') {
-            @if (item.note.kind === SupportInternalNoteKind.StatusChange) {
-              <div class="system-event">
-                <span>{{ item.note.bodyText }}</span>
-                <time class="thread-meta">{{ item.note.createdAt | date: 'short' }}</time>
-              </div>
-            } @else {
-              <div class="support-message from-us internal-note">
-                <div class="message-header">
-                  <div class="level-info">
-                    <span class="admin-chip">
-                      {{ item.note.kind === SupportInternalNoteKind.Handoff ? 'Handoff Note (Admins Only)' : 'Internal Note (Admins Only)' }}
-                    </span>
-                    <strong>{{ item.note.authorName }}</strong>
-                  </div>
+        @if (isLoadingMessages() || isLoadingNotes()) {
+          <app-spinner>Loading messages...</app-spinner>
+        } @else {
+          @for (item of timeline(); track item.id) {
+            @if (item.kind === 'internal_note') {
+              @if (item.note.kind === SupportInternalNoteKind.StatusChange) {
+                <div class="system-event">
+                  <span>{{ item.note.bodyText }}</span>
                   <time class="thread-meta">{{ item.note.createdAt | date: 'short' }}</time>
                 </div>
-                <div class="message-body">
-                  <app-markdown-viewer [markdown]="item.note.bodyText"></app-markdown-viewer>
+              } @else {
+                <div class="support-message from-us internal-note">
+                  <div class="message-header">
+                    <div class="level-info">
+                      <span class="admin-chip">
+                        {{ item.note.kind === SupportInternalNoteKind.Handoff ? 'Handoff Note (Admins Only)' : 'Internal Note (Admins Only)' }}
+                      </span>
+                      <strong>{{ item.note.authorName }}</strong>
+                    </div>
+                    <time class="thread-meta">{{ item.note.createdAt | date: 'short' }}</time>
+                  </div>
+                  <div class="message-body">
+                    <app-markdown-viewer [markdown]="item.note.bodyText"></app-markdown-viewer>
+                  </div>
                 </div>
-              </div>
+              }
+            } @else {
+              @let msg = item.message;
+              <app-support-message-card
+                [message]="msg"
+                [deliveryState]="item.deliveryState"
+                [alignment]="msg.authorRole === SupportMessageAuthorRole.Admin ? 'from-us' : 'from-them'"
+                viewerRole="admin"
+                [canEdit]="msg.authorRole === SupportMessageAuthorRole.Admin"
+                [showChannel]="true"
+                [requesterEmail]="t.requesterEmail"
+                [attachmentUrls]="attachmentUrls()"
+                [isSavingEdit]="savingEditMessageId() === msg.docId"
+                (saveEdit)="onSaveMessageEdit($event)"
+                (viewedForThreshold)="onMessageViewed($event)"
+                (retrySend)="retryPendingMessage($event)"
+                (discardFailed)="discardPendingMessage($event)"
+              ></app-support-message-card>
             }
-          } @else {
-            @let msg = item.message;
-            <div
-              class="support-message"
-              [class.from-us]="msg.authorRole === SupportMessageAuthorRole.Admin"
-              [class.from-them]="msg.authorRole !== SupportMessageAuthorRole.Admin"
-            >
-              <div class="message-header">
-                <div class="level-info">
-                  <strong>{{ msg.authorName }}</strong>
-                  @if (msg.authorRole === SupportMessageAuthorRole.Admin) {
-                    <span class="admin-chip">Admin</span>
-                  } @else if (msg.authorRole === SupportMessageAuthorRole.Guest) {
-                    <span class="identifier-chip">Guest</span>
-                  }
-                </div>
-                <span class="thread-meta">
-                  {{ msg.channel === SupportChannel.Email ? 'Email' : 'Portal' }} ·
-                  {{ msg.createdAt | date: 'short' }}
-                </span>
-              </div>
-              <div class="message-body">
-                <app-markdown-viewer [markdown]="msg.bodyText"></app-markdown-viewer>
-              </div>
-
-              @if (msg.attachments.length > 0) {
-                <div class="attachments-grid">
-                  @for (att of msg.attachments; track att.id) {
-                    @let url = attachmentUrls()[att.storagePath];
-                    @if (isImageAttachment(att) && url) {
-                      <a class="attachment-image-link" [href]="url" target="_blank" rel="noopener noreferrer">
-                        <img [src]="url" [alt]="att.fileName" loading="lazy" />
-                        <span>{{ att.fileName }}</span>
-                      </a>
-                    } @else {
-                      <a
-                        class="button subtle-button"
-                        [href]="url || '#'"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      >
-                        <app-icon name="download" width="16px" height="16px"></app-icon>
-                        <span>{{ att.fileName }}</span>
-                      </a>
-                    }
-                  }
-                </div>
-              }
-
-              @if (msg.mailQueueDocId) {
-                <div class="delivery-foot">
-                  <app-icon name="mail" width="14px" height="14px"></app-icon>
-                  <span>Email copy queued to {{ t.requesterEmail }}</span>
-                </div>
-              }
-            </div>
           }
         }
       </div>
@@ -472,8 +437,8 @@
             <div></div>
           }
 
-          @if (isBusy()) {
-            <app-spinner>Sending...</app-spinner>
+          @if (composerMode() === 'note' && isBusy()) {
+            <app-spinner>Saving note...</app-spinner>
           } @else {
             <button
               type="button"
