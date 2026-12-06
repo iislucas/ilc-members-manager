@@ -125,6 +125,22 @@ describe('InstructorViewComponent', () => {
     expect(component.schools()[0].schoolName).toBe('Test School');
   });
 
+  it('renders the instructor ID in brackets and uses the ILC logo and no-cover fallback when images are absent', async () => {
+    await (component as unknown as { loadInstructor: () => Promise<void> }).loadInstructor();
+    fixture.detectChanges();
+
+    const el: HTMLElement = fixture.nativeElement;
+    expect(el.querySelector('.instructor-id')?.textContent?.trim()).toBe('[I-101]');
+    expect(el.querySelector('.cover')?.classList.contains('no-cover')).toBe(true);
+
+    const placeholderImg: HTMLImageElement | null = el.querySelector('.profile-image.placeholder img.placeholder-logo');
+    expect(placeholderImg).toBeTruthy();
+    expect(placeholderImg?.getAttribute('src')).toBe('/ilc.svg');
+
+    expect(el.querySelector('.level-info')).toBeNull();
+    expect(el.querySelector('.contact-row')).toBeNull();
+  });
+
   describe('profile options menu', () => {
     function makeUser(overrides: Partial<UserDetails> & { docId?: string; instructorId?: string }): UserDetails {
       const member = {

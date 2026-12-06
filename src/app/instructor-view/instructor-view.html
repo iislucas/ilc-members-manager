@@ -18,29 +18,36 @@
           <img [src]="i.publicProfileImageUrl" alt="Profile picture" class="profile-image" />
         } @else {
           <div class="profile-image placeholder">
-            <app-icon name="salut" />
+            <img src="/ilc.svg" alt="I Liq Chuan logo" class="placeholder-logo" />
           </div>
         }
         <div class="header-text">
           <div class="name-row">
             <h2>{{ i.name }}</h2>
-            <span class="identifier-chip instructor-id">#{{ i.instructorId }}</span>
+            <span class="identifier-chip instructor-id">[{{ i.instructorId }}]</span>
           </div>
 
-          <div class="level-info">
-            @if (i.studentLevel) {
-              <span class="level-chip">Student {{ i.studentLevel }}</span>
-            }
-            @if (i.applicationLevel) {
-              <span class="level-chip">Application {{ i.applicationLevel }}</span>
-            }
-            @for (master of i.mastersLevels; track master) {
-              <span class="level-chip master">{{ masterLevelLabel(master) || master }}</span>
-            }
-            @for (tag of i.tags; track tag) {
-              <span class="tag-chip">{{ tag }}</span>
-            }
-          </div>
+          @if (
+            i.studentLevel ||
+            i.applicationLevel ||
+            (i.mastersLevels && i.mastersLevels.length > 0) ||
+            (i.tags && i.tags.length > 0)
+          ) {
+            <div class="level-info">
+              @if (i.studentLevel) {
+                <span class="level-chip">Student {{ i.studentLevel }}</span>
+              }
+              @if (i.applicationLevel) {
+                <span class="level-chip">Application {{ i.applicationLevel }}</span>
+              }
+              @for (master of i.mastersLevels; track master) {
+                <span class="level-chip master">{{ masterLevelLabel(master) || master }}</span>
+              }
+              @for (tag of i.tags; track tag) {
+                <span class="tag-chip">{{ tag }}</span>
+              }
+            </div>
+          }
 
           @if (locationLine(); as location) {
             <div class="location">
@@ -86,29 +93,37 @@
       </div>
     </div>
 
-    <div class="contact-row">
-      @if (i.instructorWebsite) {
-        <a class="contact-link" [href]="ensureUrl(i.instructorWebsite)" target="_blank" rel="noopener noreferrer">
-          <app-icon name="link" width="16px" height="16px" /> {{ stripUrlPrefix(i.instructorWebsite) }}
-        </a>
-      }
-      @if (i.publicEmail) {
-        <a class="contact-link" [href]="'mailto:' + i.publicEmail">{{ i.publicEmail }}</a>
-      }
-      @if (i.publicPhone) {
-        <a class="contact-link" [href]="'tel:' + i.publicPhone">{{ i.publicPhone }}</a>
-      }
-      @if (i.publicClassGoogleCalendarId) {
-        <a class="contact-link" [href]="'/calendar/instructor/' + i.instructorId">
-          <app-icon name="calendar_today" width="16px" height="16px" /> Class Calendar
-        </a>
-      }
-      @if (classCheckInHref(); as checkInHref) {
-        <a class="contact-link" [href]="checkInHref">
-          <app-icon name="how_to_reg" width="16px" height="16px" /> Check In to Class
-        </a>
-      }
-    </div>
+    @if (
+      i.instructorWebsite ||
+      i.publicEmail ||
+      i.publicPhone ||
+      i.publicClassGoogleCalendarId ||
+      classCheckInHref()
+    ) {
+      <div class="contact-row">
+        @if (i.instructorWebsite) {
+          <a class="contact-link" [href]="ensureUrl(i.instructorWebsite)" target="_blank" rel="noopener noreferrer">
+            <app-icon name="link" width="16px" height="16px" /> {{ stripUrlPrefix(i.instructorWebsite) }}
+          </a>
+        }
+        @if (i.publicEmail) {
+          <a class="contact-link" [href]="'mailto:' + i.publicEmail">{{ i.publicEmail }}</a>
+        }
+        @if (i.publicPhone) {
+          <a class="contact-link" [href]="'tel:' + i.publicPhone">{{ i.publicPhone }}</a>
+        }
+        @if (i.publicClassGoogleCalendarId) {
+          <a class="contact-link" [href]="'/calendar/instructor/' + i.instructorId">
+            <app-icon name="calendar_today" width="16px" height="16px" /> Class Calendar
+          </a>
+        }
+        @if (classCheckInHref(); as checkInHref) {
+          <a class="contact-link" [href]="checkInHref">
+            <app-icon name="how_to_reg" width="16px" height="16px" /> Check In to Class
+          </a>
+        }
+      </div>
+    }
 
     @if (i.publicBioMarkdown) {
       <section class="bio-section">

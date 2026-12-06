@@ -14,7 +14,7 @@
       <a class="name name-link" [href]="profileHref()">{{ i.name }}</a>
     </div>
     <div class="identifier-chip instructor-id">
-      #{{ i.instructorId }}
+      [{{ i.instructorId }}]
     </div>
     @if (
       (i.tags && i.tags.length > 0) ||

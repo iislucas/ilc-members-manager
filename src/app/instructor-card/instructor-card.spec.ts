@@ -38,6 +38,12 @@ describe('InstructorCardComponent', () => {
     expect(component.profileHref()).toBe('/instructors/I-101');
   });
 
+  it('displays the instructor id in square brackets', () => {
+    setInstructor({});
+    const idEl: HTMLElement | null = fixture.nativeElement.querySelector('.instructor-id');
+    expect(idEl?.textContent?.trim()).toBe('[I-101]');
+  });
+
   it('renders student and application level chips for non-grandmaster instructors', () => {
     setInstructor({
       tags: ['Senior Instructor'],
