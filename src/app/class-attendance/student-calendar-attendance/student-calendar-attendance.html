@@ -381,8 +381,15 @@
                       @if (busyDocId() === ci.docId) {
                         <app-spinner>Removing...</app-spinner>
                       } @else if (confirmCancelCheckInId() === ci.docId) {
-                        <div class="inline-confirm-box">
-                          <span>Remove?</span>
+                        <div class="inline-confirm-box" role="alert">
+                          @if (isSelf() && !canManage()) {
+                            <span>
+                              Undo attendance? This will notify the
+                              {{ owner.ownerType === ClassCalendarOwnerType.School ? 'school managers' : 'instructor' }}.
+                            </span>
+                          } @else {
+                            <span>Remove?</span>
+                          }
                           <button
                             type="button"
                             class="confirm-danger-btn"

@@ -459,6 +459,8 @@ export class NotificationSettingsComponent implements OnInit {
         return 'Member Replied to Support Thread (Admins)';
       case NotificationKind.SupportThreadAdminReplied:
         return 'Reply from ILC Support Team';
+      case NotificationKind.ClassCheckInUndone:
+        return 'Student Undid Class Check-In';
       default:
         return kind;
     }

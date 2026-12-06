@@ -127,6 +127,8 @@ const VIEWS_WITH_OWN_PASSWORD_SETUP: ReadonlySet<Views> = new Set([
   Views.ImportExport,
   Views.MySupport,
   Views.ClassCheckIn,
+  Views.SchoolCalendarCheckIn,
+  Views.InstructorCalendarCheckIn,
 ]);
 
 @Component({

@@ -122,8 +122,9 @@ class PathMemFirestore {
     });
 
     return {
-      doc(id: string) {
-        return self.doc(`${cleanColl}/${id}`);
+      doc(id?: string) {
+        const resolvedId = id || `auto_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+        return self.doc(`${cleanColl}/${resolvedId}`);
       },
       ...buildQuery([]),
     };
@@ -600,7 +601,7 @@ describe('class-attendance Cloud Functions', () => {
       expect(savedSummary?.remainingClassCredits).toBe(2);
       expect(savedSummary?.balanceStatus).toBe(ClassBalanceStatus.CreditsLow);
 
-      // Cancelling the check-in restores the balance back to 3
+      // Cancelling the check-in restores the balance back to 3 AND notifies the school owner/manager
       await handleCancelClassCheckIn(db.asFirestore(), {
         auth: makeAuth('alice@example.com'),
         data: { checkInDocId: ciRes.checkIn.docId },
@@ -610,6 +611,17 @@ describe('class-attendance Cloud Functions', () => {
       expect(restoredSummary?.remainingClassCredits).toBe(3);
       expect(restoredSummary?.balanceStatus).toBe(ClassBalanceStatus.CreditsHealthy);
 
+      const schoolManagerNotifications = [...db.docs.entries()].filter(([path]) =>
+        path.startsWith('members/inst-doc-10/notifications/'),
+      );
+      expect(schoolManagerNotifications.length).toBe(1);
+      expect(schoolManagerNotifications[0][1]['kind']).toBe('ClassCheckInUndone');
+      expect(String(schoolManagerNotifications[0][1]['markdown'])).toContain('Alice Martin');
+      expect(String(schoolManagerNotifications[0][1]['markdown'])).toContain('Evening Class');
+      expect(String(schoolManagerNotifications[0][1]['markdown'])).toContain(
+        '/schools/SCH-PARIS/attendance/student/student-doc-1',
+      );
+
       // Revoking the grant updates status & drops totalClassesGranted to 0
       const revoked = await handleRevokeClassBalanceGrant(db.asFirestore(), {
         auth: makeAuth('jean@example.com'),
@@ -618,6 +630,63 @@ describe('class-attendance Cloud Functions', () => {
       expect(revoked.status).toBe(ClassGrantStatus.Revoked);
       expect(revoked.summary.totalClassesGranted).toBe(0);
       expect(revoked.summary.remainingClassCredits).toBe(0);
+    });
+
+    it('notifies the instructor when a student undoes an instructor-calendar check-in, and skips notification when manager removes it', async () => {
+      db.seed(FEATURE_FLAGS_DOC_PATH, {
+        flags: { [FeatureKey.ClassCheckIn]: { stage: FeatureRolloutStage.Public } },
+      });
+
+      const ci1 = await handleCheckInToClass(db.asFirestore(), {
+        auth: makeAuth('alice@example.com'),
+        data: {
+          ownerType: ClassCalendarOwnerType.Instructor,
+          ownerId: '10',
+          calendarEventId: 'evt-inst-undo',
+          classSummary: 'Morning Qigong',
+          classStartTime: '2026-12-05T09:00:00Z',
+          classEndTime: '2026-12-05T10:00:00Z',
+          classLocation: 'Paris',
+          method: ClassCheckInMethod.CalendarQr,
+        },
+      });
+
+      await handleCancelClassCheckIn(db.asFirestore(), {
+        auth: makeAuth('alice@example.com'),
+        data: { checkInDocId: ci1.checkIn.docId },
+      });
+
+      const instNotifs = [...db.docs.entries()].filter(([path]) =>
+        path.startsWith('members/inst-doc-10/notifications/'),
+      );
+      expect(instNotifs.length).toBe(1);
+      expect(instNotifs[0][1]['kind']).toBe('ClassCheckInUndone');
+      expect(String(instNotifs[0][1]['markdown'])).toContain(
+        '/instructors/10/attendance/student/student-doc-1',
+      );
+
+      // Manager removing another check-in should NOT send a student-undo notification
+      const ci2 = await handleCheckInToClass(db.asFirestore(), {
+        auth: makeAuth('alice@example.com'),
+        data: {
+          ownerType: ClassCalendarOwnerType.Instructor,
+          ownerId: '10',
+          calendarEventId: 'evt-inst-mgr-remove',
+          classSummary: 'Afternoon Forms',
+          classStartTime: '2026-12-05T14:00:00Z',
+          classEndTime: '2026-12-05T15:00:00Z',
+          classLocation: 'Paris',
+          method: ClassCheckInMethod.CalendarQr,
+        },
+      });
+      await handleCancelClassCheckIn(db.asFirestore(), {
+        auth: makeAuth('jean@example.com'),
+        data: { checkInDocId: ci2.checkIn.docId },
+      });
+      const instNotifsAfter = [...db.docs.entries()].filter(([path]) =>
+        path.startsWith('members/inst-doc-10/notifications/'),
+      );
+      expect(instNotifsAfter.length).toBe(1);
     });
 
     it('rejects check-ins more than 1 hour in the future while allowing <=1 hour and retrospective check-ins', async () => {

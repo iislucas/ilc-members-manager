@@ -104,6 +104,7 @@ export class ClassSpecificCheckInComponent implements OnDestroy {
 
   protected readonly selectedMemberDocId = signal('');
   protected readonly submitting = signal(false);
+  protected readonly confirmUndo = signal(false);
   protected readonly actionError = signal<string | null>(null);
   protected readonly localCheckIn = signal<ClassCheckIn | null>(null);
 
@@ -353,6 +354,7 @@ export class ClassSpecificCheckInComponent implements OnDestroy {
   protected async undoCheckIn(): Promise<void> {
     const ci = this.activeCheckIn();
     if (!ci) return;
+    this.confirmUndo.set(false);
     this.submitting.set(true);
     this.actionError.set(null);
     try {

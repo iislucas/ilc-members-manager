@@ -9,7 +9,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { CalendarCheckInComponent } from './calendar-check-in';
+import { CalendarCheckInComponent, CalendarCheckInTab } from './calendar-check-in';
 import { FIREBASE_APP, Views } from '../../app.config';
 import { RoutingService } from '../../routing.service';
 import { FirebaseStateService } from '../../firebase-state.service';
@@ -34,8 +34,9 @@ vi.mock('firebase/firestore', async () => {
 });
 
 describe('CalendarCheckInComponent', () => {
-  function setup(enabled: boolean) {
+  function setup(enabled: boolean, initialTab = '') {
     const now = Date.now();
+    const tabSignal = signal(initialTab);
     const parisSchool = {
       ...initSchool(),
       docId: 'school-doc-1',
@@ -61,6 +62,22 @@ describe('CalendarCheckInComponent', () => {
         endTime: new Date(now + 50 * 60000).toISOString(),
         startMs: now - 10 * 60000,
         endMs: now + 50 * 60000,
+        location: '42 Rue de Rivoli, Paris',
+      },
+      {
+        ...initClassIndexEntry(),
+        docId: 'school__SCH-PARIS__evt-past',
+        ownerType: ClassCalendarOwnerType.School,
+        ownerId: 'SCH-PARIS',
+        ownerDocId: 'school-doc-1',
+        ownerName: 'ILC Paris',
+        calendarId: 'paris@group.calendar.google.com',
+        calendarEventId: 'evt-past',
+        summary: 'Yesterday Forms',
+        startTime: new Date(now - 26 * 3600000).toISOString(),
+        endTime: new Date(now - 25 * 3600000).toISOString(),
+        startMs: now - 26 * 3600000,
+        endMs: now - 25 * 3600000,
         location: '42 Rue de Rivoli, Paris',
       },
     ];
@@ -97,9 +114,23 @@ describe('CalendarCheckInComponent', () => {
         { provide: FIREBASE_APP, useValue: {} },
         {
           provide: RoutingService,
-          useValue: { hrefForView: vi.fn(() => '/login') } as never,
+          useValue: {
+            signals: {
+              [Views.SchoolCalendarCheckIn]: { urlParams: { tab: tabSignal } },
+              [Views.InstructorCalendarCheckIn]: { urlParams: { tab: tabSignal } },
+            },
+            hrefForView: vi.fn(() => '/login'),
+          } as never,
         },
-        { provide: FirebaseStateService, useValue: { user: signal(null) } as never },
+        {
+          provide: FirebaseStateService,
+          useValue: {
+            user: signal(null),
+            offerPasswordSetup: signal(false),
+            passwordSavedNotice: signal(false),
+            completedEmailLinkSignIn: signal(null),
+          } as never,
+        },
         {
           provide: FeatureFlagsService,
           useValue: { classCheckInEnabled: signal(enabled) } as never,
@@ -127,7 +158,7 @@ describe('CalendarCheckInComponent', () => {
     const fixture = TestBed.createComponent(CalendarCheckInComponent);
     fixture.componentRef.setInput('ownerType', ClassCalendarOwnerType.School);
     fixture.componentRef.setInput('ownerId', 'SCH-PARIS');
-    return { fixture, mockPwa, mockAttendance };
+    return { fixture, mockPwa, mockAttendance, tabSignal };
   }
 
   it('shows early access notice when disabled', async () => {
@@ -137,8 +168,8 @@ describe('CalendarCheckInComponent', () => {
     expect(fixture.nativeElement.textContent).toContain('Class Check-In (Early Access)');
   });
 
-  it('sets calendar-specific PWA manifest and links each class to its class-specific check-in URL', async () => {
-    const { fixture, mockPwa } = setup(true);
+  it('sets calendar-specific PWA manifest and separates Forthcoming Classes from Past Classes in the top pill bar', async () => {
+    const { fixture, mockPwa, tabSignal } = setup(true);
     fixture.detectChanges();
     await fixture.whenStable();
     await new Promise((r) => setTimeout(r, 0));
@@ -150,10 +181,21 @@ describe('CalendarCheckInComponent', () => {
       ownerName: 'ILC Paris',
     });
 
-    const html = fixture.nativeElement.innerHTML as string;
-    expect(html).toContain('Evening Push Hands');
-    expect(html).toContain('/check-in/school/SCH-PARIS/class/evt-now');
-    expect(html).toContain('Happening now');
+    // Default tab shows Forthcoming Classes only
+    const forthcomingHtml = fixture.nativeElement.innerHTML as string;
+    expect(forthcomingHtml).toContain('Forthcoming Classes');
+    expect(forthcomingHtml).toContain('Past Classes');
+    expect(forthcomingHtml).toContain('Evening Push Hands');
+    expect(forthcomingHtml).toContain('/check-in/school/SCH-PARIS/class/evt-now');
+    expect(forthcomingHtml).toContain('Happening now');
+    expect(forthcomingHtml).not.toContain('Yesterday Forms');
+
+    // Switching to Past Classes tab shows past classes only
+    tabSignal.set(CalendarCheckInTab.Past);
+    fixture.detectChanges();
+    const pastHtml = fixture.nativeElement.innerHTML as string;
+    expect(pastHtml).toContain('Yesterday Forms');
+    expect(pastHtml).not.toContain('Evening Push Hands');
 
     fixture.destroy();
     expect(mockPwa.resetToDefaultManifest).toHaveBeenCalled();
