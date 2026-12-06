@@ -231,5 +231,7 @@ describe('ClassCheckInComponent', () => {
     expect(text).toContain('ILC Paris');
     expect(text).toContain('1 class left (low)');
     expect(text).toContain('Tuesday Forms');
+    expect(text).not.toContain('ortTi');
+    expect(text).toMatch(/\d{1,2}:\d{2}\s*(AM|PM)/i);
   });
 });

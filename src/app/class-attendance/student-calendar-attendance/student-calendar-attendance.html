@@ -367,7 +367,8 @@
                       }
                     </div>
                     <div class="note">
-                      {{ ci.classStartTime | date: 'EEE, MMM d, y · shortTime' }}
+                      {{ ci.classStartTime | date: 'EEE, MMM d, y' }} ·
+                      {{ ci.classStartTime | date: 'shortTime' }}
                       @if (ci.classLocation) {
                         · {{ ci.classLocation }}
                       }

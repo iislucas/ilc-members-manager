@@ -211,7 +211,11 @@
                         {{ top.timeLabel }}
                       </span>
                       <span class="class-time-text">
-                        {{ top.entry.startTime | date: 'EEE, MMM d · shortTime' }}
+                        {{ top.entry.startTime | date: 'EEE, MMM d' }} ·
+                        {{ top.entry.startTime | date: 'shortTime' }}
+                        @if (top.entry.endTime) {
+                          – {{ top.entry.endTime | date: 'shortTime' }}
+                        }
                       </span>
                     </div>
                     <a
@@ -437,7 +441,13 @@
                       {{ proposal.entry.ownerName }}
                     </a>
                     <span>·</span>
-                    <span>{{ proposal.entry.startTime | date: 'EEE, MMM d · shortTime' }}</span>
+                    <span>
+                      {{ proposal.entry.startTime | date: 'EEE, MMM d' }} ·
+                      {{ proposal.entry.startTime | date: 'shortTime' }}
+                      @if (proposal.entry.endTime) {
+                        – {{ proposal.entry.endTime | date: 'shortTime' }}
+                      }
+                    </span>
                     @if (proposal.entry.location) {
                       <span>·</span>
                       <a
@@ -631,7 +641,8 @@
                           >
                             {{ ci.ownerName }}
                           </a>
-                          · {{ ci.classStartTime | date: 'EEE, MMM d, y · shortTime' }}
+                          · {{ ci.classStartTime | date: 'EEE, MMM d, y' }} ·
+                          {{ ci.classStartTime | date: 'shortTime' }}
                         </div>
                       </div>
                       <button

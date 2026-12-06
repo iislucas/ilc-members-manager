@@ -153,7 +153,8 @@
               <p>
                 Check-in opens 1 hour before class starts
                 @if (checkInOpensAt(); as opensAt) {
-                  (at <strong>{{ opensAt | date: 'EEE, MMM d · shortTime' }}</strong>)
+                  (at
+                  <strong>{{ opensAt | date: 'EEE, MMM d' }} · {{ opensAt | date: 'shortTime' }}</strong>)
                 }
                 . You can also check in retrospectively after the class begins.
               </p>

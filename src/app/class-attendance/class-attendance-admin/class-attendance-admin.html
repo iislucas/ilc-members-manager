@@ -197,7 +197,8 @@
                         </div>
                         <strong>{{ proposal.entry.summary }}</strong>
                         <span class="note">
-                          {{ proposal.entry.startTime | date: 'EEE, MMM d · shortTime' }}
+                          {{ proposal.entry.startTime | date: 'EEE, MMM d' }} ·
+                          {{ proposal.entry.startTime | date: 'shortTime' }}
                         </span>
                       </div>
                       <button
@@ -277,7 +278,8 @@
               <option value="">All classes</option>
               @for (opt of classOptions(); track opt.calendarEventId) {
                 <option [value]="opt.calendarEventId">
-                  {{ opt.startTime | date: 'MMM d, shortTime' }} — {{ opt.summary }}
+                  {{ opt.startTime | date: 'MMM d' }}, {{ opt.startTime | date: 'shortTime' }} —
+                  {{ opt.summary }}
                 </option>
               }
             </select>
@@ -409,7 +411,8 @@
                     }
                   </div>
                   <div class="note">
-                    {{ ci.classSummary }} · {{ ci.classStartTime | date: 'EEE, MMM d · shortTime' }}
+                    {{ ci.classSummary }} · {{ ci.classStartTime | date: 'EEE, MMM d' }} ·
+                    {{ ci.classStartTime | date: 'shortTime' }}
                     · Checked in {{ ci.checkedInAt | date: 'shortTime' }}
                   </div>
                 </div>
