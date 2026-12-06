@@ -254,14 +254,14 @@ describe('IncrementalSyncService', () => {
     expect(bundle?.entries.length).toBe(1);
     expect(bundle?.entries[0].name).toBe('Alice Renamed');
 
-    // Insert new with newer lastUpdated (server confirmed)
+    // Single-document upserts must NEVER advance the collection's lastSyncTimestamp cursor
+    // (even with a newer lastUpdated), because they cannot prove no earlier docs changed.
     await service.upsertCachedEntry('test_upsert', 'docId', { docId: '2', name: 'Bob', lastUpdated: '2026-08-14T11:00:00.000Z' });
     bundle = await service.getCachedBundle<{ docId: string; name: string }>('test_upsert');
     expect(bundle?.entries.length).toBe(2);
     expect(bundle?.entries[1].name).toBe('Bob');
-    expect(bundle?.lastSyncTimestamp).toBe('2026-08-14T11:00:00.000Z');
+    expect(bundle?.lastSyncTimestamp).toBe('2026-08-14T10:00:00.000Z');
 
-    // Local optimistic update with localUpdatedAt does NOT advance lastSyncTimestamp (avoids clock skew)
     await service.upsertCachedEntry('test_upsert', 'docId', {
       docId: '3',
       name: 'Charlie',
@@ -270,7 +270,7 @@ describe('IncrementalSyncService', () => {
     });
     bundle = await service.getCachedBundle<{ docId: string; name: string }>('test_upsert');
     expect(bundle?.entries.length).toBe(3);
-    expect(bundle?.lastSyncTimestamp).toBe('2026-08-14T11:00:00.000Z');
+    expect(bundle?.lastSyncTimestamp).toBe('2026-08-14T10:00:00.000Z');
   });
 
   it('deleteCachedEntry removes record from cache bundle', async () => {
@@ -506,5 +506,270 @@ describe('IncrementalSyncService', () => {
     expect(saved?.entries).toEqual([]);
     expect(saved?.lastSyncTimestamp).toBe('');
   });
+
+  it('aborts a stale in-flight syncCollection commit when a local upsert runs concurrently, and reconciles cleanly on the next sync', async () => {
+    const startCursor = '2026-08-14T10:00:00.000Z';
+    await mockIdb.set('race_key', {
+      schemaVersion: CACHE_SCHEMA_VERSION,
+      lastSyncTimestamp: startCursor,
+      entries: [
+        { docId: '1', name: 'Richard (None)', country: 'US', lastUpdated: '2026-08-14T09:59:55.000Z' },
+      ],
+    });
+    await service.loadCachedData('race_key', targetSet);
+
+    // Defer Firestore delta response so we can mutate locally while the network call is in flight
+    let resolveDelta!: (v: any) => void;
+    let callNum = 0;
+    vi.mocked(firestore.getDocs).mockImplementation(() => {
+      callNum++;
+      if (callNum === 1) {
+        return new Promise((resolve) => {
+          resolveDelta = resolve;
+        });
+      }
+      return Promise.resolve({ empty: true, docs: [] } as any);
+    });
+
+    const syncPromise = service.syncCollection({
+      cacheKey: 'race_key',
+      collectionPath: 'instructors',
+      idField: 'docId',
+      targetSet,
+      docConverter: firestoreDocToTestItem,
+    });
+
+    // Wait a tick for syncCollection to enter network phase
+    await new Promise((r) => setTimeout(r, 10));
+
+    // User saves an edit while sync is in flight
+    const optimisticEdit = {
+      docId: '1',
+      name: 'Richard (Life)',
+      country: 'US',
+      lastUpdated: '2026-08-14T10:01:00.000Z',
+    };
+    targetSet.upsert(optimisticEdit);
+    await service.upsertCachedEntry('race_key', 'docId', optimisticEdit);
+
+    // In-flight delta returns the OLD pre-edit snapshot — OCC must abort commit
+    resolveDelta({
+      empty: false,
+      docs: [
+        { id: '1', data: () => ({ name: 'Richard (None)', country: 'US', lastUpdated: '2026-08-14T09:59:55.000Z' }) },
+        { id: '2', data: () => ({ name: 'Other Instructor', country: 'FR', lastUpdated: '2026-08-14T10:00:30.000Z' }) },
+      ],
+    });
+
+    await syncPromise;
+
+    // Optimistic edit is preserved and cursor remains at startCursor
+    expect(targetSet.get('1')?.name).toBe('Richard (Life)');
+    let saved = await mockIdb.get<CachedCollectionBundle<TestItem>>('race_key');
+    expect(saved?.entries.find((e) => e.docId === '1')?.name).toBe('Richard (Life)');
+    expect(saved?.lastSyncTimestamp).toBe(startCursor);
+
+    // Next sync starts from startCursor and picks up both server-confirmed docs cleanly
+    let nextCall = 0;
+    vi.mocked(firestore.getDocs).mockImplementation(async () => {
+      nextCall++;
+      if (nextCall === 1) {
+        return {
+          empty: false,
+          docs: [
+            { id: '1', data: () => ({ name: 'Richard (Life)', country: 'US', lastUpdated: '2026-08-14T10:01:01.000Z' }) },
+            { id: '2', data: () => ({ name: 'Other Instructor', country: 'FR', lastUpdated: '2026-08-14T10:00:30.000Z' }) },
+          ],
+        } as any;
+      }
+      return { empty: true, docs: [] } as any;
+    });
+
+    await service.syncCollection({
+      cacheKey: 'race_key',
+      collectionPath: 'instructors',
+      idField: 'docId',
+      targetSet,
+      docConverter: firestoreDocToTestItem,
+    });
+
+    expect(targetSet.get('1')?.name).toBe('Richard (Life)');
+    expect(targetSet.get('2')?.name).toBe('Other Instructor');
+    saved = await mockIdb.get<CachedCollectionBundle<TestItem>>('race_key');
+    expect(saved?.lastSyncTimestamp).toBe('2026-08-14T10:01:01.000Z');
+  });
+
+  it('serializes concurrent upsertCachedEntry calls on the same cacheKey without losing updates', async () => {
+    await mockIdb.set('parallel_upserts', {
+      schemaVersion: CACHE_SCHEMA_VERSION,
+      lastSyncTimestamp: '2026-08-14T10:00:00.000Z',
+      entries: [],
+    });
+
+    await Promise.all([
+      service.upsertCachedEntry('parallel_upserts', 'docId', {
+        docId: 'a', name: 'A', country: 'US', lastUpdated: '2026-08-14T10:01:00.000Z',
+      }),
+      service.upsertCachedEntry('parallel_upserts', 'docId', {
+        docId: 'b', name: 'B', country: 'FR', lastUpdated: '2026-08-14T10:02:00.000Z',
+      }),
+      service.upsertCachedEntry('parallel_upserts', 'docId', {
+        docId: 'c', name: 'C', country: 'DE', lastUpdated: '2026-08-14T10:03:00.000Z',
+      }),
+    ]);
+
+    const saved = await mockIdb.get<CachedCollectionBundle<TestItem>>('parallel_upserts');
+    expect(saved?.entries.map((e) => e.docId).sort()).toEqual(['a', 'b', 'c']);
+  });
+
+  it('coalesces concurrent syncCollection calls for the same cacheKey into a single Firestore query', async () => {
+    await mockIdb.set('coalesce_key', {
+      schemaVersion: CACHE_SCHEMA_VERSION,
+      lastSyncTimestamp: '2026-08-14T10:00:00.000Z',
+      entries: [{ docId: '1', name: 'Alice', country: 'US', lastUpdated: '2026-08-14T09:00:00.000Z' }],
+    });
+
+    vi.mocked(firestore.getDocs).mockClear();
+    vi.mocked(firestore.getDocs).mockImplementation(
+      () => new Promise((resolve) => setTimeout(() => resolve({ empty: true, docs: [] } as any), 20)),
+    );
+
+    const cfg: SyncCollectionConfig<'docId', TestItem> = {
+      cacheKey: 'coalesce_key',
+      collectionPath: 'instructors',
+      idField: 'docId',
+      targetSet,
+      docConverter: firestoreDocToTestItem,
+    };
+
+    await Promise.all([service.syncCollection(cfg), service.syncCollection(cfg)]);
+
+    // Only 2 getDocs calls total (1 delta + 1 tombstones), NOT 4
+    expect(vi.mocked(firestore.getDocs).mock.calls.length).toBe(2);
+  });
+
+  it('applies a safety lookback window (>= cursor - 10s) on delta queries', async () => {
+    const cursorIso = '2026-08-14T10:00:30.000Z';
+    await mockIdb.set('lookback_key', {
+      schemaVersion: CACHE_SCHEMA_VERSION,
+      lastSyncTimestamp: cursorIso,
+      entries: [],
+    });
+
+    vi.mocked(firestore.where).mockClear();
+    vi.mocked(firestore.getDocs).mockResolvedValue({ empty: true, docs: [] } as any);
+
+    await service.syncCollection({
+      cacheKey: 'lookback_key',
+      collectionPath: 'instructors',
+      idField: 'docId',
+      targetSet,
+      docConverter: firestoreDocToTestItem,
+    });
+
+    const whereCall = vi.mocked(firestore.where).mock.calls.find(
+      (call) => call[0] === 'lastUpdated' && call[1] === '>=',
+    );
+    expect(whereCall).toBeDefined();
+    const queriedDate = (whereCall![2] as { toDate: () => Date }).toDate();
+    expect(queriedDate.toISOString()).toBe('2026-08-14T10:00:20.000Z');
+  });
+
+  it('evicts stale secondary keys when a document changes its idField (e.g. instructorId renamed)', async () => {
+    type SecondaryItem = { docId: string; instructorId: string; name: string; lastUpdated: string };
+    const instSet = new SearchableSet<'instructorId', SecondaryItem>(['name'], 'instructorId');
+
+    await mockIdb.set('secondary_rename', {
+      schemaVersion: CACHE_SCHEMA_VERSION,
+      lastSyncTimestamp: '2026-08-14T10:00:00.000Z',
+      entries: [
+        { docId: 'member-1', instructorId: '20', name: 'Richard Kelly', lastUpdated: '2026-08-14T09:00:00.000Z' },
+      ],
+    });
+
+    let call = 0;
+    vi.mocked(firestore.getDocs).mockImplementation(async () => {
+      call++;
+      if (call === 1) {
+        return {
+          empty: false,
+          docs: [
+            {
+              id: 'member-1',
+              data: () => ({ instructorId: '200', name: 'Richard Kelly', lastUpdated: '2026-08-14T11:00:00.000Z' }),
+            },
+          ],
+        } as any;
+      }
+      return { empty: true, docs: [] } as any;
+    });
+
+    await service.syncCollection<'instructorId', SecondaryItem>({
+      cacheKey: 'secondary_rename',
+      collectionPath: 'instructors',
+      idField: 'instructorId',
+      targetSet: instSet,
+      docConverter: (d) => ({ ...(d.data() as Omit<SecondaryItem, 'docId'>), docId: d.id }),
+    });
+
+    expect(instSet.get('20')).toBeUndefined();
+    expect(instSet.get('200')?.name).toBe('Richard Kelly');
+    expect(instSet.entries().length).toBe(1);
+  });
+
+  it('does not resurrect data if clearCache is called while syncCollection is in flight', async () => {
+    await mockIdb.set('clear_race', {
+      schemaVersion: CACHE_SCHEMA_VERSION,
+      lastSyncTimestamp: '2026-08-14T10:00:00.000Z',
+      entries: [{ docId: '1', name: 'Old', country: 'US', lastUpdated: '2026-08-14T09:00:00.000Z' }],
+    });
+
+    let resolveDelta!: (v: any) => void;
+    let call = 0;
+    vi.mocked(firestore.getDocs).mockImplementation(() => {
+      call++;
+      if (call === 1) {
+        return new Promise((r) => {
+          resolveDelta = r;
+        });
+      }
+      return Promise.resolve({ empty: true, docs: [] } as any);
+    });
+
+    const syncPromise = service.syncCollection({
+      cacheKey: 'clear_race',
+      collectionPath: 'instructors',
+      idField: 'docId',
+      targetSet,
+      docConverter: firestoreDocToTestItem,
+    });
+
+    await new Promise((r) => setTimeout(r, 10));
+    await service.clearCache('clear_race');
+
+    resolveDelta({
+      empty: false,
+      docs: [{ id: '2', data: () => ({ name: 'Ghost', country: 'US', lastUpdated: '2026-08-14T11:00:00.000Z' }) }],
+    });
+    await syncPromise;
+
+    expect(await mockIdb.get('clear_race')).toBeUndefined();
+  });
+
+  it('loadCachedData does not overwrite live in-memory optimistic edits for an already-loaded cacheKey', async () => {
+    await mockIdb.set('no_clobber_key', {
+      schemaVersion: CACHE_SCHEMA_VERSION,
+      lastSyncTimestamp: '2026-08-14T10:00:00.000Z',
+      entries: [{ docId: '1', name: 'Before', country: 'US', lastUpdated: '2026-08-14T09:00:00.000Z' }],
+    });
+
+    expect(await service.loadCachedData('no_clobber_key', targetSet)).toBe(true);
+    targetSet.upsert({ docId: '1', name: 'After Optimistic Edit', country: 'US', lastUpdated: '2026-08-14T10:05:00.000Z' });
+
+    // Second loadCachedData for same cacheKey must NOT revert in-memory targetSet to 'Before'
+    expect(await service.loadCachedData('no_clobber_key', targetSet)).toBe(true);
+    expect(targetSet.get('1')?.name).toBe('After Optimistic Edit');
+  });
 });
+
 

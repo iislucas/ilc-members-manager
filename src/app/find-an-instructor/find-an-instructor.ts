@@ -3,7 +3,7 @@ import {
   Component,
   computed,
   inject,
-  signal,
+  OnInit,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { CommonModule } from '@angular/common';
@@ -28,11 +28,15 @@ import { AppPathPatterns, Views } from '../app.config';
   styleUrl: './find-an-instructor.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class FindAnInstructorComponent {
+export class FindAnInstructorComponent implements OnInit {
   findInstructorsService = inject(FindInstructorsService);
   routingService: RoutingService<AppPathPatterns> = inject(RoutingService<AppPathPatterns>);
 
   private viewSignals = this.routingService.signals[Views.FindAnInstructor];
+
+  ngOnInit(): void {
+    void this.findInstructorsService.updateInstructorsSync();
+  }
 
   // Read the instructorId URL param for direct instructor lookup.
   instructorIdParam = computed(() => this.viewSignals.urlParams.instructorId());

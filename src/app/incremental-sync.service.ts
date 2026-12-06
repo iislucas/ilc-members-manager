@@ -21,11 +21,17 @@ import {
   where,
 } from 'firebase/firestore';
 import { FIREBASE_APP } from './app.config';
-import { GenericFsDoc } from '../../functions/src/data-model/base';
+import { GenericFsDoc, normalizeLastUpdated } from '../../functions/src/data-model/base';
 import { IdbStorageService } from './idb-storage.service';
 import { ACTION_QUEUE_STORAGE_KEY } from './action-queue.service';
 import { LOCAL_DRAFT_KEY_PREFIX } from './product-draft.service';
 import { SearchableSet } from './searchable-set';
+
+// Safety lookback window applied to delta and tombstone queries (`>= cursor - lookback`).
+// Protects against Firestore distributed commit-order skew (a document with an earlier
+// serverTimestamp committing after a document with a slightly later serverTimestamp) and
+// sub-millisecond Timestamp-to-ISO truncation.
+export const DELTA_LOOKBACK_MS = 10_000;
 
 // Version of what cached entries look like. Cached entries are stored
 // already converted (by each collection's `docConverter`), and a delta sync
@@ -95,9 +101,71 @@ export class IncrementalSyncService {
   public activeSyncs = signal<number>(0);
   public isSyncing = computed(() => this.activeSyncs() > 0);
 
+  // Per-cacheKey FIFO lock serializing all IndexedDB read-modify-write phases.
+  private keyLocks = new Map<string, Promise<unknown>>();
+  // Monotonic local mutation counter per cacheKey for Optimistic Concurrency Control:
+  // a network sync commits iff keyVersion is unchanged between snapshot start and commit.
+  private keyVersions = new Map<string, number>();
+  // Coalesces concurrent syncCollection calls targeting the same cacheKey.
+  private inFlightSyncs = new Map<string, { promise: Promise<void>; startVersion: number }>();
+  // Tracks which cacheKey backs each SearchableSet so repeated loadCachedData calls
+  // for the same key never overwrite live in-memory state.
+  private loadedCacheKeyBySet = new WeakMap<object, string>();
+
+  private getVersion(cacheKey: string): number {
+    return this.keyVersions.get(cacheKey) ?? 0;
+  }
+
+  private bumpVersion(cacheKey: string): void {
+    this.keyVersions.set(cacheKey, this.getVersion(cacheKey) + 1);
+  }
+
+  private withKeyLock<R>(cacheKey: string, fn: () => Promise<R>): Promise<R> {
+    const prev = this.keyLocks.get(cacheKey) ?? Promise.resolve();
+    const run = prev.catch(() => undefined).then(fn);
+    const cleanup = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.keyLocks.set(cacheKey, cleanup);
+    void cleanup.then(() => {
+      if (this.keyLocks.get(cacheKey) === cleanup) {
+        this.keyLocks.delete(cacheKey);
+      }
+    });
+    return run;
+  }
+
+  private toLookbackTimestamp(iso: string): Timestamp {
+    const date = new Date(iso);
+    const ms = !isNaN(date.getTime()) && date.getTime() > 0
+      ? Math.max(0, date.getTime() - DELTA_LOOKBACK_MS)
+      : 0;
+    return Timestamp.fromDate(new Date(ms));
+  }
+
+  private extractDocId(entry: unknown): string {
+    const docId = (entry as { docId?: unknown } | null | undefined)?.docId;
+    return typeof docId === 'string' ? docId : '';
+  }
+
+  private removeExistingByDocId<ID extends string, T extends { [key in ID]: string }>(
+    map: Map<string, T>,
+    idField: ID,
+    docId: string,
+    keepKey?: string,
+  ): void {
+    if (!docId || idField === 'docId') return;
+    for (const [existingKey, val] of map.entries()) {
+      if (existingKey !== keepKey && this.extractDocId(val) === docId) {
+        map.delete(existingKey);
+      }
+    }
+  }
+
   /**
    * Immediately loads any cached collection from IndexedDB into the target SearchableSet.
-   * Returns true if cached data was found and loaded.
+   * Returns true if cached data was found (or is already live in memory for cacheKey).
    */
   async loadCachedData<ID extends string, T extends { [key in ID]: string }>(
     cacheKey: string,
@@ -105,19 +173,24 @@ export class IncrementalSyncService {
     sortFn?: (a: T, b: T) => number,
     filterFn?: (item: T) => boolean,
   ): Promise<boolean> {
-    try {
-      const bundle = await this.idb.get<CachedCollectionBundle<T>>(cacheKey);
-      // An outdated cache is ignored; the next sync replaces it with a full fetch.
-      if (isCurrentCacheBundle(bundle) && Array.isArray(bundle.entries)) {
-        const filtered = filterFn ? bundle.entries.filter(filterFn) : bundle.entries;
-        const sorted = sortFn ? [...filtered].sort(sortFn) : filtered;
-        targetSet.setEntries(sorted);
-        return true;
+    return await this.withKeyLock(cacheKey, async () => {
+      try {
+        if (this.loadedCacheKeyBySet.get(targetSet) === cacheKey && !targetSet.loading()) {
+          return true;
+        }
+        const bundle = await this.idb.get<CachedCollectionBundle<T>>(cacheKey);
+        if (isCurrentCacheBundle(bundle) && Array.isArray(bundle.entries)) {
+          const filtered = filterFn ? bundle.entries.filter(filterFn) : bundle.entries;
+          const sorted = sortFn ? [...filtered].sort(sortFn) : filtered;
+          targetSet.setEntries(sorted);
+          this.loadedCacheKeyBySet.set(targetSet, cacheKey);
+          return true;
+        }
+      } catch (err) {
+        console.warn(`[IncrementalSync] Error loading cache for ${cacheKey}:`, err);
       }
-    } catch (err) {
-      console.warn(`[IncrementalSync] Error loading cache for ${cacheKey}:`, err);
-    }
-    return false;
+      return false;
+    });
   }
 
   /**
@@ -128,15 +201,18 @@ export class IncrementalSyncService {
     entries: T[],
     lastSyncTimestamp?: string,
   ): Promise<void> {
-    try {
-      await this.idb.set(cacheKey, {
-        schemaVersion: CACHE_SCHEMA_VERSION,
-        entries,
-        lastSyncTimestamp: lastSyncTimestamp || new Date().toISOString(),
-      });
-    } catch (err) {
-      console.warn(`[IncrementalSync] Error saving cache for ${cacheKey}:`, err);
-    }
+    await this.withKeyLock(cacheKey, async () => {
+      try {
+        this.bumpVersion(cacheKey);
+        await this.idb.set(cacheKey, {
+          schemaVersion: CACHE_SCHEMA_VERSION,
+          entries,
+          lastSyncTimestamp: lastSyncTimestamp || new Date().toISOString(),
+        });
+      } catch (err) {
+        console.warn(`[IncrementalSync] Error saving cache for ${cacheKey}:`, err);
+      }
+    });
   }
 
   /**
@@ -144,6 +220,32 @@ export class IncrementalSyncService {
    * updates the SearchableSet in memory, and persists back to IndexedDB.
    */
   async syncCollection<ID extends string, T extends { [key in ID]: string }>(
+    config: SyncCollectionConfig<ID, T>,
+  ): Promise<void> {
+    const { cacheKey, forceFullRefresh } = config;
+    const existing = this.inFlightSyncs.get(cacheKey);
+    if (existing) {
+      if (!forceFullRefresh && this.getVersion(cacheKey) === existing.startVersion) {
+        return await existing.promise;
+      }
+      await existing.promise;
+      return await this.syncCollection(config);
+    }
+
+    const startVersion = this.getVersion(cacheKey);
+    const promise = this.runSyncCollection(config);
+    this.inFlightSyncs.set(cacheKey, { promise, startVersion });
+
+    try {
+      await promise;
+    } finally {
+      if (this.inFlightSyncs.get(cacheKey)?.promise === promise) {
+        this.inFlightSyncs.delete(cacheKey);
+      }
+    }
+  }
+
+  private async runSyncCollection<ID extends string, T extends { [key in ID]: string }>(
     config: SyncCollectionConfig<ID, T>,
   ): Promise<void> {
     this.activeSyncs.update((n) => n + 1);
@@ -159,50 +261,47 @@ export class IncrementalSyncService {
     } = config;
 
     try {
-      let cachedBundle = await this.idb.get<CachedCollectionBundle<T>>(cacheKey);
+      // Phase 1 (locked): Read cached bundle and capture OCC version before network I/O.
+      const { startBundle, startVersion } = await this.withKeyLock(cacheKey, async () => {
+        const version = this.getVersion(cacheKey);
+        const bundle = await this.idb.get<CachedCollectionBundle<T>>(cacheKey);
+        if (
+          !forceFullRefresh &&
+          isCurrentCacheBundle(bundle) &&
+          bundle.lastSyncTimestamp &&
+          Array.isArray(bundle.entries) &&
+          (targetSet.loading() || this.loadedCacheKeyBySet.get(targetSet) !== cacheKey)
+        ) {
+          const filtered = additionalFilter
+            ? bundle.entries.filter(additionalFilter)
+            : bundle.entries;
+          const initialSorted = sortFn ? [...filtered].sort(sortFn) : filtered;
+          targetSet.setEntries(initialSorted);
+          this.loadedCacheKeyBySet.set(targetSet, cacheKey);
+        }
+        return { startBundle: bundle, startVersion: version };
+      });
 
-      // If forceFullRefresh, no valid cache, or a cache written under an older
-      // schema version, do a full collection fetch (which rewrites the cache).
-      if (forceFullRefresh || !isCurrentCacheBundle(cachedBundle) || !cachedBundle.lastSyncTimestamp) {
-        await this.performFullSync(config);
+      if (forceFullRefresh || !isCurrentCacheBundle(startBundle) || !startBundle.lastSyncTimestamp) {
+        await this.performFullSyncInternal(config, startVersion);
         return;
       }
 
-      // Populate memory if targetSet is still in loading state, or if targetSet is empty
-      if (Array.isArray(cachedBundle.entries) && (targetSet.loading() || targetSet.entries().length === 0)) {
-        const filtered = additionalFilter
-          ? cachedBundle.entries.filter(additionalFilter)
-          : cachedBundle.entries;
-        const initialSorted = sortFn ? [...filtered].sort(sortFn) : filtered;
-        targetSet.setEntries(initialSorted);
-      }
+      const lastSyncIso = startBundle.lastSyncTimestamp;
+      const lookbackTimestamp = this.toLookbackTimestamp(lastSyncIso);
 
-      const lastSyncIso = cachedBundle.lastSyncTimestamp;
-
-      // Convert local ISO string timestamp to Firestore Timestamp for query
-      let lastSyncTimestamp: Timestamp;
-      try {
-        const date = new Date(lastSyncIso);
-        lastSyncTimestamp = !isNaN(date.getTime()) && date.getTime() > 0
-          ? Timestamp.fromDate(date)
-          : Timestamp.fromMillis(0);
-      } catch {
-        lastSyncTimestamp = Timestamp.fromMillis(0);
-      }
-
-      // Query modified records using Firestore Timestamp: lastUpdated > lastSyncTimestamp
+      // Phase 2 (unlocked network I/O): Query delta changes + tombstones with lookback window.
       const colRef = collection(this.db, collectionPath);
       const constraints: QueryConstraint[] = config.queryConstraints ? [...config.queryConstraints] : [];
       const deltaQuery = query(
         colRef,
         ...constraints,
-        where('lastUpdated', '>', lastSyncTimestamp),
+        where('lastUpdated', '>=', lookbackTimestamp),
         orderBy('lastUpdated', 'asc'),
       );
 
-      // Fetch delta changes and tombstones in parallel
-      const [deltaSnap, tombstones] = await Promise.all([
-        getDocs(deltaQuery).catch(async (err) => {
+      const [deltaSnap, tombstoneResult] = await Promise.all([
+        getDocs(deltaQuery).catch((err) => {
           console.warn(`[IncrementalSync] Delta query on ${collectionPath} failed, falling back to full sync:`, err);
           return null;
         }),
@@ -210,75 +309,84 @@ export class IncrementalSyncService {
       ]);
 
       if (!deltaSnap) {
-        await this.performFullSync(config);
+        await this.performFullSyncInternal(config, startVersion);
         return;
       }
-
-      const hasInvalidCachedEntries = additionalFilter
-        ? cachedBundle.entries.some((entry) => !additionalFilter(entry))
-        : false;
-
-      // If no updates and no deletions and cache has no invalid entries, cache is already up-to-date!
-      if (deltaSnap.empty && tombstones.length === 0 && !hasInvalidCachedEntries) {
-        const initialSorted = sortFn ? [...cachedBundle.entries].sort(sortFn) : cachedBundle.entries;
-        targetSet.setEntries(initialSorted);
-        return;
-      }
-
-      // Build working map from cached entries, pruning any that violate additionalFilter
-      const map = new Map<string, T>();
-      for (const item of cachedBundle.entries) {
-        if (!additionalFilter || additionalFilter(item)) {
-          map.set(item[idField], item);
-        }
-      }
-
-      // Merge additions and modifications
-      let maxLastUpdated = lastSyncIso;
-      for (const d of deltaSnap.docs) {
-        const item = docConverter(d);
-        if (!additionalFilter || additionalFilter(item)) {
-          map.set(item[idField], item);
-        } else {
-          map.delete(item[idField]);
-        }
-
-        const itemTime = (item as unknown as { lastUpdated?: string }).lastUpdated;
-        if (itemTime && itemTime > maxLastUpdated) {
-          maxLastUpdated = itemTime;
-        }
-      }
-
-      // Prune tombstones
-      for (const deletedDocId of tombstones) {
-        map.delete(deletedDocId);
-        if (idField !== 'docId') {
-          for (const [key, val] of map.entries()) {
-            if ((val as unknown as { docId?: string }).docId === deletedDocId) {
-              map.delete(key);
-              break;
-            }
-          }
-        }
-      }
-
-      const mergedEntries = Array.from(map.values());
-      const sorted = sortFn ? mergedEntries.sort(sortFn) : mergedEntries;
-
-      // Update SearchableSet
-      targetSet.setEntries(sorted);
 
       const deltaFromCache = Boolean(
         (deltaSnap as { metadata?: { fromCache?: boolean } }).metadata?.fromCache,
       );
-      if (!deltaFromCache) {
-        // Update IndexedDB cache only when delta snapshot came from the server
-        await this.idb.set(cacheKey, {
-          schemaVersion: CACHE_SCHEMA_VERSION,
-          entries: sorted,
-          lastSyncTimestamp: maxLastUpdated,
-        });
-      }
+
+      // Phase 3 (locked): Commit iff no local mutation/clear occurred while network I/O was in flight.
+      await this.withKeyLock(cacheKey, async () => {
+        if (this.getVersion(cacheKey) !== startVersion) {
+          // A local upsert, delete, or clearCache ran while this query was in flight.
+          // Abort this stale commit so newer local state and the conservative cursor are preserved.
+          return;
+        }
+
+        const hasInvalidCachedEntries = additionalFilter
+          ? startBundle.entries.some((entry) => !additionalFilter(entry))
+          : false;
+
+        if (deltaSnap.empty && tombstoneResult.ids.length === 0 && !hasInvalidCachedEntries) {
+          if (targetSet.loading() || this.loadedCacheKeyBySet.get(targetSet) !== cacheKey) {
+            const initialSorted = sortFn ? [...startBundle.entries].sort(sortFn) : startBundle.entries;
+            targetSet.setEntries(initialSorted);
+            this.loadedCacheKeyBySet.set(targetSet, cacheKey);
+          }
+          return;
+        }
+
+        const map = new Map<string, T>();
+        for (const item of startBundle.entries) {
+          if (!additionalFilter || additionalFilter(item)) {
+            map.set(item[idField], item);
+          }
+        }
+
+        let maxLastUpdated = lastSyncIso;
+        for (const d of deltaSnap.docs) {
+          const item = docConverter(d);
+          const key = item[idField];
+          const docId = this.extractDocId(item) || d.id;
+
+          this.removeExistingByDocId(map, idField, docId, key);
+          if (!additionalFilter || additionalFilter(item)) {
+            map.set(key, item);
+          } else {
+            map.delete(key);
+          }
+
+          const itemTime = (item as unknown as { lastUpdated?: string }).lastUpdated;
+          if (itemTime && itemTime > maxLastUpdated) {
+            maxLastUpdated = itemTime;
+          }
+        }
+
+        for (const deletedDocId of tombstoneResult.ids) {
+          map.delete(deletedDocId);
+          this.removeExistingByDocId(map, idField, deletedDocId);
+        }
+
+        if (tombstoneResult.maxDeletedAt && tombstoneResult.maxDeletedAt > maxLastUpdated) {
+          maxLastUpdated = tombstoneResult.maxDeletedAt;
+        }
+
+        const mergedEntries = Array.from(map.values());
+        const sorted = sortFn ? mergedEntries.sort(sortFn) : mergedEntries;
+
+        targetSet.setEntries(sorted);
+        this.loadedCacheKeyBySet.set(targetSet, cacheKey);
+
+        if (!deltaFromCache) {
+          await this.idb.set(cacheKey, {
+            schemaVersion: CACHE_SCHEMA_VERSION,
+            entries: sorted,
+            lastSyncTimestamp: maxLastUpdated,
+          });
+        }
+      });
     } catch (err: unknown) {
       console.warn(`[IncrementalSync] Network error syncing ${collectionPath}:`, err);
       if (targetSet.entries().length > 0) {
@@ -297,9 +405,20 @@ export class IncrementalSyncService {
   async performFullSync<ID extends string, T extends { [key in ID]: string }>(
     config: SyncCollectionConfig<ID, T>,
   ): Promise<void> {
+    const startVersion = await this.withKeyLock(config.cacheKey, async () =>
+      this.getVersion(config.cacheKey),
+    );
+    await this.performFullSyncInternal(config, startVersion);
+  }
+
+  private async performFullSyncInternal<ID extends string, T extends { [key in ID]: string }>(
+    config: SyncCollectionConfig<ID, T>,
+    startVersion: number,
+  ): Promise<void> {
     const {
       cacheKey,
       collectionPath,
+      idField,
       targetSet,
       docConverter,
       sortFn,
@@ -314,42 +433,46 @@ export class IncrementalSyncService {
       (snap as { metadata?: { fromCache?: boolean } }).metadata?.fromCache,
     );
 
-    let maxLastUpdated = new Date(0).toISOString();
-    const entries: T[] = [];
-
-    for (const d of snap.docs) {
-      const item = docConverter(d);
-      if (!additionalFilter || additionalFilter(item)) {
-        entries.push(item);
+    await this.withKeyLock(cacheKey, async () => {
+      if (this.getVersion(cacheKey) !== startVersion) {
+        return;
       }
-      const itemTime = (item as unknown as { lastUpdated?: string }).lastUpdated;
-      if (itemTime && itemTime > maxLastUpdated) {
-        maxLastUpdated = itemTime;
+
+      let maxLastUpdated = new Date(0).toISOString();
+      const map = new Map<string, T>();
+
+      for (const d of snap.docs) {
+        const item = docConverter(d);
+        const key = item[idField];
+        const docId = this.extractDocId(item) || d.id;
+        if (!additionalFilter || additionalFilter(item)) {
+          this.removeExistingByDocId(map, idField, docId, key);
+          map.set(key, item);
+        }
+        const itemTime = (item as unknown as { lastUpdated?: string }).lastUpdated;
+        if (itemTime && itemTime > maxLastUpdated) {
+          maxLastUpdated = itemTime;
+        }
       }
-    }
 
-    const sorted = sortFn ? entries.sort(sortFn) : entries;
-    if (!fromCache || targetSet.entries().length === 0) {
-      targetSet.setEntries(sorted);
-    }
+      const sorted = sortFn ? Array.from(map.values()).sort(sortFn) : Array.from(map.values());
+      if (!fromCache || targetSet.entries().length === 0) {
+        targetSet.setEntries(sorted);
+        this.loadedCacheKeyBySet.set(targetSet, cacheKey);
+      }
 
-    // Never persist an offline Firestore local-cache snapshot (`fromCache: true`)
-    // to IndexedDB, as it may be empty or incomplete and would permanently poison
-    // future delta queries (`lastUpdated > lastSyncTimestamp`).
-    if (fromCache) {
-      return;
-    }
+      if (fromCache) {
+        return;
+      }
 
-    // Only advance the sync cursor from confirmed server document timestamps;
-    // when a collection is empty on the server, keep `lastSyncTimestamp: ''` so
-    // the next sync performs a clean server fetch without client clock skew.
-    const confirmedTimestamp =
-      maxLastUpdated === new Date(0).toISOString() ? '' : maxLastUpdated;
+      const confirmedTimestamp =
+        maxLastUpdated === new Date(0).toISOString() ? '' : maxLastUpdated;
 
-    await this.idb.set(cacheKey, {
-      schemaVersion: CACHE_SCHEMA_VERSION,
-      entries: sorted,
-      lastSyncTimestamp: confirmedTimestamp,
+      await this.idb.set(cacheKey, {
+        schemaVersion: CACHE_SCHEMA_VERSION,
+        entries: sorted,
+        lastSyncTimestamp: confirmedTimestamp,
+      });
     });
   }
 
@@ -359,29 +482,34 @@ export class IncrementalSyncService {
   private async fetchTombstones(
     collectionPath: string,
     sinceIso: string,
-  ): Promise<string[]> {
+  ): Promise<{ ids: string[]; maxDeletedAt: string }> {
     try {
-      let sinceTimestamp: Timestamp;
-      try {
-        const date = new Date(sinceIso);
-        sinceTimestamp = !isNaN(date.getTime()) && date.getTime() > 0
-          ? Timestamp.fromDate(date)
-          : Timestamp.fromMillis(0);
-      } catch {
-        sinceTimestamp = Timestamp.fromMillis(0);
-      }
+      const lookbackTimestamp = this.toLookbackTimestamp(sinceIso);
 
       const simpleName = collectionPath.split('/').pop() || collectionPath;
       const tombstonesRef = collection(this.db, `system/deletions/${simpleName}`);
       const q = query(
         tombstonesRef,
-        where('deletedAt', '>', sinceTimestamp),
+        where('deletedAt', '>=', lookbackTimestamp),
       );
       const snap = await getDocs(q);
-      return snap.docs.map((d) => d.id);
+      let maxDeletedAt = '';
+      const ids: string[] = [];
+      for (const d of snap.docs) {
+        ids.push(d.id);
+        const data = (typeof d.data === 'function' ? d.data() : undefined) as
+          | { deletedAt?: unknown }
+          | undefined;
+        if (data?.deletedAt) {
+          const deletedIso = normalizeLastUpdated(data.deletedAt);
+          if (deletedIso > maxDeletedAt) {
+            maxDeletedAt = deletedIso;
+          }
+        }
+      }
+      return { ids, maxDeletedAt };
     } catch {
-      // Tombstones collection might not exist yet or no deletions, ignore gracefully
-      return [];
+      return { ids: [], maxDeletedAt: '' };
     }
   }
 
@@ -417,43 +545,46 @@ export class IncrementalSyncService {
 
   /**
    * Optimistically updates or inserts an entry in the IndexedDB cached bundle.
+   *
+   * Never advances `bundle.lastSyncTimestamp`: a single-document write cannot prove
+   * that no earlier-timestamped documents changed in the collection, and local clocks
+   * may skew ahead of Firestore server time. Only collection-wide syncs advance the cursor.
    */
   async upsertCachedEntry<ID extends string, T extends { [key in ID]: string }>(
     cacheKey: string,
     idField: ID,
     entry: T,
   ): Promise<void> {
-    try {
-      const bundle = await this.idb.get<CachedCollectionBundle<T>>(cacheKey);
-      // An outdated cache is ignored; the next sync replaces it with a full fetch.
-      if (isCurrentCacheBundle(bundle) && Array.isArray(bundle.entries)) {
+    await this.withKeyLock(cacheKey, async () => {
+      try {
+        this.bumpVersion(cacheKey);
         const id = entry[idField];
-        const idx = bundle.entries.findIndex((e) => e[idField] === id);
-        const entries =
-          idx >= 0
-            ? [...bundle.entries.slice(0, idx), entry, ...bundle.entries.slice(idx + 1)]
-            : [...bundle.entries, entry];
-        // Only advance lastSyncTimestamp if this update came with a confirmed server timestamp
-        // (not a local optimistic update with localUpdatedAt), avoiding device clock skew.
-        let lastSyncTimestamp = bundle.lastSyncTimestamp;
-        const isLocalOptimistic = Boolean((entry as Record<string, unknown>)['localUpdatedAt']);
-        const entryLastUpdated = (entry as Record<string, unknown>)['lastUpdated'];
-        if (!isLocalOptimistic && entryLastUpdated && typeof entryLastUpdated === 'string') {
-          if (!lastSyncTimestamp || entryLastUpdated > lastSyncTimestamp) {
-            lastSyncTimestamp = entryLastUpdated;
-          }
-        }
+        const docId = this.extractDocId(entry);
 
-        await this.idb.set(cacheKey, {
-          ...bundle,
-          schemaVersion: CACHE_SCHEMA_VERSION,
-          entries,
-          lastSyncTimestamp,
-        });
+        const bundle = await this.idb.get<CachedCollectionBundle<T>>(cacheKey);
+        if (isCurrentCacheBundle(bundle) && Array.isArray(bundle.entries)) {
+          const filtered =
+            idField !== 'docId' && docId
+              ? bundle.entries.filter(
+                  (e) => e[idField] === id || this.extractDocId(e) !== docId,
+                )
+              : bundle.entries;
+          const idx = filtered.findIndex((e) => e[idField] === id);
+          const entries =
+            idx >= 0
+              ? [...filtered.slice(0, idx), entry, ...filtered.slice(idx + 1)]
+              : [...filtered, entry];
+
+          await this.idb.set(cacheKey, {
+            ...bundle,
+            schemaVersion: CACHE_SCHEMA_VERSION,
+            entries,
+          });
+        }
+      } catch (err) {
+        console.warn(`[IncrementalSync] Error upserting cached entry for ${cacheKey}:`, err);
       }
-    } catch (err) {
-      console.warn(`[IncrementalSync] Error upserting cached entry for ${cacheKey}:`, err);
-    }
+    });
   }
 
   /**
@@ -463,28 +594,38 @@ export class IncrementalSyncService {
     cacheKey: string,
     idField: ID,
     id: string,
+    docId?: string,
   ): Promise<void> {
-    try {
-      const bundle = await this.idb.get<CachedCollectionBundle<T>>(cacheKey);
-      // An outdated cache is ignored; the next sync replaces it with a full fetch.
-      if (isCurrentCacheBundle(bundle) && Array.isArray(bundle.entries)) {
-        const entries = bundle.entries.filter((e) => e[idField] !== id);
-        await this.idb.set(cacheKey, {
-          ...bundle,
-          schemaVersion: CACHE_SCHEMA_VERSION,
-          entries,
-        });
+    await this.withKeyLock(cacheKey, async () => {
+      try {
+        this.bumpVersion(cacheKey);
+        const bundle = await this.idb.get<CachedCollectionBundle<T>>(cacheKey);
+        if (isCurrentCacheBundle(bundle) && Array.isArray(bundle.entries)) {
+          const entries = bundle.entries.filter((e) => {
+            if (id && e[idField] === id) return false;
+            if (docId && this.extractDocId(e) === docId) return false;
+            return true;
+          });
+          await this.idb.set(cacheKey, {
+            ...bundle,
+            schemaVersion: CACHE_SCHEMA_VERSION,
+            entries,
+          });
+        }
+      } catch (err) {
+        console.warn(`[IncrementalSync] Error deleting cached entry for ${cacheKey}:`, err);
       }
-    } catch (err) {
-      console.warn(`[IncrementalSync] Error deleting cached entry for ${cacheKey}:`, err);
-    }
+    });
   }
 
   /**
    * Clears local cache for a specific collection.
    */
   async clearCache(cacheKey: string): Promise<void> {
-    await this.idb.delete(cacheKey);
+    await this.withKeyLock(cacheKey, async () => {
+      this.bumpVersion(cacheKey);
+      await this.idb.delete(cacheKey);
+    });
   }
 
   // Clears all cached collections while preserving unsaved local drafts and offline queued actions.
@@ -496,8 +637,10 @@ export class IncrementalSyncService {
           (key) =>
             !key.startsWith(LOCAL_DRAFT_KEY_PREFIX) && key !== ACTION_QUEUE_STORAGE_KEY,
         )
-        .map((key) => this.idb.delete(key)),
+        .map((key) => this.clearCache(key)),
     );
   }
 }
+
+
 

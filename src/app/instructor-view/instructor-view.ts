@@ -66,7 +66,16 @@ export class InstructorViewComponent implements OnInit {
   titleLoaded = output<string>();
   masterLevelLabel = masterLevelLabel;
 
-  instructor = signal<InstructorPublicData | null>(null);
+  private directLoadedInstructor = signal<InstructorPublicData | null>(null);
+  instructor = computed<InstructorPublicData | null>(() => {
+    const rawId = this.instructorId();
+    const id = rawId ? rawId.trim().toUpperCase() : '';
+    return (
+      (id ? this.findInstructorsService.instructors.get(id) : null) ??
+      (rawId ? this.findInstructorsService.instructors.get(rawId) : null) ??
+      this.directLoadedInstructor()
+    );
+  });
   isLoading = signal(true);
   errorMessage = signal<string | null>(null);
 
@@ -182,6 +191,7 @@ export class InstructorViewComponent implements OnInit {
   ngOnInit() {
     window.scrollTo(0, 0);
     this.loadInstructor();
+    void this.findInstructorsService.updateInstructorsSync();
   }
 
   private async loadInstructor() {
@@ -190,11 +200,9 @@ export class InstructorViewComponent implements OnInit {
     const rawId = this.instructorId();
     const id = rawId ? rawId.trim().toUpperCase() : '';
     try {
-      let instructor = (id ? this.findInstructorsService.instructors.get(id) : null) ??
-        (rawId ? this.findInstructorsService.instructors.get(rawId) : null) ??
-        null;
+      let instructor = this.instructor();
       if (!instructor && id) {
-        // Fallback: direct query for deep links before the public set loads.
+        // Direct query for deep links before the public set finishes initial sync.
         const q = query(
           collection(this.db, 'instructors'),
           where('instructorId', '==', id),
@@ -203,11 +211,11 @@ export class InstructorViewComponent implements OnInit {
         const snap = await getDocs(q);
         if (!snap.empty) {
           instructor = firestoreDocToInstructorPublicData(snap.docs[0]);
+          this.directLoadedInstructor.set(instructor);
         }
       }
 
       if (instructor) {
-        this.instructor.set(instructor);
         this.titleLoaded.emit(instructor.name);
         this.loadUpcomingEvents(instructor);
         this.loadSchools(instructor);

@@ -2,7 +2,11 @@ import * as admin from 'firebase-admin';
 import { FieldValue } from 'firebase-admin/firestore';
 import * as logger from 'firebase-functions/logger';
 import { InstructorLicenseType } from './data-model/curriculum';
-import { InstructorPublicDataFsDoc, Member } from './data-model/members';
+import {
+  InstructorPublicDataFsDoc,
+  Member,
+  memberToInstructorPublicData,
+} from './data-model/members';
 import { recordTombstone, recordDeletionLog } from './common';
 import {
   DeletionSource,
@@ -59,29 +63,10 @@ export async function updateInstructorPublicProfile(update: InstructorUpdate) {
       logger.info(
         `Updating instructorId(${member.instructorId}) for member with Doc ${member.docId}`,
       );
+      const { docId: _docId, lastUpdated: _lastUpdated, ...projected } =
+        memberToInstructorPublicData(member);
       const instructor: InstructorPublicDataFsDoc = {
-        name: member.name,
-        memberId: member.memberId,
-        studentLevel: member.studentLevel,
-        applicationLevel: member.applicationLevel,
-        mastersLevels: member.mastersLevels,
-        instructorId: member.instructorId,
-        instructorLicenseType: member.instructorLicenseType,
-        instructorLicenseExpires: member.instructorLicenseType === InstructorLicenseType.Life
-          ? '9999-12-31'
-          : member.instructorLicenseExpires,
-        publicRegionOrCity: member.publicRegionOrCity,
-        publicCountyOrState: member.publicCountyOrState,
-        country: member.country,
-        publicEmail: member.publicEmail,
-        publicPhone: member.publicPhone,
-        instructorWebsite: member.instructorWebsite,
-        publicClassGoogleCalendarId: member.publicClassGoogleCalendarId || '',
-        publicProfileImageUrl: member.publicProfileImageUrl || '',
-        publicProfileImageThumbUrl: member.publicProfileImageThumbUrl || '',
-        publicCoverImageUrl: member.publicCoverImageUrl || '',
-        publicBioMarkdown: member.publicBioMarkdown || '',
-        tags: member.tags || [],
+        ...projected,
         lastUpdated: FieldValue.serverTimestamp(),
       };
       // For now we copy all data

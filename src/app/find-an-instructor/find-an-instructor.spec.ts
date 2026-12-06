@@ -1,4 +1,5 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { vi } from 'vitest';
 
 import { FindAnInstructorComponent } from './find-an-instructor';
 import { provideZonelessChangeDetection, signal } from '@angular/core';
@@ -9,8 +10,10 @@ describe('FindAnInstructorComponent', () => {
   let component: FindAnInstructorComponent;
   let fixture: ComponentFixture<FindAnInstructorComponent>;
   let findInstructorsServiceMock: Partial<FindInstructorsService>;
+  let updateInstructorsSyncSpy: ReturnType<typeof vi.fn>;
 
   beforeEach(async () => {
+    updateInstructorsSyncSpy = vi.fn().mockResolvedValue(undefined);
     findInstructorsServiceMock = {
       instructors: {
         loading: signal(false),
@@ -18,6 +21,7 @@ describe('FindAnInstructorComponent', () => {
         error: signal(null),
         search: () => [],
       } as any,
+      updateInstructorsSync: updateInstructorsSyncSpy,
     };
 
     await TestBed.configureTestingModule({
@@ -46,4 +50,9 @@ describe('FindAnInstructorComponent', () => {
   it('should create', () => {
     expect(component).toBeTruthy();
   });
+
+  it('triggers incremental instructor sync on init so recent updates appear', () => {
+    expect(updateInstructorsSyncSpy).toHaveBeenCalledTimes(1);
+  });
 });
+

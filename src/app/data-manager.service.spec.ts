@@ -8,7 +8,8 @@ import { FirebaseStateService, LoginStatus, createFirebaseStateServiceMock } fro
 import { initializeApp, deleteApp, FirebaseApp } from 'firebase/app';
 import { doc, getDocs, getDoc, query, where, orderBy, limit, collection, onSnapshot, writeBatch, deleteDoc, updateDoc, setDoc } from 'firebase/firestore';
 import { httpsCallable } from 'firebase/functions';
-import { Member, initMember } from '../../functions/src/data-model/members';
+import { Member, initMember, initInstructor } from '../../functions/src/data-model/members';
+import { InstructorLicenseType } from '../../functions/src/data-model/curriculum';
 import { FindInstructorsService } from './find-instructors.service';
 import { MergeMembersResponse } from '../../functions/src/data-model/member-merge';
 import { School, initSchool } from '../../functions/src/data-model/schools';
@@ -1571,7 +1572,7 @@ describe('DataManagerService - searchEvents', () => {
       expect(syncService.deleteCachedEntry).toHaveBeenCalledWith('members_admin_admin-uid-1', 'docId', 'remove-doc');
       expect(syncService.deleteCachedEntry).toHaveBeenCalledWith('school_members_school-doc-rem', 'docId', 'remove-doc');
       expect(syncService.deleteCachedEntry).toHaveBeenCalledWith('school_members_SCH-REM', 'docId', 'remove-doc');
-      expect(syncService.deleteCachedEntry).toHaveBeenCalledWith('public_instructors', 'instructorId', 'INST-OLD');
+      expect(syncService.deleteCachedEntry).toHaveBeenCalledWith('public_instructors', 'instructorId', 'INST-OLD', 'remove-doc');
 
       // Background delta syncs triggered for all affected collections
       expect(updateMembersSpy).toHaveBeenCalledWith(adminUser);
@@ -1583,6 +1584,74 @@ describe('DataManagerService - searchEvents', () => {
       expect(updateVideosSpy).toHaveBeenCalledWith(adminUser);
     });
   });
+
+  describe('public instructors synchronization on member mutations', () => {
+    it('immediately reflects Life instructor license update in FindInstructorsService memory and IndexedDB cache', async () => {
+      const findInstructorsService = TestBed.inject(FindInstructorsService);
+      const syncService = TestBed.inject(IncrementalSyncService);
+      const originalMember: Member = {
+        ...initMember(),
+        docId: 'member-richard',
+        memberId: 'US14',
+        name: 'Richard Kelly',
+        instructorId: '20',
+        instructorLicenseType: InstructorLicenseType.None,
+        instructorLicenseExpires: '',
+        country: 'United States',
+        publicEmail: 'richkellymusic@gmail.com',
+      };
+      service.members.setEntries([originalMember]);
+      findInstructorsService.instructors.setEntries([
+        {
+          ...initInstructor(),
+          docId: 'member-richard',
+          memberId: 'US14',
+          name: 'Richard Kelly',
+          instructorId: '20',
+          instructorLicenseType: InstructorLicenseType.None,
+          instructorLicenseExpires: '',
+          country: 'United States',
+        },
+      ]);
+
+      vi.mocked(syncService.upsertCachedEntry).mockClear();
+
+      const updatedMember: Member = {
+        ...originalMember,
+        instructorLicenseType: InstructorLicenseType.Life,
+      };
+      await service.updateMember('member-richard', updatedMember, originalMember);
+
+      // Immediately visible in FindInstructorsService with Life license & 9999-12-31 expiry
+      const publicInst = findInstructorsService.instructors.get('20');
+      expect(publicInst?.instructorLicenseType).toBe(InstructorLicenseType.Life);
+      expect(publicInst?.instructorLicenseExpires).toBe('9999-12-31');
+
+      // Persisted to IndexedDB public_instructors cache
+      expect(syncService.upsertCachedEntry).toHaveBeenCalledWith(
+        'public_instructors',
+        'instructorId',
+        expect.objectContaining({
+          docId: 'member-richard',
+          instructorId: '20',
+          instructorLicenseType: InstructorLicenseType.Life,
+          instructorLicenseExpires: '9999-12-31',
+        }),
+      );
+
+      // Deleting the member also evicts them from FindInstructorsService
+      vi.mocked(syncService.deleteCachedEntry).mockClear();
+      await service.deleteMember('member-richard');
+      expect(findInstructorsService.instructors.get('20')).toBeUndefined();
+      expect(syncService.deleteCachedEntry).toHaveBeenCalledWith(
+        'public_instructors',
+        'instructorId',
+        '20',
+        'member-richard',
+      );
+    });
+  });
 });
+
 
 

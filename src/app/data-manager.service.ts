@@ -537,15 +537,10 @@ export class DataManagerService implements OnDestroy {
       this.myStudents.deleteLocal(id);
     };
 
-    // 1. Immediately load public schools, events, and products from IndexedDB cache and sync in background
-    this.schools.loadCache();
-    this.updateSchoolsSync();
-
-    this.events.loadCache();
-    this.updateEventsSync();
-
-    this.products.loadCache();
-    this.updateProductsSync();
+    // 1. Sequentially load public schools, events, and products from IndexedDB cache then sync in background
+    void this.updateSchoolsSync();
+    void this.updateEventsSync();
+    void this.updateProductsSync();
 
     // 2. Setup public system listeners
     this.updateCountryCodesSync();
@@ -941,7 +936,7 @@ export class DataManagerService implements OnDestroy {
           this.members.fieldsToSearch,
           'docId',
         );
-        this.syncService.loadCachedData(cacheKey, tempSet);
+        await this.syncService.loadCachedData(cacheKey, tempSet);
         await this.syncService.syncCollection({
           cacheKey,
           collectionPath: `schools/${schoolId}/members`,
@@ -2096,6 +2091,7 @@ export class DataManagerService implements OnDestroy {
   private async persistMemberLocally(
     member: Member,
     oldSchoolIds?: string | string[],
+    oldInstructorId?: string,
   ): Promise<void> {
     this.members.upsert(member);
     const user = this.firebaseService.user();
@@ -2143,6 +2139,22 @@ export class DataManagerService implements OnDestroy {
         await this.syncService.deleteCachedEntry(oldSchoolCacheKey, 'docId', member.docId);
       }
     }
+
+    const hasOrHadInstructor = Boolean(
+      (member.instructorId && member.instructorId.trim()) ||
+        (oldInstructorId && oldInstructorId.trim()) ||
+        (member.docId &&
+          this.findInstructorsService.instructors
+            .entries()
+            .some((i) => i.docId === member.docId)),
+    );
+    if (hasOrHadInstructor) {
+      await this.findInstructorsService.upsertInstructorFromMember(
+        member,
+        oldInstructorId,
+      );
+    }
+
     if (typeof this.firebaseService.updateCachedMemberProfile === 'function') {
       await this.firebaseService.updateCachedMemberProfile(member);
     }
@@ -2151,6 +2163,7 @@ export class DataManagerService implements OnDestroy {
   private async removeMemberLocally(
     memberDocId: string,
     schoolCacheIds?: string | string[],
+    removedInstructorId?: string,
   ): Promise<void> {
     this.members.deleteLocal(memberDocId);
     this.myStudents.deleteLocal(memberDocId);
@@ -2172,11 +2185,40 @@ export class DataManagerService implements OnDestroy {
       const instructorCacheKey = `my_students_${user.member.docId}`;
       await this.syncService.deleteCachedEntry(instructorCacheKey, 'docId', memberDocId);
     }
+    const hasInstructorEntry = Boolean(
+      (removedInstructorId && removedInstructorId.trim()) ||
+        this.findInstructorsService.instructors
+          .entries()
+          .some((i) => i.docId === memberDocId),
+    );
+    if (hasInstructorEntry) {
+      await this.findInstructorsService.removeInstructorLocally(
+        memberDocId,
+        removedInstructorId,
+      );
+    }
   }
 
-  async persistSchoolLocally(school: School): Promise<void> {
+  async persistSchoolLocally(school: School, oldSchoolId?: string): Promise<void> {
+    const staleIds = new Set<string>();
+    if (oldSchoolId && oldSchoolId !== school.schoolId) {
+      staleIds.add(oldSchoolId);
+    }
+    if (school.docId) {
+      for (const existing of this.schools.entries()) {
+        if (existing.docId === school.docId && existing.schoolId !== school.schoolId) {
+          staleIds.add(existing.schoolId);
+        }
+      }
+    }
+    for (const staleId of staleIds) {
+      this.schools.deleteLocal(staleId);
+      this.mySchools.delete(staleId);
+      await this.syncService.deleteCachedEntry('schools', 'schoolId', staleId, school.docId || undefined);
+    }
+
     this.schools.upsert(school);
-    if (this.mySchools.get(school.schoolId)) {
+    if (this.mySchools.get(school.schoolId) || (oldSchoolId && this.mySchools.get(oldSchoolId))) {
       this.mySchools.upsert(school);
     }
     await this.syncService.upsertCachedEntry('schools', 'schoolId', school);
@@ -2205,6 +2247,7 @@ export class DataManagerService implements OnDestroy {
 
     if (!targetSnapshot) return;
 
+    const nowIso = new Date().toISOString();
     switch (action.kind) {
       case QueuedActionKind.UpdateMember:
       case 'update_member': {
@@ -2213,9 +2256,10 @@ export class DataManagerService implements OnDestroy {
           ...(existing ?? initMember()),
           ...targetSnapshot,
           docId,
-          lastUpdated: new Date().toISOString(),
+          lastUpdated: nowIso,
+          localUpdatedAt: nowIso,
         } as Member;
-        await this.persistMemberLocally(restored);
+        await this.persistMemberLocally(restored, undefined, existing?.instructorId);
         break;
       }
       case QueuedActionKind.UpdateSchool:
@@ -2226,9 +2270,10 @@ export class DataManagerService implements OnDestroy {
           ...targetSnapshot,
           docId,
           schoolId: (targetSnapshot['schoolId'] as string) || existing?.schoolId || docId,
-          lastUpdated: new Date().toISOString(),
+          lastUpdated: nowIso,
+          localUpdatedAt: nowIso,
         } as School;
-        await this.persistSchoolLocally(restored);
+        await this.persistSchoolLocally(restored, existing?.schoolId);
         break;
       }
       case QueuedActionKind.UpdateEvent:
@@ -2238,7 +2283,8 @@ export class DataManagerService implements OnDestroy {
           ...(existing ?? initEvent()),
           ...targetSnapshot,
           docId,
-          lastUpdated: new Date().toISOString(),
+          lastUpdated: nowIso,
+          localUpdatedAt: nowIso,
         } as IlcEvent;
         await this.persistEventLocally(restored);
         break;
@@ -2253,7 +2299,7 @@ export class DataManagerService implements OnDestroy {
           ...(existing ?? {}),
           ...targetSnapshot,
           docId,
-          lastUpdated: new Date().toISOString(),
+          lastUpdated: nowIso,
         } as Grading;
         this.applyLocalGradingUpdate(restored);
         break;
@@ -2265,9 +2311,10 @@ export class DataManagerService implements OnDestroy {
             ...(existing ?? initMember()),
             ...targetSnapshot,
             docId,
-            lastUpdated: new Date().toISOString(),
+            lastUpdated: nowIso,
+            localUpdatedAt: nowIso,
           } as Member;
-          await this.persistMemberLocally(restored);
+          await this.persistMemberLocally(restored, undefined, existing?.instructorId);
         } else if (action.collectionPath === FirestoreCollection.Schools || action.collectionPath === 'schools') {
           const existing = this.schools.entries().find((s) => s.docId === docId || s.schoolId === docId);
           const restored = {
@@ -2275,16 +2322,18 @@ export class DataManagerService implements OnDestroy {
             ...targetSnapshot,
             docId,
             schoolId: (targetSnapshot['schoolId'] as string) || existing?.schoolId || docId,
-            lastUpdated: new Date().toISOString(),
+            lastUpdated: nowIso,
+            localUpdatedAt: nowIso,
           } as School;
-          await this.persistSchoolLocally(restored);
+          await this.persistSchoolLocally(restored, existing?.schoolId);
         } else if (action.collectionPath === FirestoreCollection.Events || action.collectionPath === 'events') {
           const existing = this.events.get(docId);
           const restored = {
             ...(existing ?? initEvent()),
             ...targetSnapshot,
             docId,
-            lastUpdated: new Date().toISOString(),
+            lastUpdated: nowIso,
+            localUpdatedAt: nowIso,
           } as IlcEvent;
           await this.persistEventLocally(restored);
         } else if (action.collectionPath === FirestoreCollection.Gradings || action.collectionPath === 'gradings') {
@@ -2293,7 +2342,7 @@ export class DataManagerService implements OnDestroy {
             ...(existing ?? {}),
             ...targetSnapshot,
             docId,
-            lastUpdated: new Date().toISOString(),
+            lastUpdated: nowIso,
           } as Grading;
           this.applyLocalGradingUpdate(restored);
         }
@@ -2327,10 +2376,12 @@ export class DataManagerService implements OnDestroy {
       lastUpdated: serverTimestamp() as Timestamp,
     };
     await setDoc(newDocRef, memberWithNewTimestamp);
+    const nowIso = new Date().toISOString();
     const addedMember: Member = {
       ...cleanMember,
       docId: newDocRef.id,
-      lastUpdated: new Date().toISOString(),
+      lastUpdated: nowIso,
+      localUpdatedAt: nowIso,
     };
     await this.persistMemberLocally(addedMember);
     return newDocRef;
@@ -2356,6 +2407,8 @@ export class DataManagerService implements OnDestroy {
       originalMember?.primarySchoolId ||
       this.members.get(cleanMember.docId)?.primarySchoolDocId ||
       this.members.get(cleanMember.docId)?.primarySchoolId;
+    const oldInstructorId =
+      originalMember?.instructorId ?? this.members.get(cleanMember.docId)?.instructorId;
 
     if (this.networkState.isOffline()) {
       const diff = computeObjectDiff<Member>(originalMember, cleanMember, {
@@ -2380,7 +2433,7 @@ export class DataManagerService implements OnDestroy {
         lastUpdated: nowIso,
         localUpdatedAt: nowIso,
       };
-      await this.persistMemberLocally(updatedMember, oldSchoolId);
+      await this.persistMemberLocally(updatedMember, oldSchoolId, oldInstructorId);
       return;
     }
 
@@ -2413,7 +2466,7 @@ export class DataManagerService implements OnDestroy {
       lastUpdated: nowIso,
       localUpdatedAt: nowIso,
     };
-    await this.persistMemberLocally(updatedMember, oldSchoolId);
+    await this.persistMemberLocally(updatedMember, oldSchoolId, oldInstructorId);
   }
 
   async updateMemberAndStudentInstructorIds(id: string, member: Member, oldInstructorId: string): Promise<void> {
@@ -2452,12 +2505,14 @@ export class DataManagerService implements OnDestroy {
 
     await batch.commit();
 
+    const nowIso = new Date().toISOString();
     const updatedMember: Member = {
-      ...member,
+      ...cleanMember,
       docId: id,
-      lastUpdated: new Date().toISOString(),
+      lastUpdated: nowIso,
+      localUpdatedAt: nowIso,
     };
-    await this.persistMemberLocally(updatedMember);
+    await this.persistMemberLocally(updatedMember, undefined, cleanOldInstructorId);
 
     // Update affected students locally as well
     for (const d of snapOld.docs) {
@@ -2465,8 +2520,9 @@ export class DataManagerService implements OnDestroy {
       if (m) {
         const updatedStudent: Member = {
           ...m,
-          primaryInstructorId: member.instructorId,
-          lastUpdated: new Date().toISOString(),
+          primaryInstructorId: cleanNewInstructorId,
+          lastUpdated: nowIso,
+          localUpdatedAt: nowIso,
         };
         await this.persistMemberLocally(updatedStudent);
       }
@@ -2523,7 +2579,7 @@ export class DataManagerService implements OnDestroy {
     const existing = this.members.get(emailId);
     await this.recordDeletionTombstone('members', emailId);
     await deleteDoc(docRef);
-    await this.removeMemberLocally(emailId, existing?.primarySchoolId);
+    await this.removeMemberLocally(emailId, existing?.primarySchoolId, existing?.instructorId);
   }
 
   async setSchool(school: School, oldSchool?: School): Promise<void> {
@@ -2556,7 +2612,7 @@ export class DataManagerService implements OnDestroy {
         docId,
         lastUpdated: new Date().toISOString(),
       };
-      await this.persistSchoolLocally(updatedSchool);
+      await this.persistSchoolLocally(updatedSchool, oldSchool?.schoolId);
       return;
     }
 
@@ -2586,7 +2642,7 @@ export class DataManagerService implements OnDestroy {
       docId: docRef.id,
       lastUpdated: new Date().toISOString(),
     };
-    await this.persistSchoolLocally(updatedSchool);
+    await this.persistSchoolLocally(updatedSchool, oldSchool?.schoolId);
   }
 
   async setSchoolAndUpdateMembers(school: School, oldSchoolId: string): Promise<void> {
@@ -2622,12 +2678,13 @@ export class DataManagerService implements OnDestroy {
 
     await batch.commit();
 
+    const nowIso = new Date().toISOString();
     const updatedSchool: School = {
       ...school,
       docId: schoolDocRef.id,
-      lastUpdated: new Date().toISOString(),
+      lastUpdated: nowIso,
     };
-    await this.persistSchoolLocally(updatedSchool);
+    await this.persistSchoolLocally(updatedSchool, oldSchoolId);
 
     for (const d of snapOld.docs) {
       const m = this.members.get(d.id);
@@ -2635,7 +2692,7 @@ export class DataManagerService implements OnDestroy {
         const updatedMember: Member = {
           ...m,
           primarySchoolId: school.schoolId,
-          lastUpdated: new Date().toISOString(),
+          lastUpdated: nowIso,
         };
         await this.persistMemberLocally(updatedMember);
       }
@@ -3429,26 +3486,24 @@ export class DataManagerService implements OnDestroy {
         existingRemove?.primarySchoolId,
       ].filter((id): id is string => Boolean(id));
 
-      await this.persistMemberLocally(mergedLocal, oldKeepSchoolIds);
+      await this.persistMemberLocally(mergedLocal, oldKeepSchoolIds, existingKeep?.instructorId);
 
       // Allow caller to redirect to the surviving memberDocId before evicting
       // the deleted member from memory so the active detail view never unmounts.
       options?.onBeforeRemove?.(res);
 
-      await this.removeMemberLocally(res.removedMemberDocId, oldRemoveSchoolIds);
-
-      // Immediately evict a removed instructor's public profile if their instructorId
-      // was dropped or superseded during the merge.
       const removedInstructorId = existingRemove?.instructorId?.trim().toUpperCase() || '';
       const mergedInstructorId = res.mergedMember.instructorId?.trim().toUpperCase() || '';
-      if (removedInstructorId && removedInstructorId !== mergedInstructorId) {
-        this.findInstructorsService.instructors.deleteLocal(removedInstructorId);
-        await this.syncService.deleteCachedEntry(
-          'public_instructors',
-          'instructorId',
-          removedInstructorId,
-        );
-      }
+      const droppedInstructorId =
+        removedInstructorId && removedInstructorId !== mergedInstructorId
+          ? removedInstructorId
+          : undefined;
+
+      await this.removeMemberLocally(
+        res.removedMemberDocId,
+        oldRemoveSchoolIds,
+        droppedInstructorId,
+      );
 
       // Refresh affected collections via incremental delta sync in the background
       // so IndexedDB cursors (`lastSyncTimestamp`) and secondary caches pick up

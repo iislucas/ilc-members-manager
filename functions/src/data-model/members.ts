@@ -415,3 +415,42 @@ export function firestoreDocToInstructorPublicData(
     docId: doc.id,
   };
 }
+
+/**
+ * Canonical projection from a Member record to its public /instructors document.
+ * Used both by the Cloud Function mirror and by client-side optimistic cache updates
+ * so client and server representations stay identical.
+ */
+export function memberToInstructorPublicData(member: Member): InstructorPublicData {
+  const normalizedInstructorId = member.instructorId
+    ? member.instructorId.trim().toUpperCase()
+    : '';
+  return {
+    docId: member.docId,
+    name: member.name || '',
+    memberId: member.memberId || '',
+    studentLevel: toStudentLevel(member.studentLevel),
+    applicationLevel: toApplicationLevel(member.applicationLevel),
+    mastersLevels: normalizeMasterLevels(member.mastersLevels),
+    instructorId: normalizedInstructorId,
+    instructorLicenseType: member.instructorLicenseType || InstructorLicenseType.None,
+    instructorLicenseExpires:
+      member.instructorLicenseType === InstructorLicenseType.Life
+        ? '9999-12-31'
+        : member.instructorLicenseExpires || '',
+    publicRegionOrCity: member.publicRegionOrCity || '',
+    publicCountyOrState: member.publicCountyOrState || '',
+    country: member.country || '',
+    publicEmail: member.publicEmail || '',
+    publicPhone: member.publicPhone || '',
+    instructorWebsite: member.instructorWebsite || '',
+    publicClassGoogleCalendarId: member.publicClassGoogleCalendarId || '',
+    publicProfileImageUrl: member.publicProfileImageUrl || '',
+    publicProfileImageThumbUrl: member.publicProfileImageThumbUrl || '',
+    publicCoverImageUrl: member.publicCoverImageUrl || '',
+    publicBioMarkdown: member.publicBioMarkdown || '',
+    tags: member.tags ? [...member.tags] : [],
+    lastUpdated: member.lastUpdated || new Date().toISOString(),
+  };
+}
+

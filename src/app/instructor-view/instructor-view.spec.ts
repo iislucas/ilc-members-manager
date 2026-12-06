@@ -31,7 +31,10 @@ vi.mock('firebase/firestore', () => ({
 describe('InstructorViewComponent', () => {
   let component: InstructorViewComponent;
   let fixture: ComponentFixture<InstructorViewComponent>;
-  let mockFindInstructorsService: { instructors: SearchableSet<'instructorId', InstructorPublicData> };
+  let mockFindInstructorsService: {
+    instructors: SearchableSet<'instructorId', InstructorPublicData>;
+    updateInstructorsSync: ReturnType<typeof vi.fn>;
+  };
   let mockDataManagerService: Partial<DataManagerService>;
   let firebaseStateMock: ReturnType<typeof createFirebaseStateServiceMock>;
   let mockHrefForView: ReturnType<typeof vi.fn>;
@@ -49,6 +52,7 @@ describe('InstructorViewComponent', () => {
   beforeEach(async () => {
     mockFindInstructorsService = {
       instructors: new SearchableSet(['instructorId'], 'instructorId', [instructor]),
+      updateInstructorsSync: vi.fn().mockResolvedValue(undefined),
     };
 
     mockDataManagerService = {
