@@ -214,6 +214,8 @@ export class MemberDetailsComponent {
         return 'Order Issues Summary (Admins)';
       case NotificationKind.UnpaidGradingsSummary:
         return 'Unpaid Gradings Summary';
+      case NotificationKind.ClassCheckInUndone:
+        return 'Student Undid Class Check-In';
       default:
         return kind;
     }

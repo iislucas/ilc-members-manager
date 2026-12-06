@@ -137,8 +137,21 @@
           <div class="checkin-actions">
             @if (submitting()) {
               <app-spinner>Updating...</app-spinner>
+            } @else if (confirmUndo()) {
+              <div class="inline-confirm-box" role="alert">
+                <span>
+                  Cancel attendance? This will notify the
+                  {{ entry.ownerType === ClassCalendarOwnerType.School ? 'school managers' : 'instructor' }}.
+                </span>
+                <button type="button" class="confirm-danger-btn" (click)="undoCheckIn()">
+                  Confirm Cancel
+                </button>
+                <button type="button" class="subtle-button" (click)="confirmUndo.set(false)">
+                  Keep
+                </button>
+              </div>
             } @else {
-              <button type="button" class="delete-button" (click)="undoCheckIn()">
+              <button type="button" class="delete-button" (click)="confirmUndo.set(true)">
                 Cancel Check-In
               </button>
             }

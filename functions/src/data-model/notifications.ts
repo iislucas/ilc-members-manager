@@ -105,6 +105,8 @@ export enum NotificationKind {
   SupportThreadMemberReplied = 'SupportThreadMemberReplied',
   // Sent to a member when an admin posts a public reply to their support thread.
   SupportThreadAdminReplied = 'SupportThreadAdminReplied',
+  // Sent to an instructor or school owner/managers when a student undoes their own class check-in.
+  ClassCheckInUndone = 'ClassCheckInUndone',
 }
 
 // Two presentation styles for notifications: an 'action' has an expectation/TODO
@@ -550,7 +552,25 @@ export type MemberNotification = MemberNotificationCommon & (
     kind: NotificationKind.SupportThreadAdminReplied;
     data: NotificationSupportData;
   }
+  | {
+    kind: NotificationKind.ClassCheckInUndone;
+    data: NotificationClassCheckInUndoneData;
+  }
 );
+
+export interface NotificationClassCheckInUndoneData {
+  checkInDocId: string;
+  ownerType: string;
+  ownerId: string;
+  ownerDocId: string;
+  ownerName: string;
+  studentMemberDocId: string;
+  studentMemberId?: string;
+  studentName: string;
+  classSummary: string;
+  classDate: string;
+  classStartTime: string;
+}
 
 export interface NotificationSupportData {
   threadId: string;

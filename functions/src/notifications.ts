@@ -170,7 +170,13 @@ export function generateBackendNotificationDocId(
     }
   }
 
-  // 7. Member Profile Transitions & Default Fallback:
+  // 7. Class check-in undo notifications — distinct timestamped record per undo event.
+  const checkInDocId = data['checkInDocId'] as string | undefined;
+  if (checkInDocId && kind === NotificationKind.ClassCheckInUndone) {
+    return `${checkInDocId}_${safeTimestamp}_class_checkin_undone`;
+  }
+
+  // 8. Member Profile Transitions & Default Fallback:
   // Postfix with notification type string: e.g. ${newDocId}_membership_activated
   return `${newDocId}_${toSnakeCase(kind)}`;
 }

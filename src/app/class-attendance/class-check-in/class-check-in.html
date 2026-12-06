@@ -645,13 +645,36 @@
                           {{ ci.classStartTime | date: 'shortTime' }}
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        class="delete-button"
-                        (click)="undoCheckIn(ci.docId, ci.classSummary)"
-                      >
-                        Undo
-                      </button>
+                      @if (confirmUndoDocId() === ci.docId) {
+                        <div class="inline-confirm-box" role="alert">
+                          <span>
+                            Undo attendance? This will notify the
+                            {{ ci.ownerType === ClassCalendarOwnerType.School ? 'school managers' : 'instructor' }}.
+                          </span>
+                          <button
+                            type="button"
+                            class="confirm-danger-btn"
+                            (click)="undoCheckIn(ci.docId, ci.classSummary)"
+                          >
+                            Confirm Undo
+                          </button>
+                          <button
+                            type="button"
+                            class="subtle-button"
+                            (click)="confirmUndoDocId.set(null)"
+                          >
+                            Keep
+                          </button>
+                        </div>
+                      } @else {
+                        <button
+                          type="button"
+                          class="delete-button"
+                          (click)="confirmUndoDocId.set(ci.docId)"
+                        >
+                          Undo
+                        </button>
+                      }
                     </div>
                   }
                 </div>

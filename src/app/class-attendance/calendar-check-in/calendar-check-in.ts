@@ -46,6 +46,7 @@ import { PwaManifestService } from '../pwa-manifest.service';
 import { IconComponent } from '../../icons/icon.component';
 import { SpinnerComponent } from '../../spinner/spinner.component';
 import { InlineAuthComponent } from '../../inline-auth/inline-auth.component';
+import { PasswordSetupComponent } from '../../inline-auth/password-setup.component';
 import { FirestoreCollection } from '../../../../functions/src/data-model/collections';
 import {
   firestoreDocToSchool,
@@ -67,10 +68,15 @@ import {
   RankedClassProposal,
 } from '../../../../functions/src/data-model/class-attendance';
 
+export enum CalendarCheckInTab {
+  Forthcoming = 'forthcoming',
+  Past = 'past',
+}
+
 @Component({
   selector: 'app-calendar-check-in',
   standalone: true,
-  imports: [DatePipe, IconComponent, SpinnerComponent, InlineAuthComponent],
+  imports: [DatePipe, IconComponent, SpinnerComponent, InlineAuthComponent, PasswordSetupComponent],
   templateUrl: './calendar-check-in.html',
   styleUrl: './calendar-check-in.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -91,6 +97,7 @@ export class CalendarCheckInComponent implements OnDestroy {
   titleLoaded = output<string>();
 
   protected readonly Views = Views;
+  protected readonly CalendarCheckInTab = CalendarCheckInTab;
   protected readonly ClassCalendarOwnerType = ClassCalendarOwnerType;
   protected readonly ClassTimeProximity = ClassTimeProximity;
   protected readonly ClassCheckInMethod = ClassCheckInMethod;
@@ -109,14 +116,64 @@ export class CalendarCheckInComponent implements OnDestroy {
   protected readonly classesError = signal<string | null>(null);
 
   protected readonly busyEventId = signal<string | null>(null);
+  protected readonly confirmUndoDocId = signal<string | null>(null);
   protected readonly actionError = signal<string | null>(null);
   protected readonly actionSuccess = signal<string | null>(null);
   protected readonly showIosInstallTip = signal(false);
   protected readonly showInlineSignIn = signal(false);
 
+  private readonly routeView = computed(() =>
+    this.ownerType() === ClassCalendarOwnerType.School
+      ? Views.SchoolCalendarCheckIn
+      : Views.InstructorCalendarCheckIn,
+  );
+
+  protected readonly activeTab = computed<CalendarCheckInTab>(() => {
+    const view = this.routeView();
+    const urlTab = this.routingService.signals?.[view]?.urlParams?.tab?.();
+    return urlTab === CalendarCheckInTab.Past
+      ? CalendarCheckInTab.Past
+      : CalendarCheckInTab.Forthcoming;
+  });
+
   protected readonly rankedClasses = computed<RankedClassProposal[]>(() =>
     rankCalendarClassesByTime(this.classes()),
   );
+
+  // Forthcoming classes: happening now, starting soon, today, or upcoming — chronological ascending.
+  protected readonly forthcomingClasses = computed<RankedClassProposal[]>(() =>
+    this.rankedClasses()
+      .filter(
+        (p) =>
+          p.proximity === ClassTimeProximity.HappeningNow ||
+          p.proximity === ClassTimeProximity.StartingSoon ||
+          p.proximity === ClassTimeProximity.Today ||
+          p.proximity === ClassTimeProximity.Upcoming,
+      )
+      .sort((a, b) => a.entry.startMs - b.entry.startMs),
+  );
+
+  // Past classes: recently ended or earlier in the lookback window — most recent first.
+  protected readonly pastClasses = computed<RankedClassProposal[]>(() =>
+    this.rankedClasses()
+      .filter(
+        (p) =>
+          p.proximity === ClassTimeProximity.RecentlyEnded ||
+          p.proximity === ClassTimeProximity.Past,
+      )
+      .sort((a, b) => b.entry.startMs - a.entry.startMs),
+  );
+
+  protected readonly visibleClasses = computed<RankedClassProposal[]>(() =>
+    this.activeTab() === CalendarCheckInTab.Past
+      ? this.pastClasses()
+      : this.forthcomingClasses(),
+  );
+
+  protected setActiveTab(tab: CalendarCheckInTab): void {
+    const view = this.routeView();
+    this.routingService.signals?.[view]?.urlParams?.tab?.set(tab);
+  }
 
   protected readonly isFavorited = computed(() => {
     const meta = this.ownerMeta();
@@ -382,6 +439,7 @@ export class CalendarCheckInComponent implements OnDestroy {
   }
 
   protected async undoCheckIn(checkInDocId: string, summary: string): Promise<void> {
+    this.confirmUndoDocId.set(null);
     this.actionError.set(null);
     this.actionSuccess.set(null);
     try {

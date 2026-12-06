@@ -12,9 +12,12 @@
  */
 
 import { onCall, HttpsError, CallableRequest } from 'firebase-functions/v2/https';
+import * as logger from 'firebase-functions/logger';
 import * as admin from 'firebase-admin';
 import { FieldValue } from 'firebase-admin/firestore';
 import { allowedOrigins, verifiedAuthEmail } from '../common';
+import { createMemberNotification } from '../notifications';
+import { NotificationKind } from '../data-model/notifications';
 import { FirestoreCollection } from '../data-model/collections';
 import { normalizeEmail } from '../data-model/email';
 import { Member } from '../data-model/members';
@@ -618,6 +621,8 @@ export async function handleCancelClassCheckIn(
     );
   }
 
+  const wasActive = existing.status === ClassCheckInStatus.CheckedIn;
+
   const updates: Partial<ClassCheckInFsDoc> = {
     status: ClassCheckInStatus.Cancelled,
     lastUpdated: FieldValue.serverTimestamp(),
@@ -636,10 +641,105 @@ export async function handleCancelClassCheckIn(
     memberEmail: existing.memberEmail,
   });
 
+  // Notify the calendar's instructor or school owner/managers whenever a student
+  // undoes their own active class attendance (non-blocking so cancellation still succeeds).
+  if (wasActive && isStudentOwner && !isCalendarManager) {
+    try {
+      const recipients = await resolveCalendarLeaderMemberDocIds(
+        db,
+        existing.ownerType,
+        existing.ownerDocId,
+      );
+      const nowIso = new Date().toISOString();
+      const studentLabel = existing.memberId
+        ? `**${existing.memberName}** (${existing.memberId})`
+        : `**${existing.memberName}**`;
+      const ledgerPath =
+        existing.ownerType === ClassCalendarOwnerType.School
+          ? `/schools/${existing.ownerId}/attendance/student/${existing.memberDocId}`
+          : `/instructors/${existing.ownerId}/attendance/student/${existing.memberDocId}`;
+      const dateSegment = existing.classDate ? ` (${existing.classDate})` : '';
+      const markdown = `${studentLabel} undid their class attendance for **${existing.classSummary}**${dateSegment} on **${existing.ownerName}**. [View student attendance](${ledgerPath})`;
+
+      for (const recipientDocId of recipients) {
+        if (!recipientDocId || caller.memberDocIds.includes(recipientDocId)) continue;
+        await createMemberNotification(db, recipientDocId, {
+          kind: NotificationKind.ClassCheckInUndone,
+          markdown,
+          createdAt: nowIso,
+          dismissed: false,
+          data: {
+            checkInDocId: existing.docId,
+            ownerType: existing.ownerType,
+            ownerId: existing.ownerId,
+            ownerDocId: existing.ownerDocId,
+            ownerName: existing.ownerName,
+            studentMemberDocId: existing.memberDocId,
+            studentMemberId: existing.memberId || '',
+            studentName: existing.memberName,
+            classSummary: existing.classSummary,
+            classDate: existing.classDate,
+            classStartTime: existing.classStartTime,
+          },
+        });
+      }
+    } catch (err) {
+      logger.error('Failed to send ClassCheckInUndone notification', {
+        err,
+        checkInDocId,
+        ownerType: existing.ownerType,
+        ownerDocId: existing.ownerDocId,
+      });
+    }
+  }
+
   return {
     checkInDocId,
     status: ClassCheckInStatus.Cancelled,
   };
+}
+
+// Resolves deduplicated member doc IDs of the instructor or school owner/managers
+// responsible for a class calendar.
+async function resolveCalendarLeaderMemberDocIds(
+  db: admin.firestore.Firestore,
+  ownerType: ClassCalendarOwnerType,
+  ownerDocId: string,
+): Promise<string[]> {
+  if (!ownerDocId) return [];
+  if (ownerType === ClassCalendarOwnerType.Instructor) {
+    return [ownerDocId];
+  }
+  if (ownerType === ClassCalendarOwnerType.School) {
+    const schoolSnap = await db
+      .collection(FirestoreCollection.Schools)
+      .doc(ownerDocId)
+      .get();
+    if (!schoolSnap.exists) return [];
+    const school = schoolSnap.data() as Partial<School>;
+    const recipientIds = new Set<string>();
+    if (school.ownerMemberDocId) {
+      recipientIds.add(school.ownerMemberDocId);
+    }
+    const instructorIds = new Set<string>();
+    if (school.ownerInstructorId) instructorIds.add(school.ownerInstructorId.trim());
+    for (const id of school.managerInstructorIds || []) {
+      const clean = (id || '').trim();
+      if (clean) instructorIds.add(clean);
+    }
+    for (const instId of instructorIds) {
+      const snap = await db
+        .collection(FirestoreCollection.Members)
+        .where('instructorId', '==', instId)
+        .limit(1)
+        .get();
+      if (!snap.empty) {
+        recipientIds.add(snap.docs[0].id);
+      }
+    }
+    return [...recipientIds];
+  }
+  return [];
 }
 
 // Core handler for manual check-in by a school owner/manager, instructor, or admin.

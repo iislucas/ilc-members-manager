@@ -143,6 +143,7 @@ export class ClassCheckInComponent implements OnInit, OnDestroy {
 
   // Per-class action state.
   protected readonly busyClassKey = signal<string | null>(null);
+  protected readonly confirmUndoDocId = signal<string | null>(null);
   protected readonly actionError = signal<string | null>(null);
   protected readonly actionSuccess = signal<string | null>(null);
 
@@ -408,6 +409,7 @@ export class ClassCheckInComponent implements OnInit, OnDestroy {
   }
 
   protected async undoCheckIn(checkInDocId: string, summary: string): Promise<void> {
+    this.confirmUndoDocId.set(null);
     this.actionError.set(null);
     this.actionSuccess.set(null);
     try {
