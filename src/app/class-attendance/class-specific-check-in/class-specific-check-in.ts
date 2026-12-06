@@ -61,6 +61,8 @@ import {
   ClassIndexEntry,
   ClassTimeProximity,
   describeClassTimeProximity,
+  isTooEarlyForCheckIn,
+  MAX_EARLY_CHECKIN_MS,
 } from '../../../../functions/src/data-model/class-attendance';
 
 @Component({
@@ -148,6 +150,18 @@ export class ClassSpecificCheckInComponent implements OnDestroy {
     const entry = this.classEntry();
     if (!entry || !entry.startMs) return null;
     return describeClassTimeProximity(entry.startMs, entry.endMs, Date.now());
+  });
+
+  protected readonly isTooEarly = computed(() => {
+    const entry = this.classEntry();
+    if (!entry || !entry.startMs) return false;
+    return isTooEarlyForCheckIn(entry.startMs);
+  });
+
+  protected readonly checkInOpensAt = computed<Date | null>(() => {
+    const entry = this.classEntry();
+    if (!entry || !entry.startMs) return null;
+    return new Date(entry.startMs - MAX_EARLY_CHECKIN_MS);
   });
 
   protected readonly isFavorited = computed(() => {

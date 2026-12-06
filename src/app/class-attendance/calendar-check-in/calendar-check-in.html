@@ -28,6 +28,19 @@
         <div class="owner-title-row">
           <h2>{{ owner.ownerName }}</h2>
           <span class="identifier-chip">{{ owner.ownerId }}</span>
+          @if (myCalendarSummary(); as summary) {
+            <a
+              class="balance-badge"
+              [class.tone-ok]="attendanceService.balanceStatusTone(summary.balanceStatus) === BalanceBadgeTone.Healthy"
+              [class.tone-warn]="attendanceService.balanceStatusTone(summary.balanceStatus) === BalanceBadgeTone.Warning"
+              [class.tone-danger]="attendanceService.balanceStatusTone(summary.balanceStatus) === BalanceBadgeTone.Danger"
+              [class.tone-neutral]="attendanceService.balanceStatusTone(summary.balanceStatus) === BalanceBadgeTone.Neutral"
+              [href]="myLedgerPath()"
+              title="View your attendance & balance ledger for this calendar"
+            >
+              {{ attendanceService.balanceStatusLabel(summary) }}
+            </a>
+          }
         </div>
         @if (owner.defaultLocation) {
           <div class="owner-location">
@@ -38,6 +51,13 @@
       </div>
 
       <div class="owner-actions">
+        @if (myLedgerPath(); as ledgerHref) {
+          <a class="subtle-button" [href]="ledgerHref">
+            <app-icon name="history" width="16px" height="16px"></app-icon>
+            <span>My Attendance &amp; Balance</span>
+          </a>
+        }
+
         @if (owner.calendarId) {
           <button type="button" (click)="toggleFavorite()">
             <app-icon
@@ -62,7 +82,7 @@
             [href]="attendanceService.attendanceAdminPath(owner.ownerType, owner.ownerId)"
           >
             <app-icon name="qr_code_2" width="16px" height="16px"></app-icon>
-            <span>QR &amp; Roster</span>
+            <span>QR, Roster &amp; Balances</span>
           </a>
         }
       </div>
@@ -240,6 +260,25 @@
                   </button>
                 } @else if (busyEventId() === proposal.entry.calendarEventId) {
                   <app-spinner>Checking in...</app-spinner>
+                } @else if (isTooEarlyForCheckIn(proposal.entry.startMs)) {
+                  <span
+                    class="tag-chip"
+                    title="Check-in opens 1 hour before class starts. You can also check in retrospectively after class begins."
+                  >
+                    Opens 1h before class
+                  </span>
+                  <a
+                    class="subtle-button"
+                    [href]="
+                      attendanceService.classCheckInPath(
+                        proposal.entry.ownerType,
+                        proposal.entry.ownerId,
+                        proposal.entry.calendarEventId
+                      )
+                    "
+                  >
+                    Details
+                  </a>
                 } @else {
                   <button
                     type="button"

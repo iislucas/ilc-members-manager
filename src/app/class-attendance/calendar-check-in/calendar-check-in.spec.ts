@@ -77,11 +77,16 @@ describe('CalendarCheckInComponent', () => {
       loadLiveCalendarClasses: vi.fn(async () => sampleClasses),
       isFavorite: vi.fn(() => false),
       activeCheckInByClassKey: signal(new Map()),
+      mySummaryByOwnerKey: signal(new Map()),
       calendarCheckInPath: (t: ClassCalendarOwnerType, id: string) => `/check-in/${t}/${id}`,
       classCheckInPath: (t: ClassCalendarOwnerType, id: string, e: string) =>
         `/check-in/${t}/${id}/class/${e}`,
       attendanceAdminPath: (t: ClassCalendarOwnerType, id: string) =>
         t === ClassCalendarOwnerType.School ? `/schools/${id}/attendance` : `/instructors/${id}/attendance`,
+      studentAttendancePath: (t: ClassCalendarOwnerType, id: string, m: string) =>
+        `/${t === ClassCalendarOwnerType.School ? 'schools' : 'instructors'}/${id}/attendance/student/${m}`,
+      balanceStatusLabel: () => 'No balance tracked',
+      balanceStatusTone: () => 'neutral',
       classLookupKey: (t: ClassCalendarOwnerType, id: string, e: string) => `${t}:${id}:${e}`,
     } as never as ClassAttendanceService;
 

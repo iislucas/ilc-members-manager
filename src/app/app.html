@@ -1335,6 +1335,34 @@
             <div></div>
           }
         }
+        @case (Views.SchoolStudentAttendance) {
+          @defer (prefetch on idle) {
+            <app-student-calendar-attendance
+              [ownerType]="ClassCalendarOwnerType.School"
+              [ownerId]="routingService.signals[Views.SchoolStudentAttendance].pathVars.schoolId()"
+              [memberDocId]="routingService.signals[Views.SchoolStudentAttendance].pathVars.memberDocId()"
+              (titleLoaded)="onCheckInTitleLoaded($event)"
+            ></app-student-calendar-attendance>
+          } @loading (minimum 150ms) {
+            <app-spinner class="view-loading">Loading student attendance...</app-spinner>
+          } @placeholder {
+            <div></div>
+          }
+        }
+        @case (Views.InstructorStudentAttendance) {
+          @defer (prefetch on idle) {
+            <app-student-calendar-attendance
+              [ownerType]="ClassCalendarOwnerType.Instructor"
+              [ownerId]="routingService.signals[Views.InstructorStudentAttendance].pathVars.instructorId()"
+              [memberDocId]="routingService.signals[Views.InstructorStudentAttendance].pathVars.memberDocId()"
+              (titleLoaded)="onCheckInTitleLoaded($event)"
+            ></app-student-calendar-attendance>
+          } @loading (minimum 150ms) {
+            <app-spinner class="view-loading">Loading student attendance...</app-spinner>
+          } @placeholder {
+            <div></div>
+          }
+        }
         @default {
           <app-not-found></app-not-found>
         }

@@ -655,5 +655,66 @@ service cloud.firestore {
       allow read: if isAdmin() || isCheckInStudent() || isCheckInCalendarOwner();
       allow write: if false;
     }
+
+    // Calendar-level class attendance & balance defaults (e.g. low-balance warning threshold).
+    // Publicly readable so student check-in pages can display defaults; writes go through Cloud Functions.
+    match /class_calendar_settings/{settingsId} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    // Ledger of class balance grants (per-class credits and monthly passes).
+    // All mutations go through validated Callable Cloud Functions (class-attendance-actions.ts).
+    // Readable by admins, the student receiving the grant, school owners/managers for their
+    // school's calendar, and instructors for their own calendar.
+    match /class_balance_grants/{grantId} {
+      function isGrantStudent() {
+        return hasAuthEmail() && (
+          (resource.data.get('memberDocId', '') != '' &&
+           resource.data.get('memberDocId', '') in getUserMemberDocIds()) ||
+          resource.data.get('memberEmail', '') == authEmailLower()
+        );
+      }
+      function isGrantCalendarOwner() {
+        return hasAuthEmail() && (
+          (resource.data.get('ownerType', '') == 'school' &&
+           resource.data.get('ownerDocId', '') != '' &&
+           resource.data.get('ownerDocId', '') in getUserSchoolDocIds()) ||
+          (resource.data.get('ownerType', '') == 'instructor' &&
+           resource.data.get('ownerDocId', '') != '' &&
+           resource.data.get('ownerDocId', '') in getUserMemberDocIds())
+        );
+      }
+      allow read: if isAdmin() || isGrantStudent() || isGrantCalendarOwner();
+      allow write: if false;
+    }
+
+    // Cached per-student × calendar attendance & class balance summaries.
+    // Maintained server-side by Cloud Functions; shared single source of truth for
+    // both the student and the school owner/managers/instructor.
+    match /class_attendance_summaries/{summaryId} {
+      function isSummaryStudent() {
+        return hasAuthEmail() && (
+          (resource.data.get('memberDocId', '') != '' &&
+           resource.data.get('memberDocId', '') in getUserMemberDocIds()) ||
+          resource.data.get('memberEmail', '') == authEmailLower()
+        );
+      }
+      function isSummaryCalendarOwner() {
+        return hasAuthEmail() && (
+          (resource.data.get('ownerType', '') == 'school' &&
+           resource.data.get('ownerDocId', '') != '' &&
+           resource.data.get('ownerDocId', '') in getUserSchoolDocIds()) ||
+          (resource.data.get('ownerType', '') == 'instructor' &&
+           resource.data.get('ownerDocId', '') != '' &&
+           resource.data.get('ownerDocId', '') in getUserMemberDocIds())
+        );
+      }
+      // Allow signed-in clients to check for a deterministic summary doc that does not exist yet
+      // without throwing PERMISSION_DENIED; existing docs are strictly scoped.
+      allow get: if (resource == null && hasAuthEmail()) || isAdmin() || isSummaryStudent() || isSummaryCalendarOwner();
+      allow list: if isAdmin() || isSummaryStudent() || isSummaryCalendarOwner();
+      allow write: if false;
+    }
   }
 }

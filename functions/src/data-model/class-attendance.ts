@@ -645,3 +645,638 @@ export function tryParseExplicitCoordinates(raw: string): GeoCoordinates | null 
   if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
   return { lat, lng };
 }
+
+// ============================================================================
+// Class Balances, Grants, Calendar Defaults & Student Attendance Summaries
+// ============================================================================
+
+export enum ClassPaymentModel {
+  PerClass = 'per_class',
+  Monthly = 'monthly',
+  Both = 'both',
+  None = 'none',
+}
+
+export enum ClassGrantType {
+  ClassCredits = 'class_credits',
+  MonthlyPass = 'monthly_pass',
+}
+
+export enum ClassGrantStatus {
+  Active = 'active',
+  Revoked = 'revoked',
+}
+
+export enum ClassGrantSource {
+  Manual = 'manual',
+  StripeOrder = 'stripe_order',
+}
+
+export enum ClassBalanceStatus {
+  MonthlyActive = 'monthly_active',
+  MonthlyExpiringSoon = 'monthly_expiring_soon',
+  MonthlyExpired = 'monthly_expired',
+  CreditsHealthy = 'credits_healthy',
+  CreditsLow = 'credits_low',
+  CreditsEmpty = 'credits_empty',
+  CreditsOwed = 'credits_owed',
+  Untracked = 'untracked',
+}
+
+export const DEFAULT_CLASS_PACK_SIZE = 10;
+export const DEFAULT_LOW_BALANCE_WARNING_THRESHOLD = 2;
+export const DEFAULT_MONTHLY_EXPIRY_WARNING_DAYS = 7;
+
+// Calendar-level attendance & class balance defaults stored in /class_calendar_settings/{docId}.
+export interface ClassCalendarSettings {
+  docId: string;
+  ownerType: ClassCalendarOwnerType;
+  ownerId: string;
+  ownerDocId: string;
+  ownerName: string;
+  defaultPaymentModel: ClassPaymentModel;
+  defaultClassPackSize: number;
+  lowBalanceWarningThreshold: number;
+  monthlyExpiryWarningDays: number;
+  allowCheckInWhenBalanceEmpty: boolean;
+  lastUpdated: string;
+}
+
+export type ClassCalendarSettingsFsDoc = Omit<ClassCalendarSettings, 'lastUpdated' | 'docId'> & {
+  lastUpdated: FsTimestamp;
+};
+
+// Separate ledger entry recording a manual (or future automated) grant of classes
+// or a monthly pass to a student on a calendar. Stored in /class_balance_grants/{docId}.
+export interface ClassBalanceGrant {
+  docId: string;
+  ownerType: ClassCalendarOwnerType;
+  ownerId: string;
+  ownerDocId: string;
+  ownerName: string;
+  calendarId: string;
+  memberDocId: string;
+  memberId: string;
+  memberName: string;
+  memberEmail: string;
+  grantType: ClassGrantType;
+  // Number of classes granted (positive for class packs, may be negative for manual correction,
+  // 0 for monthly passes).
+  classesGranted: number;
+  // Validity window (YYYY-MM-DD, inclusive) — required for MonthlyPass, optional for ClassCredits.
+  validFrom: string;
+  validUntil: string;
+  status: ClassGrantStatus;
+  source: ClassGrantSource;
+  orderDocId: string;
+  notes: string;
+  grantedAt: string; // ISO timestamp
+  grantedByMemberDocId: string;
+  grantedByName: string;
+  revokedAt: string;
+  revokedByMemberDocId: string;
+  revokedByName: string;
+  lastUpdated: string;
+}
+
+export type ClassBalanceGrantFsDoc = Omit<ClassBalanceGrant, 'lastUpdated' | 'docId'> & {
+  lastUpdated: FsTimestamp;
+};
+
+// Cached per-student × calendar attendance & balance summary stored in
+// /class_attendance_summaries/{ownerType}__{ownerId}__{memberDocId}.
+// Serves as the single source of truth shared by both the student and the
+// school owner/managers/instructor.
+export interface StudentCalendarAttendanceSummary {
+  docId: string;
+  ownerType: ClassCalendarOwnerType;
+  ownerId: string;
+  ownerDocId: string;
+  ownerName: string;
+  calendarId: string;
+  memberDocId: string;
+  memberId: string;
+  memberName: string;
+  memberEmail: string;
+  // Cached attendance totals
+  totalClassesAttended: number;
+  classesAttendedThisMonth: number;
+  classesAttendedLast30Days: number;
+  firstAttendedDate: string; // YYYY-MM-DD
+  lastAttendedDate: string; // YYYY-MM-DD
+  lastAttendedAt: string; // ISO timestamp
+  lastAttendedClassSummary: string;
+  // Cached grant & balance totals
+  activePaymentModel: ClassPaymentModel;
+  totalClassesGranted: number;
+  classesUsedFromCredits: number;
+  remainingClassCredits: number;
+  monthlyPassCoveredClasses: number;
+  activeMonthlyPassFrom: string; // YYYY-MM-DD
+  activeMonthlyPassUntil: string; // YYYY-MM-DD
+  balanceStatus: ClassBalanceStatus;
+  lowBalanceThreshold: number;
+  monthlyExpiryWarningDays: number;
+  totalActiveGrants: number;
+  lastGrantAt: string; // ISO timestamp
+  lastUpdated: string;
+}
+
+export type StudentCalendarAttendanceSummaryFsDoc = Omit<
+  StudentCalendarAttendanceSummary,
+  'lastUpdated' | 'docId'
+> & {
+  lastUpdated: FsTimestamp;
+};
+
+// Callable request & response contracts for grants, settings, and summary recompute.
+export interface GrantClassBalanceRequest {
+  ownerType: ClassCalendarOwnerType;
+  ownerId: string;
+  memberDocId: string;
+  grantType: ClassGrantType;
+  classesGranted?: number; // Required (non-zero integer) for ClassCredits
+  validFrom?: string; // YYYY-MM-DD (required for MonthlyPass)
+  validUntil?: string; // YYYY-MM-DD (required for MonthlyPass)
+  notes?: string;
+}
+
+export interface GrantClassBalanceResponse {
+  grant: ClassBalanceGrant;
+  summary: StudentCalendarAttendanceSummary;
+}
+
+export interface RevokeClassBalanceGrantRequest {
+  grantDocId: string;
+  reason?: string;
+}
+
+export interface RevokeClassBalanceGrantResponse {
+  grantDocId: string;
+  status: ClassGrantStatus;
+  summary: StudentCalendarAttendanceSummary;
+}
+
+export interface UpdateClassCalendarSettingsRequest {
+  ownerType: ClassCalendarOwnerType;
+  ownerId: string;
+  defaultPaymentModel: ClassPaymentModel;
+  defaultClassPackSize: number;
+  lowBalanceWarningThreshold: number;
+  monthlyExpiryWarningDays: number;
+  allowCheckInWhenBalanceEmpty: boolean;
+}
+
+export interface UpdateClassCalendarSettingsResponse {
+  settings: ClassCalendarSettings;
+  summariesUpdated: number;
+}
+
+export interface RecomputeCalendarSummariesRequest {
+  ownerType: ClassCalendarOwnerType;
+  ownerId: string;
+  memberDocId?: string;
+}
+
+export interface RecomputeCalendarSummariesResponse {
+  summariesUpdated: number;
+}
+
+export function buildClassCalendarSettingsDocId(
+  ownerType: ClassCalendarOwnerType,
+  ownerId: string,
+): string {
+  return `${ownerType}__${sanitizeDocIdSegment(ownerId)}`;
+}
+
+export function buildStudentCalendarSummaryDocId(
+  ownerType: ClassCalendarOwnerType,
+  ownerId: string,
+  memberDocId: string,
+): string {
+  return `${ownerType}__${sanitizeDocIdSegment(ownerId)}__${sanitizeDocIdSegment(memberDocId)}`;
+}
+
+export function initClassCalendarSettings(): ClassCalendarSettings {
+  return {
+    docId: '',
+    ownerType: ClassCalendarOwnerType.School,
+    ownerId: '',
+    ownerDocId: '',
+    ownerName: '',
+    defaultPaymentModel: ClassPaymentModel.Both,
+    defaultClassPackSize: DEFAULT_CLASS_PACK_SIZE,
+    lowBalanceWarningThreshold: DEFAULT_LOW_BALANCE_WARNING_THRESHOLD,
+    monthlyExpiryWarningDays: DEFAULT_MONTHLY_EXPIRY_WARNING_DAYS,
+    allowCheckInWhenBalanceEmpty: true,
+    lastUpdated: new Date().toISOString(),
+  };
+}
+
+export function firestoreDocToClassCalendarSettings(doc: GenericFsDoc): ClassCalendarSettings {
+  const data = doc.data() as Partial<ClassCalendarSettingsFsDoc>;
+  const defaults = initClassCalendarSettings();
+  return {
+    ...defaults,
+    ...data,
+    defaultClassPackSize:
+      typeof data.defaultClassPackSize === 'number' && data.defaultClassPackSize >= 1
+        ? Math.floor(data.defaultClassPackSize)
+        : defaults.defaultClassPackSize,
+    lowBalanceWarningThreshold:
+      typeof data.lowBalanceWarningThreshold === 'number' && data.lowBalanceWarningThreshold >= 0
+        ? Math.floor(data.lowBalanceWarningThreshold)
+        : defaults.lowBalanceWarningThreshold,
+    monthlyExpiryWarningDays:
+      typeof data.monthlyExpiryWarningDays === 'number' && data.monthlyExpiryWarningDays >= 0
+        ? Math.floor(data.monthlyExpiryWarningDays)
+        : defaults.monthlyExpiryWarningDays,
+    allowCheckInWhenBalanceEmpty:
+      typeof data.allowCheckInWhenBalanceEmpty === 'boolean'
+        ? data.allowCheckInWhenBalanceEmpty
+        : defaults.allowCheckInWhenBalanceEmpty,
+    lastUpdated: normalizeLastUpdated(data.lastUpdated),
+    docId: doc.id,
+  };
+}
+
+export function initClassBalanceGrant(): ClassBalanceGrant {
+  return {
+    docId: '',
+    ownerType: ClassCalendarOwnerType.School,
+    ownerId: '',
+    ownerDocId: '',
+    ownerName: '',
+    calendarId: '',
+    memberDocId: '',
+    memberId: '',
+    memberName: '',
+    memberEmail: '',
+    grantType: ClassGrantType.ClassCredits,
+    classesGranted: 0,
+    validFrom: '',
+    validUntil: '',
+    status: ClassGrantStatus.Active,
+    source: ClassGrantSource.Manual,
+    orderDocId: '',
+    notes: '',
+    grantedAt: '',
+    grantedByMemberDocId: '',
+    grantedByName: '',
+    revokedAt: '',
+    revokedByMemberDocId: '',
+    revokedByName: '',
+    lastUpdated: new Date().toISOString(),
+  };
+}
+
+export function firestoreDocToClassBalanceGrant(doc: GenericFsDoc): ClassBalanceGrant {
+  const data = doc.data() as Partial<ClassBalanceGrantFsDoc>;
+  return {
+    ...initClassBalanceGrant(),
+    ...data,
+    classesGranted: typeof data.classesGranted === 'number' ? data.classesGranted : 0,
+    lastUpdated: normalizeLastUpdated(data.lastUpdated),
+    docId: doc.id,
+  };
+}
+
+export function initStudentCalendarAttendanceSummary(): StudentCalendarAttendanceSummary {
+  return {
+    docId: '',
+    ownerType: ClassCalendarOwnerType.School,
+    ownerId: '',
+    ownerDocId: '',
+    ownerName: '',
+    calendarId: '',
+    memberDocId: '',
+    memberId: '',
+    memberName: '',
+    memberEmail: '',
+    totalClassesAttended: 0,
+    classesAttendedThisMonth: 0,
+    classesAttendedLast30Days: 0,
+    firstAttendedDate: '',
+    lastAttendedDate: '',
+    lastAttendedAt: '',
+    lastAttendedClassSummary: '',
+    activePaymentModel: ClassPaymentModel.None,
+    totalClassesGranted: 0,
+    classesUsedFromCredits: 0,
+    remainingClassCredits: 0,
+    monthlyPassCoveredClasses: 0,
+    activeMonthlyPassFrom: '',
+    activeMonthlyPassUntil: '',
+    balanceStatus: ClassBalanceStatus.Untracked,
+    lowBalanceThreshold: DEFAULT_LOW_BALANCE_WARNING_THRESHOLD,
+    monthlyExpiryWarningDays: DEFAULT_MONTHLY_EXPIRY_WARNING_DAYS,
+    totalActiveGrants: 0,
+    lastGrantAt: '',
+    lastUpdated: new Date().toISOString(),
+  };
+}
+
+export function firestoreDocToStudentCalendarAttendanceSummary(
+  doc: GenericFsDoc,
+): StudentCalendarAttendanceSummary {
+  const data = doc.data() as Partial<StudentCalendarAttendanceSummaryFsDoc>;
+  const defaults = initStudentCalendarAttendanceSummary();
+  return {
+    ...defaults,
+    ...data,
+    totalClassesAttended:
+      typeof data.totalClassesAttended === 'number' ? data.totalClassesAttended : 0,
+    classesAttendedThisMonth:
+      typeof data.classesAttendedThisMonth === 'number' ? data.classesAttendedThisMonth : 0,
+    classesAttendedLast30Days:
+      typeof data.classesAttendedLast30Days === 'number' ? data.classesAttendedLast30Days : 0,
+    totalClassesGranted:
+      typeof data.totalClassesGranted === 'number' ? data.totalClassesGranted : 0,
+    classesUsedFromCredits:
+      typeof data.classesUsedFromCredits === 'number' ? data.classesUsedFromCredits : 0,
+    remainingClassCredits:
+      typeof data.remainingClassCredits === 'number' ? data.remainingClassCredits : 0,
+    monthlyPassCoveredClasses:
+      typeof data.monthlyPassCoveredClasses === 'number' ? data.monthlyPassCoveredClasses : 0,
+    lowBalanceThreshold:
+      typeof data.lowBalanceThreshold === 'number'
+        ? data.lowBalanceThreshold
+        : defaults.lowBalanceThreshold,
+    monthlyExpiryWarningDays:
+      typeof data.monthlyExpiryWarningDays === 'number'
+        ? data.monthlyExpiryWarningDays
+        : defaults.monthlyExpiryWarningDays,
+    totalActiveGrants: typeof data.totalActiveGrants === 'number' ? data.totalActiveGrants : 0,
+    lastUpdated: normalizeLastUpdated(data.lastUpdated),
+    docId: doc.id,
+  };
+}
+
+// Validates a strict YYYY-MM-DD date string.
+export function isValidYmdDate(raw: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return false;
+  const [y, m, d] = raw.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return (
+    dt.getUTCFullYear() === y &&
+    dt.getUTCMonth() === m - 1 &&
+    dt.getUTCDate() === d
+  );
+}
+
+// Returns UTC calendar days between two YYYY-MM-DD strings (b - a).
+export function diffYmdDays(fromYmd: string, toYmd: string): number {
+  const fromMs = Date.parse(`${fromYmd}T00:00:00Z`);
+  const toMs = Date.parse(`${toYmd}T00:00:00Z`);
+  if (!Number.isFinite(fromMs) || !Number.isFinite(toMs)) return 0;
+  return Math.round((toMs - fromMs) / (24 * 60 * 60 * 1000));
+}
+
+// Formats a UTC Date (or epoch ms) as YYYY-MM-DD.
+export function toUtcYmd(ms: number = Date.now()): string {
+  return new Date(ms).toISOString().slice(0, 10);
+}
+
+// Returns true when `classDate` (YYYY-MM-DD) falls inside any active MonthlyPass grant.
+export function isDateCoveredByMonthlyPass(
+  classDate: string,
+  grants: readonly ClassBalanceGrant[],
+): boolean {
+  if (!classDate) return false;
+  return grants.some(
+    (g) =>
+      g.status === ClassGrantStatus.Active &&
+      g.grantType === ClassGrantType.MonthlyPass &&
+      Boolean(g.validFrom) &&
+      Boolean(g.validUntil) &&
+      classDate >= g.validFrom &&
+      classDate <= g.validUntil,
+  );
+}
+
+export interface StudentCalendarSummaryIdentity {
+  ownerType: ClassCalendarOwnerType;
+  ownerId: string;
+  ownerDocId: string;
+  ownerName: string;
+  calendarId: string;
+  memberDocId: string;
+  memberId: string;
+  memberName: string;
+  memberEmail: string;
+}
+
+// Pure deterministic computation of a student's cached attendance & balance summary
+// for one calendar from the two separate ledgers (check-ins + balance grants).
+export function computeStudentCalendarSummary(
+  identity: StudentCalendarSummaryIdentity,
+  checkIns: readonly ClassCheckIn[],
+  grants: readonly ClassBalanceGrant[],
+  settings: Partial<ClassCalendarSettings> = {},
+  todayYmd: string = toUtcYmd(),
+): StudentCalendarAttendanceSummary {
+  const lowBalanceThreshold =
+    typeof settings.lowBalanceWarningThreshold === 'number' &&
+    settings.lowBalanceWarningThreshold >= 0
+      ? Math.floor(settings.lowBalanceWarningThreshold)
+      : DEFAULT_LOW_BALANCE_WARNING_THRESHOLD;
+  const monthlyExpiryWarningDays =
+    typeof settings.monthlyExpiryWarningDays === 'number' &&
+    settings.monthlyExpiryWarningDays >= 0
+      ? Math.floor(settings.monthlyExpiryWarningDays)
+      : DEFAULT_MONTHLY_EXPIRY_WARNING_DAYS;
+
+  const activeCheckIns = checkIns
+    .filter((ci) => ci.status === ClassCheckInStatus.CheckedIn)
+    .slice()
+    .sort((a, b) => (a.classStartMs || 0) - (b.classStartMs || 0));
+
+  const activeGrants = grants
+    .filter((g) => g.status === ClassGrantStatus.Active)
+    .slice()
+    .sort((a, b) => (a.grantedAt || '').localeCompare(b.grantedAt || ''));
+
+  const activeMonthlyGrants = activeGrants.filter(
+    (g) => g.grantType === ClassGrantType.MonthlyPass && g.validFrom && g.validUntil,
+  );
+  const activeCreditGrants = activeGrants.filter(
+    (g) => g.grantType === ClassGrantType.ClassCredits,
+  );
+
+  // Attendance counts & date bounds
+  const thisMonthPrefix = todayYmd.slice(0, 7); // YYYY-MM
+  const thirtyDaysAgoMs = Date.parse(`${todayYmd}T00:00:00Z`) - 30 * 24 * 60 * 60 * 1000;
+
+  let classesAttendedThisMonth = 0;
+  let classesAttendedLast30Days = 0;
+  let monthlyPassCoveredClasses = 0;
+  let classesUsedFromCredits = 0;
+
+  for (const ci of activeCheckIns) {
+    const classDate = ci.classDate || (ci.classStartTime ? ci.classStartTime.slice(0, 10) : '');
+    if (classDate && classDate.startsWith(thisMonthPrefix)) {
+      classesAttendedThisMonth++;
+    }
+    const ciDateMs = classDate ? Date.parse(`${classDate}T00:00:00Z`) : ci.classStartMs;
+    if (Number.isFinite(ciDateMs) && ciDateMs >= thirtyDaysAgoMs) {
+      classesAttendedLast30Days++;
+    }
+    if (isDateCoveredByMonthlyPass(classDate, activeMonthlyGrants)) {
+      monthlyPassCoveredClasses++;
+    } else {
+      classesUsedFromCredits++;
+    }
+  }
+
+  const firstCi = activeCheckIns[0] ?? null;
+  const lastCi = activeCheckIns.length > 0 ? activeCheckIns[activeCheckIns.length - 1] : null;
+
+  // Per-class credits balance
+  const totalClassesGranted = activeCreditGrants.reduce(
+    (sum, g) => sum + (Number.isFinite(g.classesGranted) ? g.classesGranted : 0),
+    0,
+  );
+  const remainingClassCredits = totalClassesGranted - classesUsedFromCredits;
+
+  // Monthly pass window: prefer a pass covering today (or starting in future), else latest past pass
+  const currentOrUpcomingMonthly = activeMonthlyGrants
+    .filter((g) => g.validUntil >= todayYmd)
+    .sort((a, b) => b.validUntil.localeCompare(a.validUntil));
+  const latestMonthly =
+    currentOrUpcomingMonthly[0] ??
+    activeMonthlyGrants.slice().sort((a, b) => b.validUntil.localeCompare(a.validUntil))[0] ??
+    null;
+
+  const activeMonthlyPassFrom = latestMonthly?.validFrom ?? '';
+  const activeMonthlyPassUntil = latestMonthly?.validUntil ?? '';
+  const hasCurrentlyActiveMonthlyPass = Boolean(
+    latestMonthly && latestMonthly.validFrom <= todayYmd && latestMonthly.validUntil >= todayYmd,
+  );
+  const hasUpcomingMonthlyPass = Boolean(
+    latestMonthly && latestMonthly.validFrom > todayYmd && latestMonthly.validUntil >= todayYmd,
+  );
+  const hasAnyMonthlyGrants = activeMonthlyGrants.length > 0;
+  const hasAnyCreditGrants = activeCreditGrants.length > 0;
+
+  // Payment model reflects what active grants exist for this student on this calendar
+  let activePaymentModel = ClassPaymentModel.None;
+  if (hasAnyMonthlyGrants && hasAnyCreditGrants) {
+    activePaymentModel = ClassPaymentModel.Both;
+  } else if (hasAnyMonthlyGrants) {
+    activePaymentModel = ClassPaymentModel.Monthly;
+  } else if (hasAnyCreditGrants) {
+    activePaymentModel = ClassPaymentModel.PerClass;
+  }
+
+  // Balance status: active monthly pass takes precedence when covering today/upcoming;
+  // otherwise evaluate per-class credits (or expired monthly pass if no credits).
+  let balanceStatus = ClassBalanceStatus.Untracked;
+  if (hasCurrentlyActiveMonthlyPass || hasUpcomingMonthlyPass) {
+    const daysLeft = diffYmdDays(todayYmd, activeMonthlyPassUntil);
+    balanceStatus =
+      daysLeft <= monthlyExpiryWarningDays
+        ? ClassBalanceStatus.MonthlyExpiringSoon
+        : ClassBalanceStatus.MonthlyActive;
+  } else if (hasAnyCreditGrants) {
+    if (remainingClassCredits < 0) {
+      balanceStatus = ClassBalanceStatus.CreditsOwed;
+    } else if (remainingClassCredits === 0) {
+      balanceStatus = ClassBalanceStatus.CreditsEmpty;
+    } else if (remainingClassCredits <= lowBalanceThreshold) {
+      balanceStatus = ClassBalanceStatus.CreditsLow;
+    } else {
+      balanceStatus = ClassBalanceStatus.CreditsHealthy;
+    }
+  } else if (hasAnyMonthlyGrants) {
+    balanceStatus = ClassBalanceStatus.MonthlyExpired;
+  } else {
+    balanceStatus = ClassBalanceStatus.Untracked;
+  }
+
+  const lastGrant = activeGrants.length > 0 ? activeGrants[activeGrants.length - 1] : null;
+
+  return {
+    ...initStudentCalendarAttendanceSummary(),
+    docId: buildStudentCalendarSummaryDocId(
+      identity.ownerType,
+      identity.ownerId,
+      identity.memberDocId,
+    ),
+    ownerType: identity.ownerType,
+    ownerId: identity.ownerId,
+    ownerDocId: identity.ownerDocId,
+    ownerName: identity.ownerName,
+    calendarId: identity.calendarId,
+    memberDocId: identity.memberDocId,
+    memberId: identity.memberId,
+    memberName: identity.memberName,
+    memberEmail: identity.memberEmail,
+    totalClassesAttended: activeCheckIns.length,
+    classesAttendedThisMonth,
+    classesAttendedLast30Days,
+    firstAttendedDate: firstCi?.classDate || '',
+    lastAttendedDate: lastCi?.classDate || '',
+    lastAttendedAt: lastCi?.checkedInAt || lastCi?.classStartTime || '',
+    lastAttendedClassSummary: lastCi?.classSummary || '',
+    activePaymentModel,
+    totalClassesGranted,
+    classesUsedFromCredits,
+    remainingClassCredits,
+    monthlyPassCoveredClasses,
+    activeMonthlyPassFrom,
+    activeMonthlyPassUntil,
+    balanceStatus,
+    lowBalanceThreshold,
+    monthlyExpiryWarningDays,
+    totalActiveGrants: activeGrants.length,
+    lastGrantAt: lastGrant?.grantedAt || '',
+    lastUpdated: new Date().toISOString(),
+  };
+}
+
+// Returns true when a balance summary warrants a visual warning to student & instructor.
+export function isBalanceNeedsAttention(status: ClassBalanceStatus): boolean {
+  return (
+    status === ClassBalanceStatus.CreditsLow ||
+    status === ClassBalanceStatus.CreditsEmpty ||
+    status === ClassBalanceStatus.CreditsOwed ||
+    status === ClassBalanceStatus.MonthlyExpiringSoon ||
+    status === ClassBalanceStatus.MonthlyExpired
+  );
+}
+
+// Check-in opens 1 hour before a class starts; retrospective check-in for past classes is allowed.
+export const MAX_EARLY_CHECKIN_MS = 60 * 60 * 1000;
+
+export function isTooEarlyForCheckIn(
+  classStartMs: number,
+  nowMs: number = Date.now(),
+): boolean {
+  if (!Number.isFinite(classStartMs) || classStartMs <= 0) return false;
+  return classStartMs - nowMs > MAX_EARLY_CHECKIN_MS;
+}
+
+// Computes the inclusive YYYY-MM-DD end date for an N-month time-based pass starting on `startYmd`.
+// Examples:
+//   - ('2026-12-01', 1)  -> '2026-12-31'
+//   - ('2026-12-01', 3)  -> '2027-02-28'
+//   - ('2026-01-15', 1)  -> '2026-02-14'
+//   - ('2026-01-31', 1)  -> '2026-02-28'
+export function addMonthsToYmdInclusive(startYmd: string, months: number): string {
+  if (!isValidYmdDate(startYmd) || !Number.isFinite(months) || months < 1) {
+    return startYmd;
+  }
+  const [y, m, d] = startYmd.split('-').map(Number);
+  const wholeMonths = Math.max(1, Math.round(months));
+  const totalMonths = m - 1 + wholeMonths;
+  const targetYear = y + Math.floor(totalMonths / 12);
+  const targetMonthIndex = totalMonths % 12;
+  const daysInTargetMonth = new Date(
+    Date.UTC(targetYear, targetMonthIndex + 1, 0),
+  ).getUTCDate();
+  if (d > daysInTargetMonth) {
+    return toUtcYmd(Date.UTC(targetYear, targetMonthIndex, daysInTargetMonth));
+  }
+  return toUtcYmd(Date.UTC(targetYear, targetMonthIndex, d - 1));
+}
+

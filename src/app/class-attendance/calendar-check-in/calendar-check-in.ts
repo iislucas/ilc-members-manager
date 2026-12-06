@@ -38,6 +38,7 @@ import { FeatureFlagsService } from '../../feature-flags.service';
 import { DataManagerService } from '../../data-manager.service';
 import { FindInstructorsService } from '../../find-instructors.service';
 import {
+  BalanceBadgeTone,
   CalendarOwnerMetadata,
   ClassAttendanceService,
 } from '../class-attendance.service';
@@ -61,6 +62,7 @@ import {
   ClassCheckInMethod,
   ClassIndexEntry,
   ClassTimeProximity,
+  isTooEarlyForCheckIn,
   rankCalendarClassesByTime,
   RankedClassProposal,
 } from '../../../../functions/src/data-model/class-attendance';
@@ -92,6 +94,8 @@ export class CalendarCheckInComponent implements OnDestroy {
   protected readonly ClassCalendarOwnerType = ClassCalendarOwnerType;
   protected readonly ClassTimeProximity = ClassTimeProximity;
   protected readonly ClassCheckInMethod = ClassCheckInMethod;
+  protected readonly BalanceBadgeTone = BalanceBadgeTone;
+  protected readonly isTooEarlyForCheckIn = isTooEarlyForCheckIn;
 
   protected readonly user = this.firebaseState.user;
   protected readonly isSignedIn = computed(() => Boolean(this.user()));
@@ -118,6 +122,24 @@ export class CalendarCheckInComponent implements OnDestroy {
     const meta = this.ownerMeta();
     if (!meta) return false;
     return this.attendanceService.isFavorite(meta.ownerType, meta.ownerId);
+  });
+
+  protected readonly myCalendarSummary = computed(() => {
+    const meta = this.ownerMeta();
+    if (!meta || !this.isSignedIn()) return null;
+    const key = buildFavoriteKey(meta.ownerType, meta.ownerId);
+    return this.attendanceService.mySummaryByOwnerKey().get(key) ?? null;
+  });
+
+  protected readonly myLedgerPath = computed(() => {
+    const meta = this.ownerMeta();
+    const docId = this.user()?.member.docId;
+    if (!meta || !docId) return null;
+    return this.attendanceService.studentAttendancePath(
+      meta.ownerType,
+      meta.ownerId,
+      docId,
+    );
   });
 
   protected readonly canManageAttendance = computed(() => {
@@ -199,9 +221,9 @@ export class CalendarCheckInComponent implements OnDestroy {
     this.classesError.set(null);
     try {
       const items = await this.attendanceService.loadLiveCalendarClasses(meta, {
-        lookbackHours: 12,
+        lookbackHours: 7 * 24,
         lookaheadDays: 14,
-        maxResults: 30,
+        maxResults: 40,
       });
       this.classes.set(items);
     } catch (err) {

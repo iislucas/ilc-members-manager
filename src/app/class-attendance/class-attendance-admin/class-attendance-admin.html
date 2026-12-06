@@ -85,32 +85,55 @@
       </div>
     }
 
-    @if (owner.calendarId) {
-      <div class="pill-tabs no-print" role="tablist" aria-label="Attendance Management Tabs">
-        <button
-          type="button"
-          role="tab"
-          class="pill-tab"
-          [class.active]="activeTab() === AttendanceAdminTab.QrCodes"
-          [attr.aria-selected]="activeTab() === AttendanceAdminTab.QrCodes"
-          (click)="setActiveTab(AttendanceAdminTab.QrCodes)"
-        >
-          QR Codes
-        </button>
-        <button
-          type="button"
-          role="tab"
-          class="pill-tab"
-          [class.active]="activeTab() === AttendanceAdminTab.Roster"
-          [attr.aria-selected]="activeTab() === AttendanceAdminTab.Roster"
-          (click)="setActiveTab(AttendanceAdminTab.Roster)"
-        >
-          Attendance Roster
-        </button>
-      </div>
+    <div class="pill-tabs no-print" role="tablist" aria-label="Attendance Management Tabs">
+      <button
+        type="button"
+        role="tab"
+        class="pill-tab"
+        [class.active]="activeTab() === AttendanceAdminTab.QrCodes"
+        [attr.aria-selected]="activeTab() === AttendanceAdminTab.QrCodes"
+        (click)="setActiveTab(AttendanceAdminTab.QrCodes)"
+      >
+        QR Codes
+      </button>
+      <button
+        type="button"
+        role="tab"
+        class="pill-tab"
+        [class.active]="activeTab() === AttendanceAdminTab.Roster"
+        [attr.aria-selected]="activeTab() === AttendanceAdminTab.Roster"
+        (click)="setActiveTab(AttendanceAdminTab.Roster)"
+      >
+        Attendance Roster
+      </button>
+      <button
+        type="button"
+        role="tab"
+        class="pill-tab"
+        [class.active]="activeTab() === AttendanceAdminTab.Students"
+        [attr.aria-selected]="activeTab() === AttendanceAdminTab.Students"
+        (click)="setActiveTab(AttendanceAdminTab.Students)"
+      >
+        Students &amp; Balances
+        @if (balanceStats().needsAttention > 0) {
+          <span class="tab-alert-dot">{{ balanceStats().needsAttention }}</span>
+        }
+      </button>
+      <button
+        type="button"
+        role="tab"
+        class="pill-tab"
+        [class.active]="activeTab() === AttendanceAdminTab.Settings"
+        [attr.aria-selected]="activeTab() === AttendanceAdminTab.Settings"
+        (click)="setActiveTab(AttendanceAdminTab.Settings)"
+      >
+        Balance Settings
+      </button>
+    </div>
 
-      @switch (activeTab()) {
-        @case (AttendanceAdminTab.QrCodes) {
+    @switch (activeTab()) {
+      @case (AttendanceAdminTab.QrCodes) {
+        @if (owner.calendarId) {
           <section class="qr-poster-section">
             <div class="qr-poster-card card">
               <div class="poster-copy">
@@ -218,184 +241,655 @@
               </div>
             }
           </section>
+        } @else {
+          <div class="note-box">
+            <p>
+              Configure a Google Class Calendar ID to generate Check-In QR codes. You can still manage student balances and defaults in the other tabs.
+            </p>
+          </div>
         }
+      }
 
-        @case (AttendanceAdminTab.Roster) {
-          <div class="stats-strip">
-            <div class="stat-pill">
-              <span class="stat-num">{{ rosterStats().totalCheckIns }}</span>
-              <span class="stat-label">Check-Ins</span>
-            </div>
-            <div class="stat-pill">
-              <span class="stat-num">{{ rosterStats().uniqueStudents }}</span>
-              <span class="stat-label">Unique Students</span>
-            </div>
-            <div class="stat-pill">
-              <span class="stat-num">{{ rosterStats().uniqueClasses }}</span>
-              <span class="stat-label">Classes</span>
-            </div>
+      @case (AttendanceAdminTab.Roster) {
+        <div class="stats-strip">
+          <div class="stat-pill">
+            <span class="stat-num">{{ rosterStats().totalCheckIns }}</span>
+            <span class="stat-label">Check-Ins</span>
+          </div>
+          <div class="stat-pill">
+            <span class="stat-num">{{ rosterStats().uniqueStudents }}</span>
+            <span class="stat-label">Unique Students</span>
+          </div>
+          <div class="stat-pill">
+            <span class="stat-num">{{ rosterStats().uniqueClasses }}</span>
+            <span class="stat-label">Classes</span>
+          </div>
+        </div>
+
+        <div class="roster-filters">
+          <div class="filter-field class-filter">
+            <label for="roster-class-select">Class</label>
+            <select
+              id="roster-class-select"
+              [ngModel]="selectedEventId()"
+              (ngModelChange)="selectEventFilter($event)"
+            >
+              <option value="">All classes</option>
+              @for (opt of classOptions(); track opt.calendarEventId) {
+                <option [value]="opt.calendarEventId">
+                  {{ opt.startTime | date: 'MMM d, shortTime' }} — {{ opt.summary }}
+                </option>
+              }
+            </select>
           </div>
 
-          <div class="roster-filters">
-            <div class="filter-field class-filter">
-              <label for="roster-class-select">Class</label>
-              <select
-                id="roster-class-select"
-                [ngModel]="selectedEventId()"
-                (ngModelChange)="selectEventFilter($event)"
-              >
-                <option value="">All classes</option>
-                @for (opt of classOptions(); track opt.calendarEventId) {
-                  <option [value]="opt.calendarEventId">
-                    {{ opt.startTime | date: 'MMM d, shortTime' }} — {{ opt.summary }}
-                  </option>
-                }
-              </select>
-            </div>
-
-            <div class="filter-field">
-              <label for="roster-from">From</label>
-              <input
-                type="date"
-                id="roster-from"
-                [ngModel]="fromDate()"
-                (ngModelChange)="fromDate.set($event)"
-              />
-            </div>
-
-            <div class="filter-field">
-              <label for="roster-to">To</label>
-              <input
-                type="date"
-                id="roster-to"
-                [ngModel]="toDate()"
-                (ngModelChange)="toDate.set($event)"
-              />
-            </div>
-
-            <div class="filter-field search-filter">
-              <label for="roster-search">Student</label>
-              <input
-                type="text"
-                id="roster-search"
-                placeholder="Search name, ID, or email..."
-                [ngModel]="searchQuery()"
-                (ngModelChange)="searchQuery.set($event)"
-              />
-            </div>
-
-            <div class="roster-toolbar-btns">
-              <button type="button" (click)="loadData()">
-                <app-icon name="refresh" width="16px" height="16px"></app-icon>
-                <span>Refresh</span>
-              </button>
-              <button
-                type="button"
-                [disabled]="filteredCheckIns().length === 0"
-                (click)="exportCsv()"
-              >
-                <app-icon name="download" width="16px" height="16px"></app-icon>
-                <span>Export CSV</span>
-              </button>
-            </div>
+          <div class="filter-field">
+            <label for="roster-from">From</label>
+            <input
+              type="date"
+              id="roster-from"
+              [ngModel]="fromDate()"
+              (ngModelChange)="fromDate.set($event)"
+            />
           </div>
 
-          <section class="manual-checkin-panel">
-            <h3>Manual Student Check-In</h3>
-            @if (!selectedEventId()) {
-              <p class="note">
-                Select a specific class above to manually check in a student who forgot their phone.
-              </p>
-            } @else {
-              <div class="manual-checkin-row">
-                <div class="manual-member-picker">
-                  <app-autocomplete
-                    [searchableSet]="selectableMembersSet"
-                    [displayFns]="memberDisplayFns"
-                    [inputBoxIsChip]="false"
-                    placeholder="Search student by name, member ID, or email..."
-                    (itemSelected)="manualMember.set($event)"
-                  ></app-autocomplete>
-                </div>
-                @if (manualSubmitting()) {
-                  <app-spinner>Recording...</app-spinner>
-                } @else {
-                  <button
-                    type="button"
-                    class="primary-button"
-                    [disabled]="!manualMember()"
-                    (click)="recordManualCheckIn()"
-                  >
-                    <app-icon name="how_to_reg" width="16px" height="16px"></app-icon>
-                    <span>Record Check-In</span>
-                  </button>
-                }
-              </div>
-            }
-          </section>
+          <div class="filter-field">
+            <label for="roster-to">To</label>
+            <input
+              type="date"
+              id="roster-to"
+              [ngModel]="toDate()"
+              (ngModelChange)="toDate.set($event)"
+            />
+          </div>
 
-          @if (checkInsLoading()) {
-            <app-spinner>Loading attendance roster...</app-spinner>
-          } @else if (checkInsError(); as err) {
-            <div class="error-container">
-              <span class="error-message">{{ err }}</span>
-            </div>
-          } @else if (filteredCheckIns().length === 0) {
-            <div class="note-box">
-              <p>No check-ins recorded for the selected filters yet.</p>
-            </div>
+          <div class="filter-field search-filter">
+            <label for="roster-search">Student</label>
+            <input
+              type="text"
+              id="roster-search"
+              placeholder="Search name, ID, or email..."
+              [ngModel]="searchQuery()"
+              (ngModelChange)="searchQuery.set($event)"
+            />
+          </div>
+
+          <div class="roster-toolbar-btns">
+            <button type="button" (click)="loadData()">
+              <app-icon name="refresh" width="16px" height="16px"></app-icon>
+              <span>Refresh</span>
+            </button>
+            <button
+              type="button"
+              [disabled]="filteredCheckIns().length === 0"
+              (click)="exportCsv()"
+            >
+              <app-icon name="download" width="16px" height="16px"></app-icon>
+              <span>Export CSV</span>
+            </button>
+          </div>
+        </div>
+
+        <section class="manual-checkin-panel">
+          <h3>Manual Student Check-In</h3>
+          @if (!selectedEventId()) {
+            <p class="note">
+              Select a specific class above to manually check in a student who forgot their phone.
+            </p>
+          } @else if (selectedClassTooEarly()) {
+            <p class="note">
+              Check-in opens 1 hour before this class starts. You can check students in once within 1 hour of start time, or retrospectively afterward.
+            </p>
           } @else {
-            <div class="roster-list">
-              @for (ci of filteredCheckIns(); track ci.docId) {
-                <div class="roster-row">
-                  <div class="roster-student">
-                    <div class="roster-student-top">
-                      <strong>{{ ci.memberName }}</strong>
-                      @if (ci.memberId) {
-                        <span class="identifier-chip">{{ ci.memberId }}</span>
-                      }
-                      <span class="tag-chip">{{ methodLabel(ci.method) }}</span>
-                    </div>
-                    <div class="note">
-                      {{ ci.classSummary }} · {{ ci.classStartTime | date: 'EEE, MMM d · shortTime' }}
-                      · Checked in {{ ci.checkedInAt | date: 'shortTime' }}
-                    </div>
-                  </div>
-
-                  <div class="roster-row-actions">
-                    @if (confirmCancelDocId() === ci.docId) {
-                      <div class="inline-confirm-box">
-                        <span>Remove?</span>
-                        <button
-                          type="button"
-                          class="confirm-danger-btn"
-                          (click)="cancelCheckIn(ci)"
-                        >
-                          Confirm Remove
-                        </button>
-                        <button
-                          type="button"
-                          class="subtle-button"
-                          (click)="confirmCancelDocId.set(null)"
-                        >
-                          Keep
-                        </button>
-                      </div>
-                    } @else {
-                      <button
-                        type="button"
-                        class="delete-button"
-                        (click)="confirmCancelDocId.set(ci.docId)"
-                      >
-                        Remove
-                      </button>
-                    }
-                  </div>
-                </div>
+            <div class="manual-checkin-row">
+              <div class="manual-member-picker">
+                <app-autocomplete
+                  [searchableSet]="selectableMembersSet"
+                  [displayFns]="memberDisplayFns"
+                  [inputBoxIsChip]="false"
+                  placeholder="Search student by name, member ID, or email..."
+                  (itemSelected)="manualMember.set($event)"
+                ></app-autocomplete>
+              </div>
+              @if (manualSubmitting()) {
+                <app-spinner>Recording...</app-spinner>
+              } @else {
+                <button
+                  type="button"
+                  class="primary-button"
+                  [disabled]="!manualMember()"
+                  (click)="recordManualCheckIn()"
+                >
+                  <app-icon name="how_to_reg" width="16px" height="16px"></app-icon>
+                  <span>Record Check-In</span>
+                </button>
               }
             </div>
           }
+        </section>
+
+        @if (checkInsLoading()) {
+          <app-spinner>Loading attendance roster...</app-spinner>
+        } @else if (checkInsError(); as err) {
+          <div class="error-container">
+            <span class="error-message">{{ err }}</span>
+          </div>
+        } @else if (filteredCheckIns().length === 0) {
+          <div class="note-box">
+            <p>No check-ins recorded for the selected filters yet.</p>
+          </div>
+        } @else {
+          <div class="roster-list">
+            @for (ci of filteredCheckIns(); track ci.docId) {
+              @let studentSummary = summaryByMemberDocId().get(ci.memberDocId);
+              <div class="roster-row">
+                <div class="roster-student">
+                  <div class="roster-student-top">
+                    <a
+                      class="student-ledger-link"
+                      [href]="attendanceService.studentAttendancePath(owner.ownerType, owner.ownerId, ci.memberDocId)"
+                    >
+                      {{ ci.memberName }}
+                    </a>
+                    @if (ci.memberId) {
+                      <span class="identifier-chip">{{ ci.memberId }}</span>
+                    }
+                    <span class="tag-chip">{{ methodLabel(ci.method) }}</span>
+                    @if (studentSummary) {
+                      <a
+                        class="balance-badge"
+                        [class.tone-ok]="attendanceService.balanceStatusTone(studentSummary.balanceStatus) === BalanceBadgeTone.Healthy"
+                        [class.tone-warn]="attendanceService.balanceStatusTone(studentSummary.balanceStatus) === BalanceBadgeTone.Warning"
+                        [class.tone-danger]="attendanceService.balanceStatusTone(studentSummary.balanceStatus) === BalanceBadgeTone.Danger"
+                        [class.tone-neutral]="attendanceService.balanceStatusTone(studentSummary.balanceStatus) === BalanceBadgeTone.Neutral"
+                        [href]="attendanceService.studentAttendancePath(owner.ownerType, owner.ownerId, ci.memberDocId)"
+                      >
+                        {{ attendanceService.balanceStatusLabel(studentSummary) }}
+                      </a>
+                    }
+                  </div>
+                  <div class="note">
+                    {{ ci.classSummary }} · {{ ci.classStartTime | date: 'EEE, MMM d · shortTime' }}
+                    · Checked in {{ ci.checkedInAt | date: 'shortTime' }}
+                  </div>
+                </div>
+
+                <div class="roster-row-actions">
+                  @if (confirmCancelDocId() === ci.docId) {
+                    <div class="inline-confirm-box">
+                      <span>Remove?</span>
+                      <button
+                        type="button"
+                        class="confirm-danger-btn"
+                        (click)="cancelCheckIn(ci)"
+                      >
+                        Confirm Remove
+                      </button>
+                      <button
+                        type="button"
+                        class="subtle-button"
+                        (click)="confirmCancelDocId.set(null)"
+                      >
+                        Keep
+                      </button>
+                    </div>
+                  } @else {
+                    <button
+                      type="button"
+                      class="delete-button"
+                      (click)="confirmCancelDocId.set(ci.docId)"
+                    >
+                      Remove
+                    </button>
+                  }
+                </div>
+              </div>
+            }
+          </div>
         }
+      }
+
+      @case (AttendanceAdminTab.Students) {
+        <div class="stats-strip">
+          <div class="stat-pill">
+            <span class="stat-num">{{ balanceStats().totalStudents }}</span>
+            <span class="stat-label">Students Tracked</span>
+          </div>
+          <div class="stat-pill" [class.stat-warn]="balanceStats().lowOrExpiring > 0">
+            <span class="stat-num">{{ balanceStats().lowOrExpiring }}</span>
+            <span class="stat-label">Low / Expiring</span>
+          </div>
+          <div class="stat-pill" [class.stat-danger]="balanceStats().emptyOrOwed > 0">
+            <span class="stat-num">{{ balanceStats().emptyOrOwed }}</span>
+            <span class="stat-label">Empty / Owed / Expired</span>
+          </div>
+          <div class="stat-pill">
+            <span class="stat-num">{{ balanceStats().monthlyActive }}</span>
+            <span class="stat-label">Active Monthly Passes</span>
+          </div>
+        </div>
+
+        <div class="students-toolbar">
+          <div class="filter-chips" role="group" aria-label="Filter students by balance status">
+            <button
+              type="button"
+              class="filter-chip"
+              [class.active]="studentFilter() === StudentBalanceFilter.All"
+              (click)="studentFilter.set(StudentBalanceFilter.All)"
+            >
+              All ({{ balanceStats().totalStudents }})
+            </button>
+            <button
+              type="button"
+              class="filter-chip"
+              [class.active]="studentFilter() === StudentBalanceFilter.NeedsAttention"
+              (click)="studentFilter.set(StudentBalanceFilter.NeedsAttention)"
+            >
+              Needs Attention ({{ balanceStats().needsAttention }})
+            </button>
+            <button
+              type="button"
+              class="filter-chip"
+              [class.active]="studentFilter() === StudentBalanceFilter.Monthly"
+              (click)="studentFilter.set(StudentBalanceFilter.Monthly)"
+            >
+              Monthly Pass
+            </button>
+            <button
+              type="button"
+              class="filter-chip"
+              [class.active]="studentFilter() === StudentBalanceFilter.PerClass"
+              (click)="studentFilter.set(StudentBalanceFilter.PerClass)"
+            >
+              Per-Class Credits
+            </button>
+          </div>
+
+          <div class="students-toolbar-right">
+            <input
+              type="text"
+              class="student-search-input"
+              placeholder="Search student name, ID, or email..."
+              [ngModel]="studentSearch()"
+              (ngModelChange)="studentSearch.set($event)"
+            />
+            <button
+              type="button"
+              class="primary-button"
+              (click)="showGrantForm() ? showGrantForm.set(false) : openGrantForStudent()"
+            >
+              <app-icon [name]="showGrantForm() ? 'close' : 'add'" width="16px" height="16px"></app-icon>
+              <span>{{ showGrantForm() ? 'Cancel Grant' : 'Grant Classes / Pass' }}</span>
+            </button>
+          </div>
+        </div>
+
+        @if (showGrantForm()) {
+          <section class="card grant-form-card">
+            <h3>Grant Class Credits or Monthly Pass</h3>
+            <p class="note">
+              Each grant is stored separately from class attendance. The student's cached summary document updates immediately and is visible to both you and the student.
+            </p>
+
+            <div class="grant-field">
+              <label>Student</label>
+              @if (grantTargetSummary(); as target) {
+                <div class="selected-student-chip">
+                  <strong>{{ target.memberName }}</strong>
+                  @if (target.memberId) {
+                    <span class="identifier-chip">{{ target.memberId }}</span>
+                  }
+                  <button
+                    type="button"
+                    class="subtle-button"
+                    (click)="grantTargetSummary.set(null)"
+                  >
+                    Change
+                  </button>
+                </div>
+              } @else {
+                <app-autocomplete
+                  [searchableSet]="selectableMembersSet"
+                  [displayFns]="memberDisplayFns"
+                  [inputBoxIsChip]="false"
+                  placeholder="Search student by name, member ID, or email..."
+                  (itemSelected)="grantMember.set($event)"
+                ></app-autocomplete>
+              }
+            </div>
+
+            <div class="grant-type-toggle">
+              <button
+                type="button"
+                class="filter-chip"
+                [class.active]="grantType() === ClassGrantType.ClassCredits"
+                (click)="grantType.set(ClassGrantType.ClassCredits)"
+              >
+                Class Credits (Per-Class)
+              </button>
+              <button
+                type="button"
+                class="filter-chip"
+                [class.active]="grantType() === ClassGrantType.MonthlyPass"
+                (click)="grantType.set(ClassGrantType.MonthlyPass)"
+              >
+                Monthly Pass (Unlimited Dates)
+              </button>
+            </div>
+
+            @if (grantType() === ClassGrantType.ClassCredits) {
+              <div class="grant-field">
+                <label for="admin-grant-credits">Number of classes</label>
+                <div class="preset-row">
+                  @for (preset of quickCreditPresets(); track preset) {
+                    <button
+                      type="button"
+                      class="subtle-button"
+                      (click)="grantCredits.set(preset)"
+                    >
+                      +{{ preset }}
+                    </button>
+                  }
+                  <input
+                    id="admin-grant-credits"
+                    type="number"
+                    class="compact-number-input"
+                    [ngModel]="grantCredits()"
+                    (ngModelChange)="grantCredits.set($event)"
+                  />
+                </div>
+                <span class="note">
+                  Enter a positive number to add classes (or a negative number for a manual adjustment).
+                </span>
+              </div>
+            } @else {
+              <div class="grant-field">
+                <label>Start date</label>
+                <div class="preset-row">
+                  <button type="button" class="subtle-button" (click)="setStartDatePreset('first_of_month')">
+                    1st of This Month
+                  </button>
+                  <button type="button" class="subtle-button" (click)="setStartDatePreset('today')">
+                    Today
+                  </button>
+                  <button type="button" class="subtle-button" (click)="setStartDatePreset('first_of_next_month')">
+                    1st of Next Month
+                  </button>
+                </div>
+              </div>
+              <div class="grant-field">
+                <label for="admin-grant-months">Duration (months)</label>
+                <div class="preset-row">
+                  @for (m of quickMonthPresets; track m) {
+                    <button
+                      type="button"
+                      class="subtle-button"
+                      (click)="setGrantMonths(m)"
+                    >
+                      {{ m }} {{ m === 1 ? 'Month' : 'Months' }}
+                    </button>
+                  }
+                  <input
+                    id="admin-grant-months"
+                    type="number"
+                    min="1"
+                    max="36"
+                    step="1"
+                    class="compact-number-input"
+                    [ngModel]="grantMonths()"
+                    (ngModelChange)="setGrantMonths($event)"
+                  />
+                </div>
+              </div>
+              <div class="grant-field">
+                <label>Validity dates</label>
+                <div class="date-range-inputs">
+                  <label>
+                    <span>Start Date</span>
+                    <input
+                      type="date"
+                      [ngModel]="grantValidFrom()"
+                      (ngModelChange)="onGrantStartDateChange($event)"
+                    />
+                  </label>
+                  <label>
+                    <span>Until (inclusive)</span>
+                    <input
+                      type="date"
+                      [ngModel]="grantValidUntil()"
+                      (ngModelChange)="grantValidUntil.set($event)"
+                    />
+                  </label>
+                </div>
+              </div>
+            }
+
+            <div class="grant-field">
+              <label for="admin-grant-notes">Notes (optional)</label>
+              <input
+                id="admin-grant-notes"
+                type="text"
+                placeholder="e.g., Paid cash for 10-class card / December monthly pass"
+                [ngModel]="grantNotes()"
+                (ngModelChange)="grantNotes.set($event)"
+              />
+            </div>
+
+            <div class="grant-submit-row">
+              @if (grantSubmitting()) {
+                <app-spinner>Saving grant...</app-spinner>
+              } @else {
+                <button
+                  type="button"
+                  class="primary-button"
+                  [disabled]="(!grantTargetSummary() && !grantMember()) || (grantType() === ClassGrantType.ClassCredits && !grantCredits())"
+                  (click)="submitGrant()"
+                >
+                  <app-icon name="check" width="16px" height="16px"></app-icon>
+                  <span>Save Grant</span>
+                </button>
+                <button
+                  type="button"
+                  class="subtle-button"
+                  (click)="showGrantForm.set(false)"
+                >
+                  Cancel
+                </button>
+              }
+            </div>
+          </section>
+        }
+
+        @if (summariesLoading()) {
+          <app-spinner>Loading student balances...</app-spinner>
+        } @else if (summariesError(); as err) {
+          <div class="error-container">
+            <span class="error-message">{{ err }}</span>
+          </div>
+        } @else if (filteredSummaries().length === 0) {
+          <div class="note-box">
+            <p>
+              @if (summaries().length === 0) {
+                No student attendance or balance summaries recorded yet. Summaries are created automatically when students check in or receive a class grant.
+              } @else {
+                No students match the current filter.
+              }
+            </p>
+          </div>
+        } @else {
+          <div class="roster-list">
+            @for (s of filteredSummaries(); track s.docId) {
+              <div class="roster-row student-summary-row">
+                <div class="roster-student">
+                  <div class="roster-student-top">
+                    <a
+                      class="student-ledger-link"
+                      [href]="attendanceService.studentAttendancePath(owner.ownerType, owner.ownerId, s.memberDocId)"
+                    >
+                      {{ s.memberName }}
+                    </a>
+                    @if (s.memberId) {
+                      <span class="identifier-chip">{{ s.memberId }}</span>
+                    }
+                    <span
+                      class="balance-badge"
+                      [class.tone-ok]="attendanceService.balanceStatusTone(s.balanceStatus) === BalanceBadgeTone.Healthy"
+                      [class.tone-warn]="attendanceService.balanceStatusTone(s.balanceStatus) === BalanceBadgeTone.Warning"
+                      [class.tone-danger]="attendanceService.balanceStatusTone(s.balanceStatus) === BalanceBadgeTone.Danger"
+                      [class.tone-neutral]="attendanceService.balanceStatusTone(s.balanceStatus) === BalanceBadgeTone.Neutral"
+                    >
+                      {{ attendanceService.balanceStatusLabel(s) }}
+                    </span>
+                  </div>
+                  <div class="note">
+                    {{ s.totalClassesAttended }} attended
+                    @if (s.totalClassesGranted > 0) {
+                      · {{ s.totalClassesGranted }} credits granted ({{ s.classesUsedFromCredits }} used)
+                    }
+                    @if (s.activeMonthlyPassUntil) {
+                      · Pass through {{ s.activeMonthlyPassUntil }}
+                    }
+                    @if (s.lastAttendedDate) {
+                      · Last class: {{ s.lastAttendedDate }}
+                    }
+                  </div>
+                </div>
+
+                <div class="roster-row-actions student-row-actions">
+                  <button
+                    type="button"
+                    class="subtle-button"
+                    (click)="openGrantForStudent(s)"
+                  >
+                    <app-icon name="add" width="16px" height="16px"></app-icon>
+                    <span>Grant</span>
+                  </button>
+                  <a
+                    class="subtle-button"
+                    [href]="attendanceService.studentAttendancePath(owner.ownerType, owner.ownerId, s.memberDocId)"
+                  >
+                    <span>View Ledger</span>
+                  </a>
+                </div>
+              </div>
+            }
+          </div>
+        }
+      }
+
+      @case (AttendanceAdminTab.Settings) {
+        <section class="card settings-card">
+          <h3>Class Balance &amp; Payment Defaults</h3>
+          <p class="note">
+            Configure sensible defaults for how balances and running-low warnings are calculated for
+            <strong>{{ owner.ownerName }}</strong>. Updating these settings immediately updates cached student balance statuses.
+          </p>
+
+          <div class="settings-grid">
+            <div class="grant-field">
+              <label for="settings-payment-model">Default Payment Model</label>
+              <select
+                id="settings-payment-model"
+                [ngModel]="settingsPaymentModel()"
+                (ngModelChange)="settingsPaymentModel.set($event)"
+              >
+                <option [value]="ClassPaymentModel.Both">
+                  Both Per-Class Credits &amp; Monthly Passes
+                </option>
+                <option [value]="ClassPaymentModel.PerClass">
+                  Per-Class Credits (class packs / drop-ins)
+                </option>
+                <option [value]="ClassPaymentModel.Monthly">
+                  Monthly Pass (unlimited classes during validity dates)
+                </option>
+              </select>
+              <span class="note">
+                Even if a default is selected, you can always grant either type to an individual student.
+              </span>
+            </div>
+
+            <div class="grant-field">
+              <label for="settings-pack-size">Default Class Pack Size</label>
+              <input
+                id="settings-pack-size"
+                type="number"
+                min="1"
+                [ngModel]="settingsDefaultPackSize()"
+                (ngModelChange)="settingsDefaultPackSize.set($event)"
+              />
+              <span class="note">
+                Pre-filled default when granting per-class credits (e.g., 10 classes).
+              </span>
+            </div>
+
+            <div class="grant-field">
+              <label for="settings-low-threshold">Low Balance Warning Threshold (classes)</label>
+              <input
+                id="settings-low-threshold"
+                type="number"
+                min="0"
+                [ngModel]="settingsLowBalanceThreshold()"
+                (ngModelChange)="settingsLowBalanceThreshold.set($event)"
+              />
+              <span class="note">
+                Warn both student and instructor when remaining credits are at or below this number (default: 2).
+              </span>
+            </div>
+
+            <div class="grant-field">
+              <label for="settings-monthly-warning">Monthly Pass Expiry Warning (days)</label>
+              <input
+                id="settings-monthly-warning"
+                type="number"
+                min="0"
+                [ngModel]="settingsMonthlyWarningDays()"
+                (ngModelChange)="settingsMonthlyWarningDays.set($event)"
+              />
+              <span class="note">
+                Warn when an active monthly pass expires within this many days (default: 7).
+              </span>
+            </div>
+          </div>
+
+          <label class="checkbox-row">
+            <input
+              type="checkbox"
+              [ngModel]="settingsAllowEmptyCheckIn()"
+              (ngModelChange)="settingsAllowEmptyCheckIn.set($event)"
+            />
+            <span>
+              <strong>Allow student self check-in when balance is empty</strong> — if enabled, students can still check in and their balance will show classes owed (negative balance) until topped up.
+            </span>
+          </label>
+
+          <div class="grant-submit-row">
+            @if (settingsSaving()) {
+              <app-spinner>Saving defaults...</app-spinner>
+            } @else {
+              <button type="button" class="primary-button" (click)="saveCalendarSettings()">
+                <app-icon name="check" width="16px" height="16px"></app-icon>
+                <span>Save Defaults</span>
+              </button>
+            }
+          </div>
+        </section>
+
+        <section class="card settings-card">
+          <h3>Summary Sync Maintenance</h3>
+          <p class="note">
+            Student attendance summary documents are kept in sync automatically on every check-in, cancellation, grant, and revocation. Use this button if you ever want to backfill or force-recompute all summaries for historical check-ins.
+          </p>
+          <div class="grant-submit-row">
+            @if (recomputingSummaries()) {
+              <app-spinner>Recalculating summaries...</app-spinner>
+            } @else {
+              <button type="button" (click)="recomputeAllSummaries()">
+                <app-icon name="sync" width="16px" height="16px"></app-icon>
+                <span>Recalculate All Student Summaries</span>
+              </button>
+            }
+          </div>
+        </section>
       }
     }
   }

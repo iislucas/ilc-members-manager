@@ -241,7 +241,15 @@ lazyAll(
 lazyAll(
   () =>
     require('./class-attendance/class-attendance-actions') as typeof import('./class-attendance/class-attendance-actions'),
-  ['checkInToClass', 'cancelClassCheckIn', 'manualCheckInStudent'],
+  [
+    'checkInToClass',
+    'cancelClassCheckIn',
+    'manualCheckInStudent',
+    'grantClassBalance',
+    'revokeClassBalanceGrant',
+    'updateClassCalendarSettings',
+    'recomputeCalendarAttendanceSummaries',
+  ],
 );
 
 lazyAll(

@@ -31,6 +31,7 @@ import { FeatureFlagsService } from '../../feature-flags.service';
 import { DataManagerService } from '../../data-manager.service';
 import { FindInstructorsService } from '../../find-instructors.service';
 import {
+  BalanceBadgeTone,
   CalendarOwnerMetadata,
   ClassAttendanceService,
 } from '../class-attendance.service';
@@ -42,19 +43,38 @@ import { SearchableSet } from '../../searchable-set';
 import { Member } from '../../../../functions/src/data-model/members';
 import { extractGoogleCalendarId } from '../../../../functions/src/calendar.types';
 import {
+  addMonthsToYmdInclusive,
+  ClassBalanceStatus,
   ClassCalendarOwnerType,
+  ClassCalendarSettings,
   ClassCheckIn,
   ClassCheckInMethod,
   ClassCheckInStatus,
+  ClassGrantType,
   ClassIndexEntry,
+  ClassPaymentModel,
   ClassTimeProximity,
+  initClassCalendarSettings,
+  isBalanceNeedsAttention,
+  isTooEarlyForCheckIn,
   rankCalendarClassesByTime,
   RankedClassProposal,
+  StudentCalendarAttendanceSummary,
+  toUtcYmd,
 } from '../../../../functions/src/data-model/class-attendance';
 
 export enum AttendanceAdminTab {
   QrCodes = 'qr',
   Roster = 'roster',
+  Students = 'students',
+  Settings = 'settings',
+}
+
+export enum StudentBalanceFilter {
+  All = 'all',
+  NeedsAttention = 'attention',
+  Monthly = 'monthly',
+  PerClass = 'per_class',
 }
 
 const METHOD_LABELS: Record<ClassCheckInMethod, string> = {
@@ -94,9 +114,16 @@ export class ClassAttendanceAdminComponent {
 
   protected readonly Views = Views;
   protected readonly AttendanceAdminTab = AttendanceAdminTab;
+  protected readonly StudentBalanceFilter = StudentBalanceFilter;
   protected readonly ClassCalendarOwnerType = ClassCalendarOwnerType;
   protected readonly ClassTimeProximity = ClassTimeProximity;
   protected readonly ClassCheckInStatus = ClassCheckInStatus;
+  protected readonly ClassBalanceStatus = ClassBalanceStatus;
+  protected readonly ClassGrantType = ClassGrantType;
+  protected readonly ClassPaymentModel = ClassPaymentModel;
+  protected readonly BalanceBadgeTone = BalanceBadgeTone;
+  protected readonly quickMonthPresets = [1, 2, 3, 6, 12];
+  protected readonly isTooEarlyForCheckIn = isTooEarlyForCheckIn;
 
   protected readonly user = this.firebaseState.user;
 
@@ -178,9 +205,10 @@ export class ClassAttendanceAdminComponent {
   protected readonly activeTab = computed<AttendanceAdminTab>(() => {
     const view = this.routeView();
     const urlTab = this.routingService.signals[view].urlParams.tab();
-    return urlTab === AttendanceAdminTab.Roster
-      ? AttendanceAdminTab.Roster
-      : AttendanceAdminTab.QrCodes;
+    if (urlTab === AttendanceAdminTab.Roster) return AttendanceAdminTab.Roster;
+    if (urlTab === AttendanceAdminTab.Students) return AttendanceAdminTab.Students;
+    if (urlTab === AttendanceAdminTab.Settings) return AttendanceAdminTab.Settings;
+    return AttendanceAdminTab.QrCodes;
   });
 
   protected readonly selectedEventId = signal('');
@@ -195,6 +223,43 @@ export class ClassAttendanceAdminComponent {
   protected readonly checkIns = signal<ClassCheckIn[]>([]);
   protected readonly checkInsLoading = signal(false);
   protected readonly checkInsError = signal<string | null>(null);
+
+  // Per-student cached attendance & balance summaries + calendar defaults.
+  protected readonly summaries = signal<StudentCalendarAttendanceSummary[]>([]);
+  protected readonly summariesLoading = signal(false);
+  protected readonly summariesError = signal<string | null>(null);
+  protected readonly studentSearch = signal('');
+  protected readonly studentFilter = signal<StudentBalanceFilter>(
+    StudentBalanceFilter.All,
+  );
+
+  // Inline Grant Classes / Monthly Pass form state.
+  protected readonly showGrantForm = signal(false);
+  protected readonly grantMember = signal<Member | null>(null);
+  protected readonly grantTargetSummary = signal<StudentCalendarAttendanceSummary | null>(null);
+  protected readonly grantType = signal<ClassGrantType>(ClassGrantType.ClassCredits);
+  protected readonly grantCredits = signal<number>(10);
+  protected readonly grantMonths = signal<number>(1);
+  protected readonly grantValidFrom = signal<string>(this.firstDayOfCurrentMonth());
+  protected readonly grantValidUntil = signal<string>(
+    addMonthsToYmdInclusive(this.firstDayOfCurrentMonth(), 1),
+  );
+  protected readonly grantNotes = signal('');
+  protected readonly grantSubmitting = signal(false);
+
+  // Calendar payment & warning defaults form state.
+  protected readonly calendarSettings = signal<ClassCalendarSettings>(
+    initClassCalendarSettings(),
+  );
+  protected readonly settingsPaymentModel = signal<ClassPaymentModel>(
+    ClassPaymentModel.Both,
+  );
+  protected readonly settingsDefaultPackSize = signal<number>(10);
+  protected readonly settingsLowBalanceThreshold = signal<number>(2);
+  protected readonly settingsMonthlyWarningDays = signal<number>(7);
+  protected readonly settingsAllowEmptyCheckIn = signal<boolean>(true);
+  protected readonly settingsSaving = signal(false);
+  protected readonly recomputingSummaries = signal(false);
 
   // Selected class for class-specific QR display on the QR Codes tab.
   protected readonly activeQrClass = signal<ClassIndexEntry | null>(null);
@@ -324,6 +389,90 @@ export class ClassAttendanceAdminComponent {
     };
   });
 
+  protected readonly summaryByMemberDocId = computed(() => {
+    const map = new Map<string, StudentCalendarAttendanceSummary>();
+    for (const s of this.summaries()) {
+      map.set(s.memberDocId, s);
+    }
+    return map;
+  });
+
+  protected readonly balanceStats = computed(() => {
+    const list = this.summaries();
+    let needsAttention = 0;
+    let lowOrExpiring = 0;
+    let emptyOrOwed = 0;
+    let monthlyActive = 0;
+    for (const s of list) {
+      if (isBalanceNeedsAttention(s.balanceStatus)) needsAttention += 1;
+      if (
+        s.balanceStatus === ClassBalanceStatus.CreditsLow ||
+        s.balanceStatus === ClassBalanceStatus.MonthlyExpiringSoon
+      ) {
+        lowOrExpiring += 1;
+      }
+      if (
+        s.balanceStatus === ClassBalanceStatus.CreditsEmpty ||
+        s.balanceStatus === ClassBalanceStatus.CreditsOwed ||
+        s.balanceStatus === ClassBalanceStatus.MonthlyExpired
+      ) {
+        emptyOrOwed += 1;
+      }
+      if (
+        s.balanceStatus === ClassBalanceStatus.MonthlyActive ||
+        s.balanceStatus === ClassBalanceStatus.MonthlyExpiringSoon
+      ) {
+        monthlyActive += 1;
+      }
+    }
+    return {
+      totalStudents: list.length,
+      needsAttention,
+      lowOrExpiring,
+      emptyOrOwed,
+      monthlyActive,
+    };
+  });
+
+  protected readonly filteredSummaries = computed(() => {
+    const filter = this.studentFilter();
+    const q = this.studentSearch().trim().toLowerCase();
+    return this.summaries().filter((s) => {
+      if (filter === StudentBalanceFilter.NeedsAttention && !isBalanceNeedsAttention(s.balanceStatus)) {
+        return false;
+      }
+      if (
+        filter === StudentBalanceFilter.Monthly &&
+        s.balanceStatus !== ClassBalanceStatus.MonthlyActive &&
+        s.balanceStatus !== ClassBalanceStatus.MonthlyExpiringSoon &&
+        s.balanceStatus !== ClassBalanceStatus.MonthlyExpired
+      ) {
+        return false;
+      }
+      if (
+        filter === StudentBalanceFilter.PerClass &&
+        s.totalClassesGranted <= 0 &&
+        s.remainingClassCredits === 0 &&
+        s.balanceStatus !== ClassBalanceStatus.CreditsLow &&
+        s.balanceStatus !== ClassBalanceStatus.CreditsEmpty &&
+        s.balanceStatus !== ClassBalanceStatus.CreditsOwed &&
+        s.balanceStatus !== ClassBalanceStatus.CreditsHealthy
+      ) {
+        return false;
+      }
+      if (q) {
+        const hay = `${s.memberName} ${s.memberId} ${s.memberEmail}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  });
+
+  protected readonly quickCreditPresets = computed(() => {
+    const def = this.calendarSettings().defaultClassPackSize || 10;
+    return Array.from(new Set([1, 5, 10, def])).sort((a, b) => a - b);
+  });
+
   constructor() {
     // Sync URL eventId filter when landing directly on a class roster link.
     effect(() => {
@@ -334,7 +483,7 @@ export class ClassAttendanceAdminComponent {
       }
     });
 
-    // Populate selectable members for manual check-in.
+    // Populate selectable members for manual check-in and balance grants.
     effect(() => {
       const byDocId = new Map<string, Member>();
       for (const m of this.dataService.members.entries()) {
@@ -346,12 +495,12 @@ export class ClassAttendanceAdminComponent {
       this.selectableMembersSet.setEntries([...byDocId.values()]);
     });
 
-    // Load calendar classes and check-ins whenever owner metadata resolves.
+    // Load calendar classes, check-ins, summaries, and settings whenever owner resolves.
     effect(() => {
       const meta = this.ownerMeta();
       const allowed = this.canManage();
       if (!meta) return;
-      this.titleLoaded.emit(`${meta.ownerName} – Attendance & QR`);
+      this.titleLoaded.emit(`${meta.ownerName} – Attendance & Balances`);
       if (!allowed) return;
       untracked(() => {
         this.loadData(meta);
@@ -374,7 +523,12 @@ export class ClassAttendanceAdminComponent {
     const meta = metaArg ?? this.ownerMeta();
     if (!meta) return;
 
-    await Promise.all([this.loadClasses(meta), this.loadCheckIns(meta)]);
+    await Promise.all([
+      this.loadClasses(meta),
+      this.loadCheckIns(meta),
+      this.loadSummaries(meta),
+      this.loadSettings(meta),
+    ]);
   }
 
   private async loadClasses(meta: CalendarOwnerMetadata): Promise<void> {
@@ -420,9 +574,210 @@ export class ClassAttendanceAdminComponent {
     }
   }
 
+  private async loadSummaries(meta: CalendarOwnerMetadata): Promise<void> {
+    this.summariesLoading.set(true);
+    this.summariesError.set(null);
+    try {
+      const rows = await this.attendanceService.loadOwnerAttendanceSummaries(
+        meta.ownerType,
+        meta.ownerDocId,
+      );
+      this.summaries.set(rows);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not load student balance summaries.';
+      this.summariesError.set(msg);
+    } finally {
+      this.summariesLoading.set(false);
+    }
+  }
+
+  private async loadSettings(meta: CalendarOwnerMetadata): Promise<void> {
+    try {
+      const s = await this.attendanceService.loadCalendarSettings(
+        meta.ownerType,
+        meta.ownerId,
+        meta.ownerDocId,
+        meta.ownerName,
+      );
+      this.calendarSettings.set(s);
+      this.settingsPaymentModel.set(s.defaultPaymentModel);
+      this.settingsDefaultPackSize.set(s.defaultClassPackSize);
+      this.settingsLowBalanceThreshold.set(s.lowBalanceWarningThreshold);
+      this.settingsMonthlyWarningDays.set(s.monthlyExpiryWarningDays);
+      this.settingsAllowEmptyCheckIn.set(s.allowCheckInWhenBalanceEmpty);
+      if (s.defaultPaymentModel === ClassPaymentModel.Monthly) {
+        this.grantType.set(ClassGrantType.MonthlyPass);
+      } else {
+        this.grantCredits.set(s.defaultClassPackSize || 10);
+      }
+    } catch {
+      // Non-fatal; sensible defaults remain in place.
+    }
+  }
+
   protected openClassRoster(entry: ClassIndexEntry): void {
     this.selectEventFilter(entry.calendarEventId);
     this.setActiveTab(AttendanceAdminTab.Roster);
+  }
+
+  protected openGrantForStudent(summary?: StudentCalendarAttendanceSummary): void {
+    this.errorMessage.set(null);
+    this.statusMessage.set(null);
+    if (summary) {
+      this.grantTargetSummary.set(summary);
+      this.grantMember.set(null);
+    } else {
+      this.grantTargetSummary.set(null);
+    }
+    const def = this.calendarSettings();
+    if (def.defaultPaymentModel === ClassPaymentModel.Monthly) {
+      this.grantType.set(ClassGrantType.MonthlyPass);
+    } else {
+      this.grantType.set(ClassGrantType.ClassCredits);
+      this.grantCredits.set(def.defaultClassPackSize || 10);
+    }
+    this.grantNotes.set('');
+    this.showGrantForm.set(true);
+  }
+
+  protected readonly selectedClassTooEarly = computed(() => {
+    const eventId = this.selectedEventId().trim();
+    if (!eventId) return false;
+    const opt = this.classOptions().find((c) => c.calendarEventId === eventId);
+    return opt ? isTooEarlyForCheckIn(opt.startMs) : false;
+  });
+
+  protected setGrantMonths(rawMonths: number | string): void {
+    const parsed = Math.max(1, Math.min(36, Math.round(Number(rawMonths) || 1)));
+    this.grantMonths.set(parsed);
+    const start = this.grantValidFrom();
+    if (start) {
+      this.grantValidUntil.set(addMonthsToYmdInclusive(start, parsed));
+    }
+  }
+
+  protected onGrantStartDateChange(ymd: string): void {
+    this.grantValidFrom.set(ymd);
+    if (ymd) {
+      this.grantValidUntil.set(addMonthsToYmdInclusive(ymd, this.grantMonths()));
+    }
+  }
+
+  protected setStartDatePreset(
+    preset: 'first_of_month' | 'today' | 'first_of_next_month',
+  ): void {
+    const now = new Date();
+    let startYmd: string;
+    if (preset === 'first_of_month') {
+      startYmd = this.firstDayOfMonth(now.getUTCFullYear(), now.getUTCMonth());
+    } else if (preset === 'first_of_next_month') {
+      const next = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
+      startYmd = this.firstDayOfMonth(next.getUTCFullYear(), next.getUTCMonth());
+    } else {
+      startYmd = toUtcYmd(Date.now());
+    }
+    this.onGrantStartDateChange(startYmd);
+  }
+
+  protected async submitGrant(): Promise<void> {
+    const meta = this.ownerMeta();
+    const targetDocId =
+      this.grantTargetSummary()?.memberDocId || this.grantMember()?.docId || '';
+    const targetName =
+      this.grantTargetSummary()?.memberName || this.grantMember()?.name || 'student';
+    if (!meta || !targetDocId) return;
+
+    this.grantSubmitting.set(true);
+    this.errorMessage.set(null);
+    this.statusMessage.set(null);
+    try {
+      const isMonthly = this.grantType() === ClassGrantType.MonthlyPass;
+      await this.attendanceService.grantClassBalance({
+        ownerType: meta.ownerType,
+        ownerId: meta.ownerId,
+        memberDocId: targetDocId,
+        grantType: this.grantType(),
+        classesGranted: isMonthly ? 0 : Number(this.grantCredits()),
+        validFrom: isMonthly ? this.grantValidFrom() : '',
+        validUntil: isMonthly ? this.grantValidUntil() : '',
+        notes: this.grantNotes().trim(),
+      });
+      this.statusMessage.set(
+        isMonthly
+          ? `Granted monthly pass (${this.grantValidFrom()} – ${this.grantValidUntil()}) to ${targetName}.`
+          : `Granted ${this.grantCredits()} class credits to ${targetName}.`,
+      );
+      this.showGrantForm.set(false);
+      this.grantMember.set(null);
+      this.grantTargetSummary.set(null);
+      this.grantNotes.set('');
+      await this.loadSummaries(meta);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to grant balance.';
+      this.errorMessage.set(msg);
+    } finally {
+      this.grantSubmitting.set(false);
+    }
+  }
+
+  protected async saveCalendarSettings(): Promise<void> {
+    const meta = this.ownerMeta();
+    if (!meta) return;
+
+    this.settingsSaving.set(true);
+    this.errorMessage.set(null);
+    this.statusMessage.set(null);
+    try {
+      const res = await this.attendanceService.updateCalendarSettings({
+        ownerType: meta.ownerType,
+        ownerId: meta.ownerId,
+        defaultPaymentModel: this.settingsPaymentModel(),
+        defaultClassPackSize: Math.max(1, Math.round(Number(this.settingsDefaultPackSize()) || 10)),
+        lowBalanceWarningThreshold: Math.max(
+          0,
+          Math.round(Number(this.settingsLowBalanceThreshold()) || 0),
+        ),
+        monthlyExpiryWarningDays: Math.max(
+          0,
+          Math.round(Number(this.settingsMonthlyWarningDays()) || 0),
+        ),
+        allowCheckInWhenBalanceEmpty: this.settingsAllowEmptyCheckIn(),
+      });
+      this.calendarSettings.set(res.settings);
+      this.statusMessage.set(
+        'Saved calendar balance defaults and updated student summary statuses.',
+      );
+      await this.loadSummaries(meta);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to save balance settings.';
+      this.errorMessage.set(msg);
+    } finally {
+      this.settingsSaving.set(false);
+    }
+  }
+
+  protected async recomputeAllSummaries(): Promise<void> {
+    const meta = this.ownerMeta();
+    if (!meta) return;
+
+    this.recomputingSummaries.set(true);
+    this.errorMessage.set(null);
+    this.statusMessage.set(null);
+    try {
+      const res = await this.attendanceService.recomputeCalendarSummaries({
+        ownerType: meta.ownerType,
+        ownerId: meta.ownerId,
+      });
+      this.statusMessage.set(
+        `Recalculated ${res.summariesUpdated} student attendance summaries from check-ins and grants.`,
+      );
+      await this.loadSummaries(meta);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to recalculate summaries.';
+      this.errorMessage.set(msg);
+    } finally {
+      this.recomputingSummaries.set(false);
+    }
   }
 
   protected async syncIndexNow(): Promise<void> {
@@ -477,7 +832,7 @@ export class ClassAttendanceAdminComponent {
           ? `${member.name} was already checked in to "${classOpt.summary}".`
           : `Checked in ${member.name} to "${classOpt.summary}".`,
       );
-      await this.loadCheckIns(meta);
+      await Promise.all([this.loadCheckIns(meta), this.loadSummaries(meta)]);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Manual check-in failed.';
       this.errorMessage.set(msg);
@@ -495,7 +850,7 @@ export class ClassAttendanceAdminComponent {
       await this.attendanceService.cancelCheckIn(ci.docId);
       this.statusMessage.set(`Removed check-in for ${ci.memberName}.`);
       if (meta) {
-        await this.loadCheckIns(meta);
+        await Promise.all([this.loadCheckIns(meta), this.loadSummaries(meta)]);
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to remove check-in.';
@@ -553,5 +908,23 @@ export class ClassAttendanceAdminComponent {
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
+  }
+
+  private firstDayOfCurrentMonth(): string {
+    const now = new Date();
+    return this.firstDayOfMonth(now.getUTCFullYear(), now.getUTCMonth());
+  }
+
+  private lastDayOfCurrentMonth(): string {
+    const now = new Date();
+    return this.lastDayOfMonth(now.getUTCFullYear(), now.getUTCMonth());
+  }
+
+  private firstDayOfMonth(year: number, monthIndex: number): string {
+    return toUtcYmd(Date.UTC(year, monthIndex, 1));
+  }
+
+  private lastDayOfMonth(year: number, monthIndex: number): string {
+    return toUtcYmd(Date.UTC(year, monthIndex + 1, 0));
   }
 }

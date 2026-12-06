@@ -89,6 +89,7 @@ import { ClassCheckInComponent } from './class-attendance/class-check-in/class-c
 import { CalendarCheckInComponent } from './class-attendance/calendar-check-in/calendar-check-in';
 import { ClassSpecificCheckInComponent } from './class-attendance/class-specific-check-in/class-specific-check-in';
 import { ClassAttendanceAdminComponent } from './class-attendance/class-attendance-admin/class-attendance-admin';
+import { StudentCalendarAttendanceComponent } from './class-attendance/student-calendar-attendance/student-calendar-attendance';
 import { ClassCalendarOwnerType } from '../../functions/src/data-model/class-attendance';
 import { AnalyticsService } from './analytics.service';
 import { environment } from '../environments/environment';
@@ -210,6 +211,7 @@ const VIEWS_WITH_OWN_PASSWORD_SETUP: ReadonlySet<Views> = new Set([
     CalendarCheckInComponent,
     ClassSpecificCheckInComponent,
     ClassAttendanceAdminComponent,
+    StudentCalendarAttendanceComponent,
   ],
   templateUrl: './app.html',
   styleUrl: './app.scss',

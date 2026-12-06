@@ -144,6 +144,22 @@
             }
           </div>
         </div>
+      } @else if (isTooEarly()) {
+        <div class="note-box" role="status">
+          <div class="banner-header">
+            <app-icon name="schedule" width="22px" height="22px"></app-icon>
+            <div>
+              <h3>Check-in isn't open yet</h3>
+              <p>
+                Check-in opens 1 hour before class starts
+                @if (checkInOpensAt(); as opensAt) {
+                  (at <strong>{{ opensAt | date: 'EEE, MMM d · shortTime' }}</strong>)
+                }
+                . You can also check in retrospectively after the class begins.
+              </p>
+            </div>
+          </div>
+        </div>
       } @else {
         <div class="checkin-cta-block">
           @if (submitting()) {

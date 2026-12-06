@@ -600,4 +600,31 @@ describe('NavigationTreeService', () => {
       'Registration: Jane Smith',
     ]);
   });
+
+  it('places SchoolStudentAttendance under school attendance for managers and under My Attendance for students', () => {
+    // Admin / manager sees Schools -> Paris ILC -> Attendance & Balances
+    goTo(Views.SchoolStudentAttendance, {
+      schoolId: 'PARIS',
+      memberDocId: 'mem-1',
+    });
+    expect(ancestorLabels()).toEqual([
+      'Train',
+      'Schools',
+      'Paris ILC',
+      'Attendance & Balances',
+    ]);
+    expect(navTree.parent()?.url).toContain('/schools/PARIS/attendance');
+    expect(navTree.parent()?.url).toContain('tab=students');
+
+    // Regular student viewing their own ledger sees Train -> My Attendance
+    user.set({
+      isAdmin: false,
+      schoolsManaged: [],
+      memberProfiles: [],
+      member: { docId: 'mem-1', memberId: 'M1', name: 'Student' },
+    } as unknown as Partial<UserDetails>);
+    expect(ancestorLabels()).toEqual(['Train', 'My Attendance']);
+    expect(navTree.parent()?.url).toContain('/check-in');
+    expect(navTree.parent()?.url).toContain('tab=history');
+  });
 });
