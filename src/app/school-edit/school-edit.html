@@ -55,7 +55,7 @@
 
     <form (submit)="saveSchool($event)">
       <div class="form-section">
-        @if ((userIsAdmin() || userIsSchoolManager()) || publicListingHref()) {
+        @if ((userIsAdmin() || userIsSchoolManager()) || publicListingHref() || classCalendarHref()) {
           <div class="school-links">
             @if (userIsAdmin() || userIsSchoolManager()) {
               <a class="subtle-button" href="/school/{{ s.schoolId }}/members">
@@ -75,6 +75,36 @@
             @if (publicListingHref(); as href) {
               <a class="subtle-button" [href]="href" target="_blank" rel="noopener noreferrer">
                 <app-icon name="link" /> View Public Listing
+              </a>
+            }
+            @if (classCalendarHref(); as href) {
+              <a class="subtle-button" [href]="href">
+                <app-icon name="calendar_today" /> Class Calendar
+              </a>
+            }
+            @if (classCheckInHref(); as href) {
+              <a class="subtle-button" [href]="href">
+                <app-icon name="how_to_reg" /> Class Check-In
+              </a>
+            }
+            @if (checkInSettingsHref(); as href) {
+              <a class="subtle-button" [href]="href">
+                <app-icon name="settings" /> Check-In Settings
+              </a>
+            }
+            @if (checkInQrHref(); as href) {
+              <a class="subtle-button" [href]="href">
+                <app-icon name="qr_code_2" /> Check-In QR Codes
+              </a>
+            }
+            @if (attendanceRosterHref(); as href) {
+              <a class="subtle-button" [href]="href">
+                <app-icon name="history" /> Attendance Roster
+              </a>
+            }
+            @if (studentBalancesHref(); as href) {
+              <a class="subtle-button" [href]="href">
+                <app-icon name="group" /> Student Balances
               </a>
             }
           </div>
@@ -178,10 +208,13 @@
           />
           <span class="note">
             Google Calendar ID or public Google Calendar link for the school's class schedule
-            @if (s.schoolId && s.schoolClassGoogleCalendarId) {
-              · <a class="inline-link-button" [href]="'/calendar/school/' + s.schoolId">View Class Calendar</a>
-              @if (featureFlags.classCheckInEnabled()) {
-                · <a class="inline-link-button" [href]="'/schools/' + s.schoolId + '/attendance'">Manage Attendance &amp; QR Codes</a>
+            @if (classCalendarHref(); as calHref) {
+              · <a class="inline-link-button" [href]="calHref">View Class Calendar</a>
+              @if (checkInSettingsHref(); as settingsHref) {
+                · <a class="inline-link-button" [href]="settingsHref">Check-In Settings</a>
+              }
+              @if (checkInQrHref(); as qrHref) {
+                · <a class="inline-link-button" [href]="qrHref">Manage Attendance &amp; QR Codes</a>
               }
             }
           </span>

@@ -117,4 +117,23 @@ describe('feature-flags', () => {
     expect(getFeatureRolloutBadge(FeatureRolloutStage.Public)).toBeNull();
     expect(getFeatureRolloutBadge(FeatureRolloutStage.Off)).toBeNull();
   });
+
+  it('auto-enables ClassCheckIn (and only ClassCheckIn) when hasLinkedClassCalendar is true unless stage is Off', () => {
+    const fishfoodDoc = {
+      flags: {
+        [FeatureKey.ClassCheckIn]: { stage: FeatureRolloutStage.Fishfood },
+        [FeatureKey.SupportChat]: { stage: FeatureRolloutStage.Fishfood },
+      },
+    };
+    const linkedCtx = makeCtx({ isSignedIn: true, hasLinkedClassCalendar: true });
+
+    expect(isFeatureEnabled(FeatureKey.ClassCheckIn, fishfoodDoc, linkedCtx)).toBe(true);
+    expect(isFeatureEnabled(FeatureKey.SupportChat, fishfoodDoc, linkedCtx)).toBe(false);
+
+    // Off remains a strict kill switch even with a linked class calendar
+    const offDoc = {
+      flags: { [FeatureKey.ClassCheckIn]: { stage: FeatureRolloutStage.Off } },
+    };
+    expect(isFeatureEnabled(FeatureKey.ClassCheckIn, offDoc, linkedCtx)).toBe(false);
+  });
 });

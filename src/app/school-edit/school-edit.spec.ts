@@ -435,6 +435,32 @@ describe('SchoolEditComponent', () => {
       expect(fixture.nativeElement.textContent).not.toContain('Renew License');
     });
 
+    it('DOM: renders Class Calendar, Check-In Settings, and attendance subpage links when a calendar is linked', async () => {
+      dataManagerServiceMock.schools!.setEntries([
+        {
+          ...mockSchool,
+          schoolClassGoogleCalendarId: 'school-s001@group.calendar.google.com',
+        },
+      ]);
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      const links: HTMLAnchorElement[] = Array.from(
+        fixture.nativeElement.querySelectorAll('.school-links a.subtle-button'),
+      );
+      const hrefByText = (label: string) =>
+        links.find((a) => a.textContent?.includes(label))?.getAttribute('href');
+
+      expect(hrefByText('Students')).toBe('/school/S001/members');
+      expect(hrefByText('View Public Listing')).toContain('/school-profile/S001');
+      expect(hrefByText('Class Calendar')).toBe('/calendar/school/S001');
+      expect(hrefByText('Class Check-In')).toBe('/check-in/school/S001');
+      expect(hrefByText('Check-In Settings')).toBe('/schools/S001/attendance?tab=settings');
+      expect(hrefByText('Check-In QR Codes')).toBe('/schools/S001/attendance?tab=qr');
+      expect(hrefByText('Attendance Roster')).toBe('/schools/S001/attendance?tab=roster');
+      expect(hrefByText('Student Balances')).toBe('/schools/S001/attendance?tab=students');
+    });
+
     it('licenseStatusText reflects valid and expired licenses', () => {
       component.todayIsoString.set('2026-06-01');
       dataManagerServiceMock.schools!.setEntries([

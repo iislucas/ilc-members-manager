@@ -2,9 +2,11 @@
 
 This document describes the architecture, data model, QR code flows, standalone PWA installation, and security rules for **Class Check-In & Attendance Tracking**.
 
-## Rollout Stage (Fishfood)
+## Rollout Stage (Fishfood + Linked-Calendar Auto-Enable)
 
-The feature is gated by `FeatureKey.ClassCheckIn` (`classCheckIn`) in `/system/feature-flags`, defaulting to `FeatureRolloutStage.Fishfood` (admins + manually allowlisted testers in `/system/feature-flags/allowlists/{email}`). Both the Angular UI (`FeatureFlagsService.classCheckInEnabled()`) and all backend Cloud Functions (`assertClassCheckInEnabled()`) enforce the flag.
+The feature is gated by `FeatureKey.ClassCheckIn` (`classCheckIn`) in `/system/feature-flags`, defaulting to `FeatureRolloutStage.Fishfood` (admins + manually allowlisted testers in `/system/feature-flags/allowlists/{email}`). Whenever the rollout stage is not `Off`, Class Check-In is also **automatically enabled** for any signed-in member whose primary school, primary instructor, managed school, or own instructor profile has a linked Google Class Calendar (`schoolClassGoogleCalendarId` / `publicClassGoogleCalendarId`). Both the Angular UI (`FeatureFlagsService.classCheckInEnabled()`) and all backend Cloud Functions (`assertClassCheckInEnabled()`) enforce the exact same rules, with `FeatureRolloutStage.Off` preserved as a strict emergency kill switch.
+
+When a school has a linked Google Class Calendar, the School Edit page (`/schools/:schoolId/edit` and `/my-schools/:schoolId/edit`) surfaces quick links to **Class Calendar**, **Class Check-In**, **Check-In Settings**, **Check-In QR Codes**, **Attendance Roster**, and **Student Balances** alongside **Students** and **View Public Listing**.
 
 ## Routes & Flows
 

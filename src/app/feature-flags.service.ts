@@ -6,7 +6,15 @@
  * manual tester overrides).
  */
 
-import { computed, effect, inject, Injectable, OnDestroy, signal } from '@angular/core';
+import {
+  computed,
+  effect,
+  inject,
+  Injectable,
+  Injector,
+  OnDestroy,
+  signal,
+} from '@angular/core';
 import {
   arrayRemove,
   arrayUnion,
@@ -21,6 +29,9 @@ import {
   Unsubscribe,
 } from 'firebase/firestore';
 import { FirebaseStateService } from './firebase-state.service';
+import { DataManagerService } from './data-manager.service';
+import { FindInstructorsService } from './find-instructors.service';
+import { extractGoogleCalendarId } from '../../functions/src/calendar.types';
 import {
   FEATURE_FLAGS_ALLOWLISTS_SUBCOLLECTION,
   FEATURE_FLAGS_DOC_PATH,
@@ -32,7 +43,7 @@ import {
   FeatureRolloutStage,
   getFeatureRolloutBadge,
   getFeatureRolloutIcon,
-  isFeatureEnabledForStage,
+  isFeatureEnabledForKeyAndStage,
   normalizeAllowlistEmail,
   resolveFeatureStage,
 } from '../../functions/src/data-model/feature-flags';
@@ -46,6 +57,11 @@ import {
 })
 export class FeatureFlagsService implements OnDestroy {
   private firebaseState = inject(FirebaseStateService);
+  private injector = inject(Injector);
+  private dataManagerResolved = false;
+  private dataManagerRef: DataManagerService | null = null;
+  private findInstructorsResolved = false;
+  private findInstructorsRef: FindInstructorsService | null = null;
 
   readonly flagsDoc = signal<FeatureFlagsDoc | null>(null);
   readonly loaded = signal(false);
@@ -73,6 +89,30 @@ export class FeatureFlagsService implements OnDestroy {
       }
       this.startUserAllowlistListener(email);
     });
+  }
+
+  private get dataManager(): DataManagerService | null {
+    if (!this.dataManagerResolved) {
+      this.dataManagerResolved = true;
+      try {
+        this.dataManagerRef = this.injector.get(DataManagerService, null);
+      } catch {
+        this.dataManagerRef = null;
+      }
+    }
+    return this.dataManagerRef;
+  }
+
+  private get findInstructors(): FindInstructorsService | null {
+    if (!this.findInstructorsResolved) {
+      this.findInstructorsResolved = true;
+      try {
+        this.findInstructorsRef = this.injector.get(FindInstructorsService, null);
+      } catch {
+        this.findInstructorsRef = null;
+      }
+    }
+    return this.findInstructorsRef;
   }
 
   private get db(): Firestore | null {
@@ -170,6 +210,82 @@ export class FeatureFlagsService implements OnDestroy {
     };
   });
 
+  /**
+   * True when the signed-in user has a primary school, primary instructor,
+   * managed school, or own instructor profile with a linked Google Class
+   * Calendar. Evaluates reactively as schools and instructors load/sync.
+   */
+  readonly userHasLinkedClassCalendar = computed<boolean>(() => {
+    const user = this.firebaseState.user();
+    if (!user) return false;
+
+    const profiles =
+      user.memberProfiles && user.memberProfiles.length > 0
+        ? user.memberProfiles
+        : user.member
+          ? [user.member]
+          : [];
+
+    const primarySchoolDocIds = new Set<string>();
+    const primarySchoolIds = new Set<string>();
+    const primaryInstructorIds = new Set<string>();
+    const ownInstructorIds = new Set<string>();
+    const ownMemberDocIds = new Set<string>();
+    const managedSchoolIds = new Set<string>(
+      (user.schoolsManaged || []).map((id) => id.trim()).filter(Boolean),
+    );
+
+    for (const m of profiles) {
+      if (!m) continue;
+      if (extractGoogleCalendarId(m.publicClassGoogleCalendarId || '')) {
+        return true;
+      }
+      if (m.docId?.trim()) ownMemberDocIds.add(m.docId.trim());
+      if (m.instructorId?.trim()) ownInstructorIds.add(m.instructorId.trim());
+      if (m.primarySchoolDocId?.trim()) primarySchoolDocIds.add(m.primarySchoolDocId.trim());
+      if (m.primarySchoolId?.trim()) primarySchoolIds.add(m.primarySchoolId.trim());
+      if (m.primaryInstructorId?.trim()) primaryInstructorIds.add(m.primaryInstructorId.trim());
+    }
+
+    const dm = this.dataManager;
+    const schools = dm?.schools?.entries?.() ?? [];
+    for (const school of schools) {
+      if (!extractGoogleCalendarId(school.schoolClassGoogleCalendarId || '')) continue;
+      const docId = school.docId?.trim() || '';
+      const schoolId = school.schoolId?.trim() || '';
+      const ownerDocId = school.ownerMemberDocId?.trim() || '';
+      const ownerInstId = school.ownerInstructorId?.trim() || '';
+      const managerInstIds = Array.isArray(school.managerInstructorIds)
+        ? school.managerInstructorIds
+        : [];
+      if (
+        (docId && (primarySchoolDocIds.has(docId) || primarySchoolIds.has(docId) || managedSchoolIds.has(docId))) ||
+        (schoolId && (primarySchoolIds.has(schoolId) || managedSchoolIds.has(schoolId))) ||
+        (ownerDocId && ownMemberDocIds.has(ownerDocId)) ||
+        (ownerInstId && ownInstructorIds.has(ownerInstId)) ||
+        managerInstIds.some((id) => Boolean(id) && ownInstructorIds.has(id.trim()))
+      ) {
+        return true;
+      }
+    }
+
+    const instructors =
+      dm?.instructors?.entries?.() ?? this.findInstructors?.instructors?.entries?.() ?? [];
+    for (const inst of instructors) {
+      if (!extractGoogleCalendarId(inst.publicClassGoogleCalendarId || '')) continue;
+      const instId = inst.instructorId?.trim() || '';
+      const docId = inst.docId?.trim() || '';
+      if (
+        (instId && (primaryInstructorIds.has(instId) || ownInstructorIds.has(instId))) ||
+        (docId && (primaryInstructorIds.has(docId) || ownMemberDocIds.has(docId)))
+      ) {
+        return true;
+      }
+    }
+
+    return false;
+  });
+
   stageFor(key: FeatureKey): FeatureRolloutStage {
     return resolveFeatureStage(key, this.flagsDoc());
   }
@@ -179,8 +295,10 @@ export class FeatureFlagsService implements OnDestroy {
     const ctx: FeatureEvaluationContext = {
       ...cohorts,
       isAllowlisted: this.userAllowlistedFeatures().includes(key),
+      hasLinkedClassCalendar:
+        key === FeatureKey.ClassCheckIn ? this.userHasLinkedClassCalendar() : false,
     };
-    return isFeatureEnabledForStage(this.stageFor(key), ctx);
+    return isFeatureEnabledForKeyAndStage(key, this.stageFor(key), ctx);
   }
 
   rolloutBadgeFor(key: FeatureKey): { icon: FeatureRolloutIcon; label: string } | null {

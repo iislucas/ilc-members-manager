@@ -3,19 +3,34 @@ import { signal } from '@angular/core';
 import { describe, expect, it, beforeEach } from 'vitest';
 import { FeatureFlagsService } from './feature-flags.service';
 import { FirebaseStateService, UserDetails } from './firebase-state.service';
+import { DataManagerService } from './data-manager.service';
+import { SearchableSet } from './searchable-set';
 import { FeatureKey, FeatureRolloutStage } from '../../functions/src/data-model/feature-flags';
-import { initMember, MembershipType } from '../../functions/src/data-model/members';
+import {
+  initInstructor,
+  initMember,
+  InstructorPublicData,
+  MembershipType,
+} from '../../functions/src/data-model/members';
+import { initSchool, School } from '../../functions/src/data-model/schools';
 import { InstructorLicenseType } from '../../functions/src/data-model/curriculum';
 
 describe('FeatureFlagsService', () => {
   let service: FeatureFlagsService;
   let userSignal: ReturnType<typeof signal<UserDetails | null>>;
+  let schoolsSet: SearchableSet<'schoolId', School>;
+  let instructorsSet: SearchableSet<'instructorId', InstructorPublicData>;
 
   function makeUser(opts: {
     email?: string;
     isAdmin?: boolean;
     activeMember?: boolean;
     activeInstructor?: boolean;
+    primarySchoolId?: string;
+    primarySchoolDocId?: string;
+    primaryInstructorId?: string;
+    publicClassGoogleCalendarId?: string;
+    schoolsManaged?: string[];
   }): UserDetails {
     const m = initMember();
     m.docId = 'doc-1';
@@ -29,17 +44,29 @@ describe('FeatureFlagsService', () => {
       m.instructorLicenseType = InstructorLicenseType.Annual;
       m.instructorLicenseExpires = '2099-12-31';
     }
+    if (opts.primarySchoolId) m.primarySchoolId = opts.primarySchoolId;
+    if (opts.primarySchoolDocId) m.primarySchoolDocId = opts.primarySchoolDocId;
+    if (opts.primaryInstructorId) m.primaryInstructorId = opts.primaryInstructorId;
+    if (opts.publicClassGoogleCalendarId) {
+      m.publicClassGoogleCalendarId = opts.publicClassGoogleCalendarId;
+    }
     return {
       member: m,
       memberProfiles: [m],
       isAdmin: Boolean(opts.isAdmin),
-      schoolsManaged: [],
+      schoolsManaged: opts.schoolsManaged ?? [],
       firebaseUser: { email: opts.email || 'user@example.com' } as UserDetails['firebaseUser'],
     };
   }
 
   beforeEach(() => {
     userSignal = signal<UserDetails | null>(null);
+    schoolsSet = new SearchableSet<'schoolId', School>(['schoolName'], 'schoolId', []);
+    instructorsSet = new SearchableSet<'instructorId', InstructorPublicData>(
+      ['name'],
+      'instructorId',
+      [],
+    );
     TestBed.configureTestingModule({
       providers: [
         FeatureFlagsService,
@@ -48,6 +75,13 @@ describe('FeatureFlagsService', () => {
           useValue: {
             app: null,
             user: userSignal,
+          },
+        },
+        {
+          provide: DataManagerService,
+          useValue: {
+            schools: schoolsSet,
+            instructors: instructorsSet,
           },
         },
       ],
@@ -140,5 +174,65 @@ describe('FeatureFlagsService', () => {
     userSignal.set(makeUser({ email: 'student@example.com' }));
     service.userAllowlistedFeatures.set([FeatureKey.ClassCheckIn]);
     expect(service.classCheckInEnabled()).toBe(true);
+  });
+
+  it('unlocks classCheckIn for members whose primary school or primary instructor has a linked Google Calendar', () => {
+    const linkedSchool: School = {
+      ...initSchool(),
+      docId: '8JbQZ3KbNDQPfI5QpbC2',
+      schoolId: 'SCH-042',
+      schoolName: 'Linked Calendar School',
+      schoolClassGoogleCalendarId:
+        'https://calendar.google.com/calendar/embed?src=school42%40group.calendar.google.com',
+    };
+    const unlinkedSchool: School = {
+      ...initSchool(),
+      docId: 'school-doc-unlinked',
+      schoolId: 'SCH-099',
+      schoolName: 'No Calendar School',
+      schoolClassGoogleCalendarId: '',
+    };
+    schoolsSet.setEntries([linkedSchool, unlinkedSchool]);
+
+    const linkedInstructor: InstructorPublicData = {
+      ...initInstructor(),
+      docId: 'inst-doc-197',
+      instructorId: '197',
+      name: 'Sifu Lucas',
+      publicClassGoogleCalendarId: 'lucas@group.calendar.google.com',
+    };
+    instructorsSet.setEntries([linkedInstructor]);
+
+    // Primary school without calendar -> false
+    userSignal.set(makeUser({ primarySchoolId: 'SCH-099', primarySchoolDocId: 'school-doc-unlinked' }));
+    expect(service.userHasLinkedClassCalendar()).toBe(false);
+    expect(service.classCheckInEnabled()).toBe(false);
+
+    // Primary school WITH calendar (by schoolId or docId) -> true for ClassCheckIn, false for SupportChat
+    userSignal.set(makeUser({ primarySchoolId: 'SCH-042' }));
+    expect(service.userHasLinkedClassCalendar()).toBe(true);
+    expect(service.classCheckInEnabled()).toBe(true);
+    expect(service.supportChatEnabled()).toBe(false);
+
+    userSignal.set(makeUser({ primarySchoolDocId: '8JbQZ3KbNDQPfI5QpbC2' }));
+    expect(service.classCheckInEnabled()).toBe(true);
+
+    // Primary instructor WITH calendar -> true
+    userSignal.set(makeUser({ primaryInstructorId: '197' }));
+    expect(service.classCheckInEnabled()).toBe(true);
+
+    // School manager of a school WITH calendar -> true
+    userSignal.set(makeUser({ schoolsManaged: ['8JbQZ3KbNDQPfI5QpbC2'] }));
+    expect(service.classCheckInEnabled()).toBe(true);
+
+    // Instructor with their own calendar -> true
+    userSignal.set(makeUser({ publicClassGoogleCalendarId: 'my-classes@group.calendar.google.com' }));
+    expect(service.classCheckInEnabled()).toBe(true);
+
+    // Off stage remains a strict kill switch
+    service.flagsDoc.set({
+      flags: { [FeatureKey.ClassCheckIn]: { stage: FeatureRolloutStage.Off } },
+    });
+    expect(service.classCheckInEnabled()).toBe(false);
   });
 });
