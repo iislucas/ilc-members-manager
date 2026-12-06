@@ -31,23 +31,53 @@ import {
   isAclActiveMember,
   isFeatureEnabled,
 } from '../data-model/feature-flags';
+import { randomBytes } from 'node:crypto';
 import {
+  buildClassCalendarSettingsDocId,
   buildClassCheckInDocId,
+  buildStudentCalendarSummaryDocId,
   CancelClassCheckInRequest,
   CancelClassCheckInResponse,
   CheckInToClassRequest,
   CheckInToClassResponse,
+  ClassBalanceGrant,
+  ClassBalanceGrantFsDoc,
+  ClassBalanceStatus,
   ClassCalendarOwnerType,
+  ClassCalendarSettings,
+  ClassCalendarSettingsFsDoc,
   ClassCheckIn,
   ClassCheckInFsDoc,
   ClassCheckInMethod,
   ClassCheckInStatus,
+  ClassGrantSource,
+  ClassGrantStatus,
+  ClassGrantType,
+  ClassPaymentModel,
+  computeStudentCalendarSummary,
   extractClassDateYmd,
+  firestoreDocToClassBalanceGrant,
+  firestoreDocToClassCalendarSettings,
   firestoreDocToClassCheckIn,
+  GrantClassBalanceRequest,
+  GrantClassBalanceResponse,
+  initClassBalanceGrant,
+  initClassCalendarSettings,
   initClassCheckIn,
+  isValidYmdDate,
   ManualCheckInStudentRequest,
   ManualCheckInStudentResponse,
   parseCalendarTimeMs,
+  RecomputeCalendarSummariesRequest,
+  RecomputeCalendarSummariesResponse,
+  RevokeClassBalanceGrantRequest,
+  RevokeClassBalanceGrantResponse,
+  sanitizeDocIdSegment,
+  StudentCalendarAttendanceSummary,
+  StudentCalendarAttendanceSummaryFsDoc,
+  StudentCalendarSummaryIdentity,
+  UpdateClassCalendarSettingsRequest,
+  UpdateClassCalendarSettingsResponse,
 } from '../data-model/class-attendance';
 
 const MAX_SUMMARY_LEN = 300;
@@ -306,6 +336,99 @@ function validateEventPayload(data: {
   };
 }
 
+// Loads calendar attendance/balance settings, falling back to sensible defaults.
+export async function loadCalendarSettings(
+  db: admin.firestore.Firestore,
+  owner: ResolvedCalendarOwner,
+): Promise<ClassCalendarSettings> {
+  const settingsDocId = buildClassCalendarSettingsDocId(owner.ownerType, owner.ownerId);
+  const snap = await db
+    .collection(FirestoreCollection.ClassCalendarSettings)
+    .doc(settingsDocId)
+    .get();
+  if (snap.exists) {
+    return firestoreDocToClassCalendarSettings(snap);
+  }
+  return {
+    ...initClassCalendarSettings(),
+    docId: settingsDocId,
+    ownerType: owner.ownerType,
+    ownerId: owner.ownerId,
+    ownerDocId: owner.ownerDocId,
+    ownerName: owner.ownerName,
+  };
+}
+
+// Recomputes and persists the cached StudentCalendarAttendanceSummary doc from
+// the two authoritative ledgers (/class_checkins + /class_balance_grants).
+export async function recomputeAndSaveStudentCalendarSummary(
+  db: admin.firestore.Firestore,
+  identity: StudentCalendarSummaryIdentity,
+  settingsOverride?: ClassCalendarSettings,
+): Promise<StudentCalendarAttendanceSummary> {
+  const settings =
+    settingsOverride ??
+    (await loadCalendarSettings(db, {
+      ownerType: identity.ownerType,
+      ownerId: identity.ownerId,
+      ownerDocId: identity.ownerDocId,
+      ownerName: identity.ownerName,
+      calendarId: identity.calendarId,
+    }));
+
+  const [checkInsSnap, grantsSnap] = await Promise.all([
+    db
+      .collection(FirestoreCollection.ClassCheckIns)
+      .where('ownerType', '==', identity.ownerType)
+      .where('ownerDocId', '==', identity.ownerDocId)
+      .where('memberDocId', '==', identity.memberDocId)
+      .get(),
+    db
+      .collection(FirestoreCollection.ClassBalanceGrants)
+      .where('ownerType', '==', identity.ownerType)
+      .where('ownerDocId', '==', identity.ownerDocId)
+      .where('memberDocId', '==', identity.memberDocId)
+      .get(),
+  ]);
+
+  const checkIns = checkInsSnap.docs.map((d) => firestoreDocToClassCheckIn(d));
+  const grants = grantsSnap.docs.map((d) => firestoreDocToClassBalanceGrant(d));
+
+  const summary = computeStudentCalendarSummary(identity, checkIns, grants, settings);
+  const summaryDocId = buildStudentCalendarSummaryDocId(
+    identity.ownerType,
+    identity.ownerId,
+    identity.memberDocId,
+  );
+  const { docId: _ignored, ...withoutDocId } = summary;
+  const fsDoc: StudentCalendarAttendanceSummaryFsDoc = {
+    ...withoutDocId,
+    lastUpdated: FieldValue.serverTimestamp(),
+  };
+  await db
+    .collection(FirestoreCollection.ClassAttendanceSummaries)
+    .doc(summaryDocId)
+    .set(fsDoc);
+
+  return summary;
+}
+
+async function resolveActorIdentity(
+  db: admin.firestore.Firestore,
+  caller: CallerAclContext,
+): Promise<{ actorMemberDocId: string; actorName: string }> {
+  const actorMemberDocId = caller.memberDocIds[0] || '';
+  let actorName = caller.email;
+  if (actorMemberDocId) {
+    const actorSnap = await db.collection(FirestoreCollection.Members).doc(actorMemberDocId).get();
+    if (actorSnap.exists) {
+      const actorMember = actorSnap.data() as Partial<Member>;
+      actorName = (actorMember.name || caller.email).trim();
+    }
+  }
+  return { actorMemberDocId, actorName };
+}
+
 // Core handler for student self check-in (exported for unit testing).
 export async function handleCheckInToClass(
   db: admin.firestore.Firestore,
@@ -371,6 +494,39 @@ export async function handleCheckInToClass(
     }
   }
 
+  const settings = await loadCalendarSettings(db, owner);
+  const summaryIdentity: StudentCalendarSummaryIdentity = {
+    ownerType: owner.ownerType,
+    ownerId: owner.ownerId,
+    ownerDocId: owner.ownerDocId,
+    ownerName: owner.ownerName,
+    calendarId: owner.calendarId,
+    memberDocId: memberIdentity.memberDocId,
+    memberId: memberIdentity.memberId,
+    memberName: memberIdentity.memberName,
+    memberEmail: memberIdentity.memberEmail,
+  };
+
+  // Optional strict balance enforcement when the school/instructor disables check-in at 0 balance.
+  if (!settings.allowCheckInWhenBalanceEmpty) {
+    const currentSummary = await recomputeAndSaveStudentCalendarSummary(
+      db,
+      summaryIdentity,
+      settings,
+    );
+    const blockedStatuses: ReadonlySet<ClassBalanceStatus> = new Set([
+      ClassBalanceStatus.CreditsEmpty,
+      ClassBalanceStatus.CreditsOwed,
+      ClassBalanceStatus.MonthlyExpired,
+    ]);
+    if (blockedStatuses.has(currentSummary.balanceStatus)) {
+      throw new HttpsError(
+        'failed-precondition',
+        'Your class balance for this calendar is empty. Please ask your instructor to top up your balance.',
+      );
+    }
+  }
+
   const nowIso = new Date().toISOString();
   const record: ClassCheckIn = {
     ...initClassCheckIn(),
@@ -406,6 +562,7 @@ export async function handleCheckInToClass(
     lastUpdated: FieldValue.serverTimestamp(),
   };
   await docRef.set(fsDoc);
+  await recomputeAndSaveStudentCalendarSummary(db, summaryIdentity, settings);
 
   return { checkIn: record, alreadyCheckedIn: false };
 }
@@ -460,6 +617,18 @@ export async function handleCancelClassCheckIn(
   };
   await docRef.update(updates);
 
+  await recomputeAndSaveStudentCalendarSummary(db, {
+    ownerType: existing.ownerType,
+    ownerId: existing.ownerId,
+    ownerDocId: existing.ownerDocId,
+    ownerName: existing.ownerName,
+    calendarId: existing.calendarId,
+    memberDocId: existing.memberDocId,
+    memberId: existing.memberId,
+    memberName: existing.memberName,
+    memberEmail: existing.memberEmail,
+  });
+
   return {
     checkInDocId,
     status: ClassCheckInStatus.Cancelled,
@@ -500,15 +669,7 @@ export async function handleManualCheckInStudent(
   }
 
   const studentIdentity = await loadMemberIdentity(db, data.memberDocId.trim(), '');
-  let actorMemberDocId = caller.memberDocIds[0] || '';
-  let actorName = caller.email;
-  if (actorMemberDocId) {
-    const actorSnap = await db.collection(FirestoreCollection.Members).doc(actorMemberDocId).get();
-    if (actorSnap.exists) {
-      const actorMember = actorSnap.data() as Partial<Member>;
-      actorName = (actorMember.name || caller.email).trim();
-    }
-  }
+  const { actorMemberDocId, actorName } = await resolveActorIdentity(db, caller);
 
   const checkInDocId = buildClassCheckInDocId(
     owner.ownerType,
@@ -560,8 +721,429 @@ export async function handleManualCheckInStudent(
     lastUpdated: FieldValue.serverTimestamp(),
   };
   await docRef.set(fsDoc);
+  await recomputeAndSaveStudentCalendarSummary(db, {
+    ownerType: owner.ownerType,
+    ownerId: owner.ownerId,
+    ownerDocId: owner.ownerDocId,
+    ownerName: owner.ownerName,
+    calendarId: owner.calendarId,
+    memberDocId: studentIdentity.memberDocId,
+    memberId: studentIdentity.memberId,
+    memberName: studentIdentity.memberName,
+    memberEmail: studentIdentity.memberEmail,
+  });
 
   return { checkIn: record, alreadyCheckedIn: false };
+}
+
+// Core handler for granting per-class credits or a monthly pass to a student on a calendar.
+export async function handleGrantClassBalance(
+  db: admin.firestore.Firestore,
+  request: Pick<CallableRequest<GrantClassBalanceRequest>, 'auth' | 'data'>,
+): Promise<GrantClassBalanceResponse> {
+  const email = verifiedAuthEmail(request);
+  if (!email) {
+    throw new HttpsError('unauthenticated', 'Please sign in with a verified email address.');
+  }
+  const caller = await loadCallerAclContext(db, email);
+  await assertClassCheckInEnabled(db, caller);
+
+  const data = request.data;
+  if (!data || !data.ownerType || !data.ownerId || !data.memberDocId || !data.grantType) {
+    throw new HttpsError(
+      'invalid-argument',
+      'Calendar owner, student memberDocId, and grantType are required.',
+    );
+  }
+  const validTypes = Object.values(ClassGrantType);
+  if (!validTypes.includes(data.grantType)) {
+    throw new HttpsError('invalid-argument', 'Invalid grant type.');
+  }
+
+  let classesGranted = 0;
+  let validFrom = (data.validFrom || '').trim();
+  let validUntil = (data.validUntil || '').trim();
+
+  if (data.grantType === ClassGrantType.ClassCredits) {
+    const rawCount = Number(data.classesGranted);
+    if (!Number.isInteger(rawCount) || rawCount === 0 || Math.abs(rawCount) > 500) {
+      throw new HttpsError(
+        'invalid-argument',
+        'classesGranted must be a non-zero whole number between -500 and 500.',
+      );
+    }
+    classesGranted = rawCount;
+    if (validFrom && !isValidYmdDate(validFrom)) {
+      throw new HttpsError('invalid-argument', 'validFrom must be a valid YYYY-MM-DD date.');
+    }
+    if (validUntil && !isValidYmdDate(validUntil)) {
+      throw new HttpsError('invalid-argument', 'validUntil must be a valid YYYY-MM-DD date.');
+    }
+  } else {
+    if (!isValidYmdDate(validFrom) || !isValidYmdDate(validUntil)) {
+      throw new HttpsError(
+        'invalid-argument',
+        'Monthly passes require valid YYYY-MM-DD validFrom and validUntil dates.',
+      );
+    }
+    if (validUntil < validFrom) {
+      throw new HttpsError('invalid-argument', 'validUntil must be on or after validFrom.');
+    }
+    classesGranted = 0;
+  }
+
+  const owner = await resolveCalendarOwner(db, data.ownerType, data.ownerId);
+  if (!callerManagesCalendarOwner(caller, owner.ownerType, owner.ownerDocId, owner.ownerId)) {
+    throw new HttpsError(
+      'permission-denied',
+      'Only school managers, the class instructor, or admins can grant class balances.',
+    );
+  }
+
+  const studentIdentity = await loadMemberIdentity(db, data.memberDocId.trim(), '');
+  const { actorMemberDocId, actorName } = await resolveActorIdentity(db, caller);
+
+  const nowIso = new Date().toISOString();
+  const suffix = randomBytes(4).toString('hex');
+  const grantDocId = `${owner.ownerType}__${sanitizeDocIdSegment(owner.ownerId)}__${sanitizeDocIdSegment(studentIdentity.memberDocId)}__${Date.now()}_${suffix}`;
+
+  const grant: ClassBalanceGrant = {
+    ...initClassBalanceGrant(),
+    docId: grantDocId,
+    ownerType: owner.ownerType,
+    ownerId: owner.ownerId,
+    ownerDocId: owner.ownerDocId,
+    ownerName: owner.ownerName,
+    calendarId: owner.calendarId,
+    memberDocId: studentIdentity.memberDocId,
+    memberId: studentIdentity.memberId,
+    memberName: studentIdentity.memberName,
+    memberEmail: studentIdentity.memberEmail,
+    grantType: data.grantType,
+    classesGranted,
+    validFrom,
+    validUntil,
+    status: ClassGrantStatus.Active,
+    source: ClassGrantSource.Manual,
+    orderDocId: '',
+    notes: (data.notes || '').trim().slice(0, MAX_NOTES_LEN),
+    grantedAt: nowIso,
+    grantedByMemberDocId: actorMemberDocId,
+    grantedByName: actorName,
+    lastUpdated: nowIso,
+  };
+
+  const { docId: _ignored, ...withoutDocId } = grant;
+  const fsDoc: ClassBalanceGrantFsDoc = {
+    ...withoutDocId,
+    lastUpdated: FieldValue.serverTimestamp(),
+  };
+  await db.collection(FirestoreCollection.ClassBalanceGrants).doc(grantDocId).set(fsDoc);
+
+  const summary = await recomputeAndSaveStudentCalendarSummary(db, {
+    ownerType: owner.ownerType,
+    ownerId: owner.ownerId,
+    ownerDocId: owner.ownerDocId,
+    ownerName: owner.ownerName,
+    calendarId: owner.calendarId,
+    memberDocId: studentIdentity.memberDocId,
+    memberId: studentIdentity.memberId,
+    memberName: studentIdentity.memberName,
+    memberEmail: studentIdentity.memberEmail,
+  });
+
+  return { grant, summary };
+}
+
+// Core handler for revoking a previously issued balance grant while preserving the audit trail.
+export async function handleRevokeClassBalanceGrant(
+  db: admin.firestore.Firestore,
+  request: Pick<CallableRequest<RevokeClassBalanceGrantRequest>, 'auth' | 'data'>,
+): Promise<RevokeClassBalanceGrantResponse> {
+  const email = verifiedAuthEmail(request);
+  if (!email) {
+    throw new HttpsError('unauthenticated', 'Please sign in with a verified email address.');
+  }
+  const caller = await loadCallerAclContext(db, email);
+  await assertClassCheckInEnabled(db, caller);
+
+  const grantDocId = (request.data?.grantDocId || '').trim();
+  if (!grantDocId) {
+    throw new HttpsError('invalid-argument', 'A grantDocId is required.');
+  }
+
+  const docRef = db.collection(FirestoreCollection.ClassBalanceGrants).doc(grantDocId);
+  const snap = await docRef.get();
+  if (!snap.exists) {
+    throw new HttpsError('not-found', 'Class balance grant not found.');
+  }
+
+  const existing = firestoreDocToClassBalanceGrant(snap);
+  if (
+    !callerManagesCalendarOwner(caller, existing.ownerType, existing.ownerDocId, existing.ownerId)
+  ) {
+    throw new HttpsError(
+      'permission-denied',
+      'Only school managers, the class instructor, or admins can revoke class balance grants.',
+    );
+  }
+
+  const { actorMemberDocId, actorName } = await resolveActorIdentity(db, caller);
+  const nowIso = new Date().toISOString();
+  const reason = (request.data?.reason || '').trim().slice(0, MAX_NOTES_LEN);
+
+  const updates: Partial<ClassBalanceGrantFsDoc> = {
+    status: ClassGrantStatus.Revoked,
+    revokedAt: nowIso,
+    revokedByMemberDocId: actorMemberDocId,
+    revokedByName: actorName,
+    notes: reason ? (existing.notes ? `${existing.notes} · Revoked: ${reason}` : `Revoked: ${reason}`) : existing.notes,
+    lastUpdated: FieldValue.serverTimestamp(),
+  };
+  await docRef.update(updates);
+
+  const summary = await recomputeAndSaveStudentCalendarSummary(db, {
+    ownerType: existing.ownerType,
+    ownerId: existing.ownerId,
+    ownerDocId: existing.ownerDocId,
+    ownerName: existing.ownerName,
+    calendarId: existing.calendarId,
+    memberDocId: existing.memberDocId,
+    memberId: existing.memberId,
+    memberName: existing.memberName,
+    memberEmail: existing.memberEmail,
+  });
+
+  return {
+    grantDocId,
+    status: ClassGrantStatus.Revoked,
+    summary,
+  };
+}
+
+// Rebuilds cached summaries for all students (or one specific student) who have
+// check-ins or grants on a given calendar.
+async function recomputeAllCalendarSummaries(
+  db: admin.firestore.Firestore,
+  owner: ResolvedCalendarOwner,
+  settings: ClassCalendarSettings,
+  targetMemberDocId?: string,
+): Promise<number> {
+  if (targetMemberDocId) {
+    const memberIdentity = await loadMemberIdentity(db, targetMemberDocId, '');
+    await recomputeAndSaveStudentCalendarSummary(
+      db,
+      {
+        ownerType: owner.ownerType,
+        ownerId: owner.ownerId,
+        ownerDocId: owner.ownerDocId,
+        ownerName: owner.ownerName,
+        calendarId: owner.calendarId,
+        ...memberIdentity,
+      },
+      settings,
+    );
+    return 1;
+  }
+
+  const [checkInsSnap, grantsSnap] = await Promise.all([
+    db
+      .collection(FirestoreCollection.ClassCheckIns)
+      .where('ownerType', '==', owner.ownerType)
+      .where('ownerDocId', '==', owner.ownerDocId)
+      .get(),
+    db
+      .collection(FirestoreCollection.ClassBalanceGrants)
+      .where('ownerType', '==', owner.ownerType)
+      .where('ownerDocId', '==', owner.ownerDocId)
+      .get(),
+  ]);
+
+  const byMember = new Map<
+    string,
+    {
+      identity: StudentCalendarSummaryIdentity;
+      checkIns: ClassCheckIn[];
+      grants: ClassBalanceGrant[];
+    }
+  >();
+
+  for (const doc of checkInsSnap.docs) {
+    const ci = firestoreDocToClassCheckIn(doc);
+    if (!ci.memberDocId) continue;
+    let bucket = byMember.get(ci.memberDocId);
+    if (!bucket) {
+      bucket = {
+        identity: {
+          ownerType: owner.ownerType,
+          ownerId: owner.ownerId,
+          ownerDocId: owner.ownerDocId,
+          ownerName: owner.ownerName,
+          calendarId: owner.calendarId,
+          memberDocId: ci.memberDocId,
+          memberId: ci.memberId,
+          memberName: ci.memberName,
+          memberEmail: ci.memberEmail,
+        },
+        checkIns: [],
+        grants: [],
+      };
+      byMember.set(ci.memberDocId, bucket);
+    }
+    bucket.checkIns.push(ci);
+  }
+
+  for (const doc of grantsSnap.docs) {
+    const g = firestoreDocToClassBalanceGrant(doc);
+    if (!g.memberDocId) continue;
+    let bucket = byMember.get(g.memberDocId);
+    if (!bucket) {
+      bucket = {
+        identity: {
+          ownerType: owner.ownerType,
+          ownerId: owner.ownerId,
+          ownerDocId: owner.ownerDocId,
+          ownerName: owner.ownerName,
+          calendarId: owner.calendarId,
+          memberDocId: g.memberDocId,
+          memberId: g.memberId,
+          memberName: g.memberName,
+          memberEmail: g.memberEmail,
+        },
+        checkIns: [],
+        grants: [],
+      };
+      byMember.set(g.memberDocId, bucket);
+    }
+    bucket.grants.push(g);
+  }
+
+  let updated = 0;
+  for (const bucket of byMember.values()) {
+    const summary = computeStudentCalendarSummary(
+      bucket.identity,
+      bucket.checkIns,
+      bucket.grants,
+      settings,
+    );
+    const { docId: _ignored, ...withoutDocId } = summary;
+    const fsDoc: StudentCalendarAttendanceSummaryFsDoc = {
+      ...withoutDocId,
+      lastUpdated: FieldValue.serverTimestamp(),
+    };
+    await db
+      .collection(FirestoreCollection.ClassAttendanceSummaries)
+      .doc(summary.docId)
+      .set(fsDoc);
+    updated++;
+  }
+  return updated;
+}
+
+// Core handler for updating a school or instructor calendar's attendance & balance defaults.
+export async function handleUpdateClassCalendarSettings(
+  db: admin.firestore.Firestore,
+  request: Pick<CallableRequest<UpdateClassCalendarSettingsRequest>, 'auth' | 'data'>,
+): Promise<UpdateClassCalendarSettingsResponse> {
+  const email = verifiedAuthEmail(request);
+  if (!email) {
+    throw new HttpsError('unauthenticated', 'Please sign in with a verified email address.');
+  }
+  const caller = await loadCallerAclContext(db, email);
+  await assertClassCheckInEnabled(db, caller);
+
+  const data = request.data;
+  if (!data || !data.ownerType || !data.ownerId) {
+    throw new HttpsError('invalid-argument', 'Calendar owner details are required.');
+  }
+
+  const owner = await resolveCalendarOwner(db, data.ownerType, data.ownerId);
+  if (!callerManagesCalendarOwner(caller, owner.ownerType, owner.ownerDocId, owner.ownerId)) {
+    throw new HttpsError(
+      'permission-denied',
+      'Only school managers, the class instructor, or admins can update calendar settings.',
+    );
+  }
+
+  const validModels = Object.values(ClassPaymentModel);
+  const defaultPaymentModel = validModels.includes(data.defaultPaymentModel)
+    ? data.defaultPaymentModel
+    : ClassPaymentModel.Both;
+  const defaultClassPackSize = Math.min(
+    200,
+    Math.max(1, Math.floor(Number(data.defaultClassPackSize) || 10)),
+  );
+  const lowBalanceWarningThreshold = Math.min(
+    50,
+    Math.max(0, Math.floor(Number(data.lowBalanceWarningThreshold ?? 2))),
+  );
+  const monthlyExpiryWarningDays = Math.min(
+    30,
+    Math.max(0, Math.floor(Number(data.monthlyExpiryWarningDays ?? 7))),
+  );
+  const allowCheckInWhenBalanceEmpty = data.allowCheckInWhenBalanceEmpty !== false;
+
+  const settingsDocId = buildClassCalendarSettingsDocId(owner.ownerType, owner.ownerId);
+  const nowIso = new Date().toISOString();
+  const settings: ClassCalendarSettings = {
+    ...initClassCalendarSettings(),
+    docId: settingsDocId,
+    ownerType: owner.ownerType,
+    ownerId: owner.ownerId,
+    ownerDocId: owner.ownerDocId,
+    ownerName: owner.ownerName,
+    defaultPaymentModel,
+    defaultClassPackSize,
+    lowBalanceWarningThreshold,
+    monthlyExpiryWarningDays,
+    allowCheckInWhenBalanceEmpty,
+    lastUpdated: nowIso,
+  };
+
+  const { docId: _ignored, ...withoutDocId } = settings;
+  const fsDoc: ClassCalendarSettingsFsDoc = {
+    ...withoutDocId,
+    lastUpdated: FieldValue.serverTimestamp(),
+  };
+  await db.collection(FirestoreCollection.ClassCalendarSettings).doc(settingsDocId).set(fsDoc);
+
+  const summariesUpdated = await recomputeAllCalendarSummaries(db, owner, settings);
+  return { settings, summariesUpdated };
+}
+
+// Core handler for manually recomputing cached attendance summaries for a calendar (backfill/sync).
+export async function handleRecomputeCalendarAttendanceSummaries(
+  db: admin.firestore.Firestore,
+  request: Pick<CallableRequest<RecomputeCalendarSummariesRequest>, 'auth' | 'data'>,
+): Promise<RecomputeCalendarSummariesResponse> {
+  const email = verifiedAuthEmail(request);
+  if (!email) {
+    throw new HttpsError('unauthenticated', 'Please sign in with a verified email address.');
+  }
+  const caller = await loadCallerAclContext(db, email);
+  await assertClassCheckInEnabled(db, caller);
+
+  const data = request.data;
+  if (!data || !data.ownerType || !data.ownerId) {
+    throw new HttpsError('invalid-argument', 'Calendar owner details are required.');
+  }
+
+  const owner = await resolveCalendarOwner(db, data.ownerType, data.ownerId);
+  if (!callerManagesCalendarOwner(caller, owner.ownerType, owner.ownerDocId, owner.ownerId)) {
+    throw new HttpsError(
+      'permission-denied',
+      'Only school managers, the class instructor, or admins can recompute attendance summaries.',
+    );
+  }
+
+  const settings = await loadCalendarSettings(db, owner);
+  const summariesUpdated = await recomputeAllCalendarSummaries(
+    db,
+    owner,
+    settings,
+    data.memberDocId ? data.memberDocId.trim() : undefined,
+  );
+  return { summariesUpdated };
 }
 
 export const checkInToClass = onCall(
@@ -582,5 +1164,33 @@ export const manualCheckInStudent = onCall(
   { cors: allowedOrigins },
   async (request: CallableRequest<ManualCheckInStudentRequest>) => {
     return handleManualCheckInStudent(admin.firestore(), request);
+  },
+);
+
+export const grantClassBalance = onCall(
+  { cors: allowedOrigins },
+  async (request: CallableRequest<GrantClassBalanceRequest>) => {
+    return handleGrantClassBalance(admin.firestore(), request);
+  },
+);
+
+export const revokeClassBalanceGrant = onCall(
+  { cors: allowedOrigins },
+  async (request: CallableRequest<RevokeClassBalanceGrantRequest>) => {
+    return handleRevokeClassBalanceGrant(admin.firestore(), request);
+  },
+);
+
+export const updateClassCalendarSettings = onCall(
+  { cors: allowedOrigins },
+  async (request: CallableRequest<UpdateClassCalendarSettingsRequest>) => {
+    return handleUpdateClassCalendarSettings(admin.firestore(), request);
+  },
+);
+
+export const recomputeCalendarAttendanceSummaries = onCall(
+  { cors: allowedOrigins },
+  async (request: CallableRequest<RecomputeCalendarSummariesRequest>) => {
+    return handleRecomputeCalendarAttendanceSummaries(admin.firestore(), request);
   },
 );

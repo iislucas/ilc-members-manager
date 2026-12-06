@@ -16,17 +16,24 @@ import { FirebaseStateService } from '../../firebase-state.service';
 import { FeatureFlagsService } from '../../feature-flags.service';
 import { DataManagerService } from '../../data-manager.service';
 import { FindInstructorsService } from '../../find-instructors.service';
-import { ClassAttendanceService } from '../class-attendance.service';
+import {
+  BalanceBadgeTone,
+  ClassAttendanceService,
+} from '../class-attendance.service';
 import { initSchool } from '../../../../functions/src/data-model/schools';
 import { initMember } from '../../../../functions/src/data-model/members';
 import {
+  ClassBalanceStatus,
   ClassCalendarOwnerType,
   ClassCheckIn,
   ClassCheckInMethod,
   ClassCheckInStatus,
   ClassIndexEntry,
+  initClassCalendarSettings,
   initClassCheckIn,
   initClassIndexEntry,
+  initStudentCalendarAttendanceSummary,
+  StudentCalendarAttendanceSummary,
 } from '../../../../functions/src/data-model/class-attendance';
 
 describe('ClassAttendanceAdminComponent', () => {
@@ -85,6 +92,27 @@ describe('ClassAttendanceAdminComponent', () => {
       },
     ];
 
+    const summaries: StudentCalendarAttendanceSummary[] = [
+      {
+        ...initStudentCalendarAttendanceSummary(),
+        docId: 'school__SCH-PARIS__mem-1',
+        ownerType: ClassCalendarOwnerType.School,
+        ownerId: 'SCH-PARIS',
+        ownerDocId: 'school-doc-1',
+        ownerName: 'ILC Paris',
+        memberDocId: 'mem-1',
+        memberId: 'FR101',
+        memberName: 'Alice Martin',
+        memberEmail: 'alice@example.com',
+        totalClassesAttended: 9,
+        totalClassesGranted: 10,
+        classesUsedFromCredits: 9,
+        remainingClassCredits: 1,
+        balanceStatus: ClassBalanceStatus.CreditsLow,
+        lastAttendedDate: '2026-12-05',
+      },
+    ];
+
     const mockRouting = {
       signals: {
         [Views.SchoolAttendance]: {
@@ -107,9 +135,21 @@ describe('ClassAttendanceAdminComponent', () => {
     const mockAttendance = {
       loadLiveCalendarClasses: vi.fn(async () => classes),
       loadOwnerCheckIns: vi.fn(async () => checkIns),
+      loadOwnerAttendanceSummaries: vi.fn(async () => summaries),
+      loadCalendarSettings: vi.fn(async () => initClassCalendarSettings()),
       calendarCheckInPath: (t: ClassCalendarOwnerType, id: string) => `/check-in/${t}/${id}`,
       classCheckInPath: (t: ClassCalendarOwnerType, id: string, e: string) =>
         `/check-in/${t}/${id}/class/${e}`,
+      studentAttendancePath: (t: ClassCalendarOwnerType, id: string, m: string) =>
+        `/${t === ClassCalendarOwnerType.School ? 'schools' : 'instructors'}/${id}/attendance/student/${m}`,
+      balanceStatusLabel: (s: StudentCalendarAttendanceSummary) =>
+        s.balanceStatus === ClassBalanceStatus.CreditsLow
+          ? `${s.remainingClassCredits} class left (low)`
+          : `${s.remainingClassCredits} left`,
+      balanceStatusTone: (status: ClassBalanceStatus) =>
+        status === ClassBalanceStatus.CreditsLow
+          ? BalanceBadgeTone.Warning
+          : BalanceBadgeTone.Healthy,
       toAbsoluteUrl: (p: string) => `https://app.iliqchuan.com${p}`,
     } as never as ClassAttendanceService;
 
@@ -179,5 +219,30 @@ describe('ClassAttendanceAdminComponent', () => {
     expect(text).toContain('Alice Martin');
     expect(text).toContain('FR101');
     expect(text).toContain('Calendar QR');
+    expect(text).toContain('1 class left (low)');
+  });
+
+  it('renders student balance summaries and low-balance counts on Students & Balances tab', async () => {
+    const { fixture } = setup({ canManage: true, tab: AttendanceAdminTab.Students });
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const text = fixture.nativeElement.textContent as string;
+    expect(text).toContain('Alice Martin');
+    expect(text).toContain('1 class left (low)');
+    expect(text).toContain('9 attended');
+    expect(text).toContain('Grant Classes / Pass');
+  });
+
+  it('renders balance defaults form on Balance Settings tab', async () => {
+    const { fixture } = setup({ canManage: true, tab: AttendanceAdminTab.Settings });
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const text = fixture.nativeElement.textContent as string;
+    expect(text).toContain('Class Balance & Payment Defaults');
+    expect(text).toContain('Recalculate All Student Summaries');
   });
 });

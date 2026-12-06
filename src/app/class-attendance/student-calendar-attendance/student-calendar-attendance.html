@@ -1,0 +1,474 @@
+<div class="student-attendance-page">
+  @if (!featureFlags.classCheckInEnabled()) {
+    <div class="note-box">
+      <div class="banner-header">
+        <app-icon name="how_to_reg" width="24px" height="24px"></app-icon>
+        <div>
+          <h3>Class Attendance &amp; Balance (Early Access)</h3>
+          <p>This feature is currently in Fishfood / Early Access rollout.</p>
+        </div>
+      </div>
+    </div>
+  } @else if (!ownerMeta()) {
+    <app-spinner>Loading calendar details...</app-spinner>
+  } @else if (!canView()) {
+    <div class="error-container" role="alert">
+      <span class="error-message">
+        You do not have permission to view this student's attendance ledger.
+      </span>
+    </div>
+  } @else if (ownerMeta(); as owner) {
+    <div class="ledger-header">
+      <div>
+        <div class="ledger-title-row">
+          <h2>{{ studentDisplayName() }}</h2>
+          @if (studentMemberId()) {
+            <span class="identifier-chip">{{ studentMemberId() }}</span>
+          }
+        </div>
+        <div class="note">
+          Calendar:
+          <a
+            class="inline-link-button"
+            [href]="attendanceService.calendarCheckInPath(owner.ownerType, owner.ownerId)"
+          >
+            {{ owner.ownerName }}
+          </a>
+        </div>
+      </div>
+
+      <div class="ledger-header-actions">
+        @if (canManage()) {
+          <button
+            type="button"
+            class="primary-button"
+            (click)="showGrantForm.set(!showGrantForm())"
+          >
+            <app-icon name="add" width="16px" height="16px"></app-icon>
+            <span>{{ showGrantForm() ? 'Close Grant Form' : 'Grant Classes / Pass' }}</span>
+          </button>
+        }
+        <button type="button" (click)="loadAll()">
+          <app-icon name="refresh" width="16px" height="16px"></app-icon>
+          <span>Refresh</span>
+        </button>
+      </div>
+    </div>
+
+    @if (errorMessage(); as err) {
+      <div class="error-container" role="alert">
+        <span class="error-message">{{ err }}</span>
+        <button
+          type="button"
+          class="icon-only-button"
+          (click)="errorMessage.set(null)"
+          aria-label="Dismiss error"
+        >
+          <app-icon name="close"></app-icon>
+        </button>
+      </div>
+    }
+
+    @if (statusMessage(); as msg) {
+      <div class="note-box status-banner" role="status">
+        <div class="banner-header">
+          <app-icon name="check_circle" width="20px" height="20px"></app-icon>
+          <span>{{ msg }}</span>
+        </div>
+        <button
+          type="button"
+          class="icon-only-button"
+          (click)="statusMessage.set(null)"
+          aria-label="Dismiss message"
+        >
+          <app-icon name="close"></app-icon>
+        </button>
+      </div>
+    }
+
+    @if (loading()) {
+      <app-spinner>Loading attendance &amp; balance...</app-spinner>
+    } @else {
+      <!-- Single-source-of-truth Balance & Attendance Summary Card -->
+      <section
+        class="card summary-card"
+        [class.tone-warning]="balanceTone() === BalanceBadgeTone.Warning"
+        [class.tone-danger]="balanceTone() === BalanceBadgeTone.Danger"
+        [class.tone-healthy]="balanceTone() === BalanceBadgeTone.Healthy"
+      >
+        <div class="summary-top">
+          <div>
+            <span class="summary-eyebrow">Class Balance &amp; Attendance Summary</span>
+            <div class="summary-status-row">
+              <span class="balance-pill" [attr.data-tone]="balanceTone()">
+                {{ balanceLabel() }}
+              </span>
+              @if (summary(); as s) {
+                @if (s.activeMonthlyPassUntil && s.remainingClassCredits !== 0 && s.totalClassesGranted > 0) {
+                  <span class="tag-chip">
+                    + {{ s.remainingClassCredits }} class
+                    {{ s.remainingClassCredits === 1 ? 'credit' : 'credits' }}
+                  </span>
+                }
+              }
+            </div>
+          </div>
+
+          @if (needsAttention()) {
+            <div class="attention-callout" role="status">
+              <app-icon name="warning" width="18px" height="18px"></app-icon>
+              <span>
+                @if (isSelf()) {
+                  Your class balance is running low or needs renewal — check with your instructor to top up.
+                } @else {
+                  Balance needs attention — consider issuing a new class pack or monthly pass.
+                }
+              </span>
+            </div>
+          }
+        </div>
+
+        <div class="stats-strip">
+          <div class="stat-pill">
+            <span class="stat-num">{{ summary()?.totalClassesAttended ?? activeCheckIns().length }}</span>
+            <span class="stat-label">Total Attended</span>
+          </div>
+          <div class="stat-pill">
+            <span class="stat-num">{{ summary()?.classesAttendedThisMonth ?? 0 }}</span>
+            <span class="stat-label">This Month</span>
+          </div>
+          <div class="stat-pill">
+            <span class="stat-num">{{ summary()?.classesAttendedLast30Days ?? 0 }}</span>
+            <span class="stat-label">Last 30 Days</span>
+          </div>
+          <div class="stat-pill">
+            <span class="stat-num">{{ summary()?.totalClassesGranted ?? 0 }}</span>
+            <span class="stat-label">Credits Granted</span>
+          </div>
+          <div class="stat-pill">
+            <span class="stat-num">{{ summary()?.remainingClassCredits ?? 0 }}</span>
+            <span class="stat-label">Credits Remaining</span>
+          </div>
+          @if ((summary()?.monthlyPassCoveredClasses ?? 0) > 0) {
+            <div class="stat-pill">
+              <span class="stat-num">{{ summary()?.monthlyPassCoveredClasses }}</span>
+              <span class="stat-label">Covered by Pass</span>
+            </div>
+          }
+        </div>
+
+        @if (summary()?.lastAttendedDate) {
+          <p class="note summary-footnote">
+            Last attended: {{ summary()?.lastAttendedDate }}
+            @if (summary()?.lastAttendedClassSummary) {
+              · {{ summary()?.lastAttendedClassSummary }}
+            }
+          </p>
+        }
+      </section>
+
+      <!-- Manual Grant Form (School Managers / Instructors / Admins only) -->
+      @if (canManage() && showGrantForm()) {
+        <section class="card grant-form-card">
+          <h3>Grant Classes or Monthly Pass</h3>
+          <p class="note">
+            Grants are recorded in a separate ledger and automatically update the student's cached balance summary.
+          </p>
+
+          <div class="grant-type-toggle" role="radiogroup" aria-label="Grant Type">
+            <button
+              type="button"
+              class="pill-tab"
+              [class.active]="grantType() === ClassGrantType.ClassCredits"
+              (click)="grantType.set(ClassGrantType.ClassCredits)"
+            >
+              Per-Class Credits
+            </button>
+            <button
+              type="button"
+              class="pill-tab"
+              [class.active]="grantType() === ClassGrantType.MonthlyPass"
+              (click)="grantType.set(ClassGrantType.MonthlyPass)"
+            >
+              Monthly Pass
+            </button>
+          </div>
+
+          @if (grantType() === ClassGrantType.ClassCredits) {
+            <div class="grant-presets">
+              <span class="note">Quick pack:</span>
+              @for (preset of quickCreditPresets(); track preset) {
+                <button
+                  type="button"
+                  class="subtle-button"
+                  (click)="grantCredits.set(preset)"
+                >
+                  +{{ preset }}
+                </button>
+              }
+            </div>
+            <div class="grant-fields-row">
+              <div class="form-field">
+                <label for="grant-credits-input">Classes to Grant (negative to adjust)</label>
+                <input
+                  id="grant-credits-input"
+                  type="number"
+                  min="-500"
+                  max="500"
+                  step="1"
+                  [ngModel]="grantCredits()"
+                  (ngModelChange)="grantCredits.set($event)"
+                />
+              </div>
+              <div class="form-field notes-field">
+                <label for="grant-notes-input">Notes (optional)</label>
+                <input
+                  id="grant-notes-input"
+                  type="text"
+                  placeholder="e.g. 10-class card paid cash"
+                  [ngModel]="grantNotes()"
+                  (ngModelChange)="grantNotes.set($event)"
+                />
+              </div>
+            </div>
+          } @else {
+            <div class="grant-presets">
+              <span class="note">Quick period:</span>
+              <button type="button" class="subtle-button" (click)="applyMonthlyPreset('this_month')">
+                This Month
+              </button>
+              <button type="button" class="subtle-button" (click)="applyMonthlyPreset('next_month')">
+                Next Month
+              </button>
+              <button type="button" class="subtle-button" (click)="applyMonthlyPreset('next_30_days')">
+                Next 30 Days
+              </button>
+            </div>
+            <div class="grant-fields-row">
+              <div class="form-field">
+                <label for="grant-from-input">Valid From</label>
+                <input
+                  id="grant-from-input"
+                  type="date"
+                  [ngModel]="grantValidFrom()"
+                  (ngModelChange)="grantValidFrom.set($event)"
+                />
+              </div>
+              <div class="form-field">
+                <label for="grant-until-input">Valid Until</label>
+                <input
+                  id="grant-until-input"
+                  type="date"
+                  [ngModel]="grantValidUntil()"
+                  (ngModelChange)="grantValidUntil.set($event)"
+                />
+              </div>
+              <div class="form-field notes-field">
+                <label for="grant-monthly-notes">Notes (optional)</label>
+                <input
+                  id="grant-monthly-notes"
+                  type="text"
+                  placeholder="e.g. Monthly tuition paid"
+                  [ngModel]="grantNotes()"
+                  (ngModelChange)="grantNotes.set($event)"
+                />
+              </div>
+            </div>
+          }
+
+          <div class="grant-actions">
+            @if (grantSubmitting()) {
+              <app-spinner>Saving grant...</app-spinner>
+            } @else {
+              <button
+                type="button"
+                class="primary-button"
+                [disabled]="
+                  grantType() === ClassGrantType.ClassCredits
+                    ? !grantCredits()
+                    : !grantValidFrom() || !grantValidUntil()
+                "
+                (click)="submitGrant()"
+              >
+                Save Grant
+              </button>
+              <button type="button" (click)="showGrantForm.set(false)">Cancel</button>
+            }
+          </div>
+        </section>
+      }
+
+      <!-- Separate Ledgers: Attended Classes vs Class Grants & Passes -->
+      <div class="pill-tabs" role="tablist" aria-label="Student Attendance Ledgers">
+        <button
+          type="button"
+          role="tab"
+          class="pill-tab"
+          [class.active]="activeTab() === StudentLedgerTab.Classes"
+          [attr.aria-selected]="activeTab() === StudentLedgerTab.Classes"
+          (click)="activeTab.set(StudentLedgerTab.Classes)"
+        >
+          Attended Classes ({{ activeCheckIns().length }})
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="pill-tab"
+          [class.active]="activeTab() === StudentLedgerTab.Grants"
+          [attr.aria-selected]="activeTab() === StudentLedgerTab.Grants"
+          (click)="activeTab.set(StudentLedgerTab.Grants)"
+        >
+          Class Grants &amp; Passes ({{ grants().length }})
+        </button>
+      </div>
+
+      @switch (activeTab()) {
+        @case (StudentLedgerTab.Classes) {
+          @if (activeCheckIns().length === 0) {
+            <div class="note-box">
+              <p>No classes attended on this calendar yet.</p>
+            </div>
+          } @else {
+            <div class="ledger-list">
+              @for (ci of activeCheckIns(); track ci.docId) {
+                <div class="ledger-row">
+                  <div class="ledger-row-main">
+                    <div class="ledger-row-top">
+                      <strong>{{ ci.classSummary }}</strong>
+                      <span class="tag-chip">{{ methodLabel(ci.method) }}</span>
+                      @if (isCoveredByMonthlyPass(ci)) {
+                        <span class="tag-chip covered-chip">Monthly Pass</span>
+                      } @else if ((summary()?.totalClassesGranted ?? 0) > 0) {
+                        <span class="identifier-chip">-1 credit</span>
+                      }
+                    </div>
+                    <div class="note">
+                      {{ ci.classStartTime | date: 'EEE, MMM d, y · shortTime' }}
+                      @if (ci.classLocation) {
+                        · {{ ci.classLocation }}
+                      }
+                      · Checked in {{ ci.checkedInAt | date: 'short' }}
+                    </div>
+                  </div>
+
+                  @if (canManage() || isSelf()) {
+                    <div class="ledger-row-actions">
+                      @if (busyDocId() === ci.docId) {
+                        <app-spinner>Removing...</app-spinner>
+                      } @else if (confirmCancelCheckInId() === ci.docId) {
+                        <div class="inline-confirm-box">
+                          <span>Remove?</span>
+                          <button
+                            type="button"
+                            class="confirm-danger-btn"
+                            (click)="cancelCheckIn(ci)"
+                          >
+                            Confirm
+                          </button>
+                          <button
+                            type="button"
+                            class="subtle-button"
+                            (click)="confirmCancelCheckInId.set(null)"
+                          >
+                            Keep
+                          </button>
+                        </div>
+                      } @else {
+                        <button
+                          type="button"
+                          class="delete-button"
+                          (click)="confirmCancelCheckInId.set(ci.docId)"
+                        >
+                          Remove
+                        </button>
+                      }
+                    </div>
+                  }
+                </div>
+              }
+            </div>
+          }
+        }
+
+        @case (StudentLedgerTab.Grants) {
+          @if (grants().length === 0) {
+            <div class="note-box">
+              <p>No class grants or monthly passes recorded on this calendar yet.</p>
+            </div>
+          } @else {
+            <div class="ledger-list">
+              @for (grant of grants(); track grant.docId) {
+                <div
+                  class="ledger-row"
+                  [class.revoked-row]="grant.status === ClassGrantStatus.Revoked"
+                >
+                  <div class="ledger-row-main">
+                    <div class="ledger-row-top">
+                      @if (grant.grantType === ClassGrantType.MonthlyPass) {
+                        <strong>Monthly Pass ({{ grant.validFrom }} → {{ grant.validUntil }})</strong>
+                      } @else {
+                        <strong>
+                          {{ grant.classesGranted > 0 ? '+' : '' }}{{ grant.classesGranted }}
+                          {{ Math.abs(grant.classesGranted) === 1 ? 'Class' : 'Classes' }}
+                        </strong>
+                      }
+                      <span class="tag-chip">
+                        {{ grant.source === ClassGrantSource.StripeOrder ? 'Order' : 'Manual Grant' }}
+                      </span>
+                      @if (grant.status === ClassGrantStatus.Revoked) {
+                        <span class="identifier-chip revoked-chip">Revoked</span>
+                      }
+                    </div>
+                    <div class="note">
+                      Granted {{ grant.grantedAt | date: 'mediumDate' }}
+                      @if (grant.grantedByName) {
+                        by {{ grant.grantedByName }}
+                      }
+                      @if (grant.notes) {
+                        · {{ grant.notes }}
+                      }
+                    </div>
+                  </div>
+
+                  @if (canManage() && grant.status === ClassGrantStatus.Active) {
+                    <div class="ledger-row-actions">
+                      @if (busyDocId() === grant.docId) {
+                        <app-spinner>Revoking...</app-spinner>
+                      } @else if (confirmRevokeGrantId() === grant.docId) {
+                        <div class="inline-confirm-box">
+                          <span>Revoke?</span>
+                          <button
+                            type="button"
+                            class="confirm-danger-btn"
+                            (click)="revokeGrant(grant)"
+                          >
+                            Confirm
+                          </button>
+                          <button
+                            type="button"
+                            class="subtle-button"
+                            (click)="confirmRevokeGrantId.set(null)"
+                          >
+                            Keep
+                          </button>
+                        </div>
+                      } @else {
+                        <button
+                          type="button"
+                          class="delete-button"
+                          (click)="confirmRevokeGrantId.set(grant.docId)"
+                        >
+                          Revoke
+                        </button>
+                      }
+                    </div>
+                  }
+                </div>
+              }
+            </div>
+          }
+        }
+      }
+    }
+  }
+</div>

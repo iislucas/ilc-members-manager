@@ -28,6 +28,9 @@ export enum FirestoreCollection {
   ClassIndex = 'class_index',
   ClassCheckIns = 'class_checkins',
   ClassGeocodeCache = 'class_geocode_cache',
+  ClassBalanceGrants = 'class_balance_grants',
+  ClassAttendanceSummaries = 'class_attendance_summaries',
+  ClassCalendarSettings = 'class_calendar_settings',
 }
 
 export enum FirestoreSubcollection {

@@ -3332,8 +3332,69 @@ describe('Firestore Rules', () => {
         prefPath(otherDb).set({ favorites: [], useGeolocation: false, lastUpdated: serverTimestamp() }),
       );
     });
+
+    it('enforces access controls on /class_calendar_settings, /class_balance_grants, and /class_attendance_summaries', async () => {
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        const db = ctx.firestore();
+        await db.collection('class_calendar_settings').doc('school__SCH-1').set({
+          ownerType: 'school',
+          ownerId: 'SCH-1',
+          ownerDocId: 'school-doc-1',
+          lowBalanceWarningThreshold: 2,
+        });
+        await db.collection('class_balance_grants').doc('grant-1').set({
+          ownerType: 'school',
+          ownerId: 'SCH-1',
+          ownerDocId: 'school-doc-1',
+          memberDocId: 'student-doc-1',
+          memberEmail: STUDENT_EMAIL,
+          grantType: 'class_credits',
+          classesGranted: 10,
+          status: 'active',
+        });
+        await db.collection('class_attendance_summaries').doc('school__SCH-1__student-doc-1').set({
+          ownerType: 'school',
+          ownerId: 'SCH-1',
+          ownerDocId: 'school-doc-1',
+          memberDocId: 'student-doc-1',
+          memberEmail: STUDENT_EMAIL,
+          totalClassesAttended: 3,
+          remainingClassCredits: 7,
+        });
+      });
+
+      const unauthDb = testEnv.unauthenticatedContext().firestore();
+      const studentDb = testEnv.authenticatedContext('s-1', { email: STUDENT_EMAIL, email_verified: true }).firestore();
+      const mgrDb = testEnv.authenticatedContext('m-1', { email: SCHOOL_MGR_EMAIL, email_verified: true }).firestore();
+      const otherDb = testEnv.authenticatedContext('o-1', { email: OTHER_EMAIL, email_verified: true }).firestore();
+      const adminDb = testEnv.authenticatedContext('a-1', { email: ADMIN_EMAIL, email_verified: true }).firestore();
+
+      // Settings: public read, server-only write
+      await assertSucceeds(unauthDb.collection('class_calendar_settings').doc('school__SCH-1').get());
+      await assertFails(adminDb.collection('class_calendar_settings').doc('school__SCH-1').set({ lowBalanceWarningThreshold: 5 }));
+
+      // Grants: readable by student, school manager, admin; denied to others & unauth; server-only write
+      await assertFails(unauthDb.collection('class_balance_grants').doc('grant-1').get());
+      await assertFails(otherDb.collection('class_balance_grants').doc('grant-1').get());
+      await assertSucceeds(studentDb.collection('class_balance_grants').doc('grant-1').get());
+      await assertSucceeds(mgrDb.collection('class_balance_grants').doc('grant-1').get());
+      await assertSucceeds(adminDb.collection('class_balance_grants').doc('grant-1').get());
+      await assertFails(mgrDb.collection('class_balance_grants').doc('grant-1').set({ classesGranted: 99 }));
+
+      // Summaries: readable by student, school manager, admin; denied to others & unauth; server-only write
+      await assertFails(unauthDb.collection('class_attendance_summaries').doc('school__SCH-1__student-doc-1').get());
+      await assertFails(otherDb.collection('class_attendance_summaries').doc('school__SCH-1__student-doc-1').get());
+      await assertSucceeds(studentDb.collection('class_attendance_summaries').doc('school__SCH-1__student-doc-1').get());
+      await assertSucceeds(mgrDb.collection('class_attendance_summaries').doc('school__SCH-1__student-doc-1').get());
+      await assertSucceeds(adminDb.collection('class_attendance_summaries').doc('school__SCH-1__student-doc-1').get());
+      // Signed-in check on a non-existent deterministic summary doc succeeds cleanly (exists === false)
+      await assertSucceeds(studentDb.collection('class_attendance_summaries').doc('school__SCH-1__nonexistent').get());
+      await assertFails(unauthDb.collection('class_attendance_summaries').doc('school__SCH-1__nonexistent').get());
+      await assertFails(studentDb.collection('class_attendance_summaries').doc('school__SCH-1__student-doc-1').set({ remainingClassCredits: 999 }));
+    });
   });
 });
+
 
 
 

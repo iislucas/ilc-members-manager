@@ -288,3 +288,193 @@ describe('class-attendance data model', () => {
     expect(ranked.map((r) => r.entry.docId)).toEqual(['live', 'next', 'past']);
   });
 });
+
+import {
+  buildStudentCalendarSummaryDocId,
+  ClassBalanceGrant,
+  ClassBalanceStatus,
+  ClassCheckIn,
+  ClassGrantStatus,
+  ClassGrantType,
+  ClassPaymentModel,
+  computeStudentCalendarSummary,
+  initClassBalanceGrant,
+  initClassCheckIn,
+  isBalanceNeedsAttention,
+} from './class-attendance';
+
+describe('computeStudentCalendarSummary', () => {
+  const identity = {
+    ownerType: ClassCalendarOwnerType.School,
+    ownerId: 'SCH-PARIS',
+    ownerDocId: 'school-doc-1',
+    ownerName: 'ILC Paris',
+    calendarId: 'paris@group.calendar.google.com',
+    memberDocId: 'mem-1',
+    memberId: 'FR101',
+    memberName: 'Alice Martin',
+    memberEmail: 'alice@example.com',
+  };
+
+  function makeCheckIn(eventId: string, classDate: string, status = ClassCheckInStatus.CheckedIn): ClassCheckIn {
+    return {
+      ...initClassCheckIn(),
+      docId: `school__SCH-PARIS__${eventId}__mem-1`,
+      ...identity,
+      calendarEventId: eventId,
+      classSummary: `Class ${eventId}`,
+      classDate,
+      classStartTime: `${classDate}T18:00:00Z`,
+      classStartMs: Date.parse(`${classDate}T18:00:00Z`),
+      checkedInAt: `${classDate}T17:55:00Z`,
+      status,
+    };
+  }
+
+  function makeCreditGrant(
+    docId: string,
+    classesGranted: number,
+    status = ClassGrantStatus.Active,
+  ): ClassBalanceGrant {
+    return {
+      ...initClassBalanceGrant(),
+      docId,
+      ...identity,
+      grantType: ClassGrantType.ClassCredits,
+      classesGranted,
+      status,
+      grantedAt: '2026-12-01T10:00:00Z',
+    };
+  }
+
+  function makeMonthlyGrant(
+    docId: string,
+    validFrom: string,
+    validUntil: string,
+    status = ClassGrantStatus.Active,
+  ): ClassBalanceGrant {
+    return {
+      ...initClassBalanceGrant(),
+      docId,
+      ...identity,
+      grantType: ClassGrantType.MonthlyPass,
+      classesGranted: 0,
+      validFrom,
+      validUntil,
+      status,
+      grantedAt: `${validFrom}T09:00:00Z`,
+    };
+  }
+
+  it('tracks per-class credits through healthy, low, empty, and owed states while ignoring cancelled check-ins and revoked grants', () => {
+    const grants = [
+      makeCreditGrant('g1', 5),
+      makeCreditGrant('g2', 10, ClassGrantStatus.Revoked),
+    ];
+
+    const sHealthy = computeStudentCalendarSummary(
+      identity,
+      [makeCheckIn('e1', '2026-12-02'), makeCheckIn('e2', '2026-12-03', ClassCheckInStatus.Cancelled)],
+      grants,
+      { lowBalanceWarningThreshold: 2 },
+      '2026-12-06',
+    );
+    expect(sHealthy.docId).toBe(buildStudentCalendarSummaryDocId(ClassCalendarOwnerType.School, 'SCH-PARIS', 'mem-1'));
+    expect(sHealthy.totalClassesAttended).toBe(1);
+    expect(sHealthy.totalClassesGranted).toBe(5);
+    expect(sHealthy.remainingClassCredits).toBe(4);
+    expect(sHealthy.activePaymentModel).toBe(ClassPaymentModel.PerClass);
+    expect(sHealthy.balanceStatus).toBe(ClassBalanceStatus.CreditsHealthy);
+    expect(isBalanceNeedsAttention(sHealthy.balanceStatus)).toBe(false);
+
+    const sLow = computeStudentCalendarSummary(
+      identity,
+      [
+        makeCheckIn('e1', '2026-12-01'),
+        makeCheckIn('e2', '2026-12-03'),
+        makeCheckIn('e3', '2026-12-05'),
+      ],
+      grants,
+      { lowBalanceWarningThreshold: 2 },
+      '2026-12-06',
+    );
+    expect(sLow.remainingClassCredits).toBe(2);
+    expect(sLow.balanceStatus).toBe(ClassBalanceStatus.CreditsLow);
+    expect(isBalanceNeedsAttention(sLow.balanceStatus)).toBe(true);
+
+    const sOwed = computeStudentCalendarSummary(
+      identity,
+      [
+        makeCheckIn('e1', '2026-12-01'),
+        makeCheckIn('e2', '2026-12-02'),
+        makeCheckIn('e3', '2026-12-03'),
+        makeCheckIn('e4', '2026-12-04'),
+        makeCheckIn('e5', '2026-12-05'),
+        makeCheckIn('e6', '2026-12-06'),
+      ],
+      grants,
+      { lowBalanceWarningThreshold: 2 },
+      '2026-12-06',
+    );
+    expect(sOwed.remainingClassCredits).toBe(-1);
+    expect(sOwed.balanceStatus).toBe(ClassBalanceStatus.CreditsOwed);
+  });
+
+  it('supports monthly passes (active, expiring soon, expired) and does not burn per-class credits on dates covered by a monthly pass', () => {
+    const monthly = makeMonthlyGrant('m1', '2026-12-01', '2026-12-31');
+    const credits = makeCreditGrant('c1', 3);
+    const checkIns = [
+      makeCheckIn('nov', '2026-11-28'), // outside monthly pass -> uses 1 credit
+      makeCheckIn('dec1', '2026-12-02'), // inside monthly pass -> covered
+      makeCheckIn('dec2', '2026-12-05'), // inside monthly pass -> covered
+    ];
+
+    const sActive = computeStudentCalendarSummary(
+      identity,
+      checkIns,
+      [monthly, credits],
+      { monthlyExpiryWarningDays: 7, lowBalanceWarningThreshold: 2 },
+      '2026-12-06',
+    );
+    expect(sActive.activePaymentModel).toBe(ClassPaymentModel.Both);
+    expect(sActive.totalClassesAttended).toBe(3);
+    expect(sActive.classesAttendedThisMonth).toBe(2);
+    expect(sActive.monthlyPassCoveredClasses).toBe(2);
+    expect(sActive.classesUsedFromCredits).toBe(1);
+    expect(sActive.remainingClassCredits).toBe(2);
+    expect(sActive.balanceStatus).toBe(ClassBalanceStatus.MonthlyActive);
+
+    const sExpiring = computeStudentCalendarSummary(
+      identity,
+      checkIns,
+      [monthly],
+      { monthlyExpiryWarningDays: 7 },
+      '2026-12-27',
+    );
+    expect(sExpiring.balanceStatus).toBe(ClassBalanceStatus.MonthlyExpiringSoon);
+    expect(isBalanceNeedsAttention(sExpiring.balanceStatus)).toBe(true);
+
+    const sExpired = computeStudentCalendarSummary(
+      identity,
+      checkIns,
+      [monthly],
+      { monthlyExpiryWarningDays: 7 },
+      '2027-01-02',
+    );
+    expect(sExpired.balanceStatus).toBe(ClassBalanceStatus.MonthlyExpired);
+  });
+
+  it('marks students with check-ins but no grants as Untracked', () => {
+    const s = computeStudentCalendarSummary(
+      identity,
+      [makeCheckIn('e1', '2026-12-05')],
+      [],
+      {},
+      '2026-12-06',
+    );
+    expect(s.totalClassesAttended).toBe(1);
+    expect(s.activePaymentModel).toBe(ClassPaymentModel.None);
+    expect(s.balanceStatus).toBe(ClassBalanceStatus.Untracked);
+  });
+});
+

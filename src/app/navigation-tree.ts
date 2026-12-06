@@ -105,7 +105,9 @@ export class NavigationTreeService {
         view !== Views.SchoolClassCheckIn &&
         view !== Views.InstructorClassCheckIn &&
         view !== Views.SchoolAttendance &&
-        view !== Views.InstructorAttendance
+        view !== Views.InstructorAttendance &&
+        view !== Views.SchoolStudentAttendance &&
+        view !== Views.InstructorStudentAttendance
       ) {
         this.loadedCheckInTitle.set(null);
       }
@@ -217,7 +219,9 @@ export class NavigationTreeService {
         ? this.featureFlags?.supportChatRollout() ?? null
         : view === Views.ClassCheckIn ||
             view === Views.SchoolAttendance ||
-            view === Views.InstructorAttendance
+            view === Views.InstructorAttendance ||
+            view === Views.SchoolStudentAttendance ||
+            view === Views.InstructorStudentAttendance
           ? this.featureFlags?.classCheckInRollout() ?? null
           : null;
     return [
@@ -284,6 +288,8 @@ export class NavigationTreeService {
       view === Views.InstructorClassCheckIn ||
       view === Views.SchoolAttendance ||
       view === Views.InstructorAttendance ||
+      view === Views.SchoolStudentAttendance ||
+      view === Views.InstructorStudentAttendance ||
       view === Views.EventsCalendar ||
       view === Views.EventView ||
       view === Views.EventEdit ||
@@ -613,6 +619,78 @@ export class NavigationTreeService {
         return [
           this.node(Views.FindAnInstructor, 'Instructors'),
           this.node(Views.InstructorView, inst?.name || instructorId, { instructorId }),
+        ];
+      }
+      case Views.SchoolStudentAttendance: {
+        const schoolId =
+          this.routing.signals[Views.SchoolStudentAttendance].pathVars.schoolId();
+        const school = this.dataService.schools
+          .entries()
+          .find((s) => s.schoolId === schoolId || s.docId === schoolId);
+        const user = this.firebaseState.user();
+        const isManager =
+          !!user &&
+          (user.isAdmin ||
+            (!!school &&
+              (school.ownerMemberDocId === user.member.docId ||
+                (Boolean(user.member.instructorId) &&
+                  (school.ownerInstructorId === user.member.instructorId ||
+                    (school.managerInstructorIds || []).includes(
+                      user.member.instructorId,
+                    ))))));
+        if (isManager) {
+          return [
+            this.node(Views.FindSchool, 'Schools'),
+            this.node(Views.SchoolView, school?.schoolName || schoolId, { schoolId }),
+            this.node(
+              Views.SchoolAttendance,
+              'Attendance & Balances',
+              { schoolId },
+              { tab: 'students' },
+            ),
+          ];
+        }
+        const rollout = this.featureFlags?.classCheckInRollout() ?? null;
+        return [
+          {
+            label: 'My Attendance',
+            url: withParam(this.hrefFor(Views.ClassCheckIn, {}), 'tab', 'history'),
+            ...(rollout ? { badgeIcon: rollout.icon, badgeTitle: rollout.label } : {}),
+          },
+        ];
+      }
+      case Views.InstructorStudentAttendance: {
+        const instructorId =
+          this.routing.signals[Views.InstructorStudentAttendance].pathVars.instructorId();
+        const inst = this.findInstructors.instructors
+          .entries()
+          .find((i) => i.instructorId === instructorId || i.docId === instructorId);
+        const user = this.firebaseState.user();
+        const isManager =
+          !!user &&
+          (user.isAdmin ||
+            user.member.docId === inst?.docId ||
+            (Boolean(user.member.instructorId) &&
+              user.member.instructorId === instructorId));
+        if (isManager) {
+          return [
+            this.node(Views.FindAnInstructor, 'Instructors'),
+            this.node(Views.InstructorView, inst?.name || instructorId, { instructorId }),
+            this.node(
+              Views.InstructorAttendance,
+              'Attendance & Balances',
+              { instructorId },
+              { tab: 'students' },
+            ),
+          ];
+        }
+        const rollout = this.featureFlags?.classCheckInRollout() ?? null;
+        return [
+          {
+            label: 'My Attendance',
+            url: withParam(this.hrefFor(Views.ClassCheckIn, {}), 'tab', 'history'),
+            ...(rollout ? { badgeIcon: rollout.icon, badgeTitle: rollout.label } : {}),
+          },
         ];
       }
       case Views.MembersAreaPost: {
@@ -1123,7 +1201,10 @@ export class NavigationTreeService {
         return this.loadedCheckInTitle() || 'Class Check-In';
       case Views.SchoolAttendance:
       case Views.InstructorAttendance:
-        return this.loadedCheckInTitle() || 'Attendance & QR Codes';
+        return this.loadedCheckInTitle() || 'Attendance & Balances';
+      case Views.SchoolStudentAttendance:
+      case Views.InstructorStudentAttendance:
+        return this.loadedCheckInTitle() || 'Student Attendance & Balance';
       case Views.NewMember:
         return 'New Member';
       case Views.MyStudentView: {

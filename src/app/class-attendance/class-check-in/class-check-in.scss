@@ -334,8 +334,141 @@
   cursor: pointer;
 }
 
+.tab-alert-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  margin-left: 0.3rem;
+  border-radius: 999px;
+  background: #b45309;
+  color: #ffffff;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.favorite-chips-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.balance-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.15rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-decoration: none;
+
+  &.tone-ok {
+    background: #ecfdf5;
+    color: #047857;
+    border: 1px solid #a7f3d0;
+  }
+
+  &.tone-warn {
+    background: #fffbeb;
+    color: #b45309;
+    border: 1px solid #fde68a;
+  }
+
+  &.tone-danger {
+    background: #fef2f2;
+    color: #b91c1c;
+    border: 1px solid #fecaca;
+  }
+
+  &.tone-neutral {
+    background: v.$separator-color;
+    color: v.$text-secondary;
+    border: 1px solid v.$border-color-light;
+  }
+}
+
+.history-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+}
+
+.history-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+
+  h3 {
+    margin: 0;
+    color: v.$heading-accent-color;
+  }
+}
+
+.balance-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 1rem;
+}
+
+.balance-summary-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  background: #ffffff;
+
+  &.needs-attention {
+    border-color: #f59e0b;
+    background: #fffdf5;
+  }
+}
+
+.balance-card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.5rem;
+
+  h4 {
+    margin: 0 0 0.2rem;
+    color: v.$text-primary;
+  }
+}
+
+.balance-card-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  font-size: 0.88rem;
+  color: v.$text-secondary;
+}
+
+.balance-card-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid v.$border-color-light;
+}
+
+.history-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem;
+
+  select,
+  input {
+    flex: 1 1 200px;
+  }
+}
+
 @media (max-width: 600px) {
-  .favorites-grid {
+  .favorites-grid,
+  .balance-cards-grid {
     grid-template-columns: 1fr;
   }
 

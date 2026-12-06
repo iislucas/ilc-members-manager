@@ -13,7 +13,11 @@ import * as admin from 'firebase-admin';
 import {
   handleCancelClassCheckIn,
   handleCheckInToClass,
+  handleGrantClassBalance,
   handleManualCheckInStudent,
+  handleRecomputeCalendarAttendanceSummaries,
+  handleRevokeClassBalanceGrant,
+  handleUpdateClassCalendarSettings,
 } from './class-attendance-actions';
 import {
   geocodeLocationCached,
@@ -22,9 +26,14 @@ import {
 } from './class-index';
 import { buildCheckInManifest } from './checkin-manifest';
 import {
+  buildStudentCalendarSummaryDocId,
+  ClassBalanceStatus,
   ClassCalendarOwnerType,
   ClassCheckInMethod,
   ClassCheckInStatus,
+  ClassGrantStatus,
+  ClassGrantType,
+  ClassPaymentModel,
 } from '../data-model/class-attendance';
 import {
   FEATURE_FLAGS_ALLOWLISTS_SUBCOLLECTION,
@@ -526,6 +535,134 @@ describe('class-attendance Cloud Functions', () => {
       });
       expect(m.start_url).toBe('/check-in');
       expect(m.name).toBe('ILC Class Check-In');
+    });
+  });
+
+  describe('class balance grants, settings, and cached attendance summaries', () => {
+    it('tracks separate grants and check-ins and keeps the cached summary doc in sync', async () => {
+      db.seed(FEATURE_FLAGS_DOC_PATH, {
+        flags: { [FeatureKey.ClassCheckIn]: { stage: FeatureRolloutStage.Public } },
+      });
+
+      // Unauthorized student cannot grant classes
+      await expect(
+        handleGrantClassBalance(db.asFirestore(), {
+          auth: makeAuth('alice@example.com'),
+          data: {
+            ownerType: ClassCalendarOwnerType.School,
+            ownerId: 'SCH-PARIS',
+            memberDocId: 'student-doc-1',
+            grantType: ClassGrantType.ClassCredits,
+            classesGranted: 5,
+          },
+        }),
+      ).rejects.toThrow(/only school managers/i);
+
+      // School manager grants 3 per-class credits
+      const granted = await handleGrantClassBalance(db.asFirestore(), {
+        auth: makeAuth('jean@example.com'),
+        data: {
+          ownerType: ClassCalendarOwnerType.School,
+          ownerId: 'SCH-PARIS',
+          memberDocId: 'student-doc-1',
+          grantType: ClassGrantType.ClassCredits,
+          classesGranted: 3,
+          notes: 'Paid €45 cash',
+        },
+      });
+      expect(granted.grant.classesGranted).toBe(3);
+      expect(granted.summary.totalClassesGranted).toBe(3);
+      expect(granted.summary.remainingClassCredits).toBe(3);
+      expect(granted.summary.balanceStatus).toBe(ClassBalanceStatus.CreditsHealthy);
+
+      // Student checks in to a class -> remaining drops to 2 (low threshold default = 2)
+      const ciRes = await handleCheckInToClass(db.asFirestore(), {
+        auth: makeAuth('alice@example.com'),
+        data: {
+          ownerType: ClassCalendarOwnerType.School,
+          ownerId: 'SCH-PARIS',
+          calendarEventId: 'evt-bal-1',
+          classSummary: 'Evening Class',
+          classStartTime: '2026-12-06T18:00:00Z',
+          classEndTime: '2026-12-06T19:30:00Z',
+          classLocation: 'Paris',
+          method: ClassCheckInMethod.ClassQr,
+        },
+      });
+
+      const summaryDocId = buildStudentCalendarSummaryDocId(
+        ClassCalendarOwnerType.School,
+        'SCH-PARIS',
+        'student-doc-1',
+      );
+      const savedSummary = db.docs.get(`class_attendance_summaries/${summaryDocId}`);
+      expect(savedSummary?.totalClassesAttended).toBe(1);
+      expect(savedSummary?.remainingClassCredits).toBe(2);
+      expect(savedSummary?.balanceStatus).toBe(ClassBalanceStatus.CreditsLow);
+
+      // Cancelling the check-in restores the balance back to 3
+      await handleCancelClassCheckIn(db.asFirestore(), {
+        auth: makeAuth('alice@example.com'),
+        data: { checkInDocId: ciRes.checkIn.docId },
+      });
+      const restoredSummary = db.docs.get(`class_attendance_summaries/${summaryDocId}`);
+      expect(restoredSummary?.totalClassesAttended).toBe(0);
+      expect(restoredSummary?.remainingClassCredits).toBe(3);
+      expect(restoredSummary?.balanceStatus).toBe(ClassBalanceStatus.CreditsHealthy);
+
+      // Revoking the grant updates status & drops totalClassesGranted to 0
+      const revoked = await handleRevokeClassBalanceGrant(db.asFirestore(), {
+        auth: makeAuth('jean@example.com'),
+        data: { grantDocId: granted.grant.docId, reason: 'Entered twice' },
+      });
+      expect(revoked.status).toBe(ClassGrantStatus.Revoked);
+      expect(revoked.summary.totalClassesGranted).toBe(0);
+      expect(revoked.summary.remainingClassCredits).toBe(0);
+    });
+
+    it('supports monthly pass grants and updates existing summaries when calendar defaults change', async () => {
+      db.seed(FEATURE_FLAGS_DOC_PATH, {
+        flags: { [FeatureKey.ClassCheckIn]: { stage: FeatureRolloutStage.Public } },
+      });
+
+      const passRes = await handleGrantClassBalance(db.asFirestore(), {
+        auth: makeAuth('jean@example.com'),
+        data: {
+          ownerType: ClassCalendarOwnerType.School,
+          ownerId: 'SCH-PARIS',
+          memberDocId: 'student-doc-1',
+          grantType: ClassGrantType.MonthlyPass,
+          validFrom: '2026-12-01',
+          validUntil: '2026-12-31',
+          notes: 'December monthly tuition',
+        },
+      });
+      expect(passRes.summary.activePaymentModel).toBe(ClassPaymentModel.Monthly);
+      expect(passRes.summary.activeMonthlyPassUntil).toBe('2026-12-31');
+
+      const settingsRes = await handleUpdateClassCalendarSettings(db.asFirestore(), {
+        auth: makeAuth('jean@example.com'),
+        data: {
+          ownerType: ClassCalendarOwnerType.School,
+          ownerId: 'SCH-PARIS',
+          defaultPaymentModel: ClassPaymentModel.Monthly,
+          defaultClassPackSize: 8,
+          lowBalanceWarningThreshold: 3,
+          monthlyExpiryWarningDays: 5,
+          allowCheckInWhenBalanceEmpty: true,
+        },
+      });
+      expect(settingsRes.settings.defaultClassPackSize).toBe(8);
+      expect(settingsRes.summariesUpdated).toBe(1);
+
+      const recomputeRes = await handleRecomputeCalendarAttendanceSummaries(db.asFirestore(), {
+        auth: makeAuth('jean@example.com'),
+        data: {
+          ownerType: ClassCalendarOwnerType.School,
+          ownerId: 'SCH-PARIS',
+        },
+      });
+      expect(recomputeRes.summariesUpdated).toBe(1);
     });
   });
 });

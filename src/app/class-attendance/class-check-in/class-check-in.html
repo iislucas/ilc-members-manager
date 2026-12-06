@@ -51,6 +51,22 @@
           type="button"
           role="tab"
           class="pill-tab"
+          data-label="My Attendance"
+          [class.active]="activeTab() === ClassCheckInTab.History"
+          [attr.aria-selected]="activeTab() === ClassCheckInTab.History"
+          (click)="setActiveTab(ClassCheckInTab.History)"
+        >
+          My Attendance
+          @if (attendanceService.myAttentionSummaries().length > 0) {
+            <span class="tab-alert-dot" title="Class balance needs attention">
+              {{ attendanceService.myAttentionSummaries().length }}
+            </span>
+          }
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="pill-tab"
           data-label="Settings"
           [class.active]="activeTab() === ClassCheckInTab.Settings"
           [attr.aria-selected]="activeTab() === ClassCheckInTab.Settings"
@@ -126,6 +142,7 @@
         } @else {
           <div class="favorites-grid">
             @for (item of favoritePreviews(); track item.favorite.key) {
+              @let favSummary = attendanceService.mySummaryByOwnerKey().get(item.favorite.key);
               <div class="card favorite-subcard">
                 <div class="favorite-header">
                   <div>
@@ -140,14 +157,29 @@
                     >
                       <h3>{{ item.favorite.ownerName }}</h3>
                     </a>
-                    <span class="identifier-chip">
-                      {{
-                        item.favorite.ownerType === ClassCalendarOwnerType.School
-                          ? 'School'
-                          : 'Instructor'
-                      }}
-                      · {{ item.favorite.ownerId }}
-                    </span>
+                    <div class="favorite-chips-row">
+                      <span class="identifier-chip">
+                        {{
+                          item.favorite.ownerType === ClassCalendarOwnerType.School
+                            ? 'School'
+                            : 'Instructor'
+                        }}
+                        · {{ item.favorite.ownerId }}
+                      </span>
+                      @if (favSummary) {
+                        <a
+                          class="balance-badge"
+                          [class.tone-ok]="attendanceService.balanceStatusTone(favSummary.balanceStatus) === BalanceBadgeTone.Healthy"
+                          [class.tone-warn]="attendanceService.balanceStatusTone(favSummary.balanceStatus) === BalanceBadgeTone.Warning"
+                          [class.tone-danger]="attendanceService.balanceStatusTone(favSummary.balanceStatus) === BalanceBadgeTone.Danger"
+                          [class.tone-neutral]="attendanceService.balanceStatusTone(favSummary.balanceStatus) === BalanceBadgeTone.Neutral"
+                          [href]="attendanceService.studentAttendancePath(favSummary.ownerType, favSummary.ownerId, favSummary.memberDocId)"
+                          title="View your attendance & balance ledger for this calendar"
+                        >
+                          {{ attendanceService.balanceStatusLabel(favSummary) }}
+                        </a>
+                      }
+                    </div>
                   </div>
                   <a
                     class="subtle-button"
@@ -441,35 +473,166 @@
             <button
               type="button"
               class="inline-link-button recent-toggle"
-              (click)="showRecentCheckIns.set(!showRecentCheckIns())"
+              (click)="setActiveTab(ClassCheckInTab.History)"
             >
-              {{ showRecentCheckIns() ? 'Hide' : 'Show' }} My Recent Check-Ins ({{
-                activeRecentCheckIns().length
-              }})
+              View My Attendance &amp; Balances ({{ activeRecentCheckIns().length }})
             </button>
+          </section>
+        }
+      }
 
-            @if (showRecentCheckIns()) {
-              <div class="recent-list">
-                @for (ci of activeRecentCheckIns(); track ci.docId) {
-                  <div class="recent-row">
-                    <div>
-                      <strong>{{ ci.classSummary }}</strong>
-                      <div class="note">
-                        {{ ci.ownerName }} · {{ ci.classStartTime | date: 'medium' }}
+      @case (ClassCheckInTab.History) {
+        @if (!isSignedIn()) {
+          <div class="note-box">
+            <div class="banner-header">
+              <app-icon name="how_to_reg" width="24px" height="24px"></app-icon>
+              <div>
+                <h3>Sign in to see your attendance &amp; class balances</h3>
+                <p>
+                  Sign in to view all classes you have attended, your remaining class credits, and any active monthly passes across every school and instructor calendar.
+                </p>
+              </div>
+            </div>
+            <div class="checkin-actions-row">
+              <a class="button primary-button" [href]="loginHref()">Sign In to Portal</a>
+            </div>
+          </div>
+        } @else {
+          <div class="history-sections">
+            <section class="history-section">
+              <h3>My Class Balances</h3>
+              <p class="note">
+                Shared source of truth with your school or instructor. Open any calendar's ledger to see your full class attendance and grant history.
+              </p>
+
+              @if (attendanceService.myAttendanceSummaries().length === 0) {
+                <div class="note-box">
+                  <p>
+                    No class balance summaries yet. Once you check in to a class or your instructor grants you class credits or a monthly pass, it will appear here.
+                  </p>
+                </div>
+              } @else {
+                <div class="balance-cards-grid">
+                  @for (s of attendanceService.myAttendanceSummaries(); track s.docId) {
+                    <div
+                      class="card balance-summary-card"
+                      [class.needs-attention]="isBalanceNeedsAttention(s.balanceStatus)"
+                    >
+                      <div class="balance-card-header">
+                        <div>
+                          <h4>{{ s.ownerName }}</h4>
+                          <span class="identifier-chip">
+                            {{ s.ownerType === ClassCalendarOwnerType.School ? 'School' : 'Instructor' }}
+                            · {{ s.ownerId }}
+                          </span>
+                        </div>
+                        <span
+                          class="balance-badge"
+                          [class.tone-ok]="attendanceService.balanceStatusTone(s.balanceStatus) === BalanceBadgeTone.Healthy"
+                          [class.tone-warn]="attendanceService.balanceStatusTone(s.balanceStatus) === BalanceBadgeTone.Warning"
+                          [class.tone-danger]="attendanceService.balanceStatusTone(s.balanceStatus) === BalanceBadgeTone.Danger"
+                          [class.tone-neutral]="attendanceService.balanceStatusTone(s.balanceStatus) === BalanceBadgeTone.Neutral"
+                        >
+                          {{ attendanceService.balanceStatusLabel(s) }}
+                        </span>
+                      </div>
+
+                      <div class="balance-card-metrics">
+                        <span><strong>{{ s.totalClassesAttended }}</strong> attended</span>
+                        @if (s.totalClassesGranted > 0) {
+                          <span><strong>{{ s.totalClassesGranted }}</strong> granted</span>
+                        }
+                        @if (s.activeMonthlyPassUntil) {
+                          <span>Pass until <strong>{{ s.activeMonthlyPassUntil }}</strong></span>
+                        }
+                        @if (s.lastAttendedDate) {
+                          <span>Last: {{ s.lastAttendedDate }}</span>
+                        }
+                      </div>
+
+                      <div class="balance-card-footer">
+                        <a
+                          class="subtle-button"
+                          [href]="attendanceService.studentAttendancePath(s.ownerType, s.ownerId, s.memberDocId)"
+                        >
+                          View Attendance &amp; Grants
+                        </a>
+                        <a
+                          class="inline-link-button"
+                          [href]="attendanceService.calendarCheckInPath(s.ownerType, s.ownerId)"
+                        >
+                          Check In
+                        </a>
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      class="delete-button"
-                      (click)="undoCheckIn(ci.docId, ci.classSummary)"
-                    >
-                      Undo
-                    </button>
-                  </div>
-                }
-              </div>
-            }
-          </section>
+                  }
+                </div>
+              }
+            </section>
+
+            <section class="history-section">
+              <h3>Classes Attended ({{ filteredHistoryCheckIns().length }})</h3>
+
+              @if (activeRecentCheckIns().length > 0) {
+                <div class="history-filters">
+                  <select
+                    aria-label="Filter by calendar"
+                    [ngModel]="historyOwnerFilter()"
+                    (ngModelChange)="historyOwnerFilter.set($event)"
+                  >
+                    <option value="">All calendars</option>
+                    @for (opt of historyCalendarOptions(); track opt.key) {
+                      <option [value]="opt.key">{{ opt.name }}</option>
+                    }
+                  </select>
+                  <input
+                    type="text"
+                    placeholder="Search classes..."
+                    [ngModel]="historySearch()"
+                    (ngModelChange)="historySearch.set($event)"
+                  />
+                </div>
+              }
+
+              @if (filteredHistoryCheckIns().length === 0) {
+                <div class="note-box">
+                  <p>
+                    @if (activeRecentCheckIns().length === 0) {
+                      You haven't checked in to any classes yet.
+                    } @else {
+                      No attended classes match the selected filter.
+                    }
+                  </p>
+                </div>
+              } @else {
+                <div class="recent-list">
+                  @for (ci of filteredHistoryCheckIns(); track ci.docId) {
+                    <div class="recent-row">
+                      <div>
+                        <strong>{{ ci.classSummary }}</strong>
+                        <div class="note">
+                          <a
+                            class="inline-link-button"
+                            [href]="attendanceService.studentAttendancePath(ci.ownerType, ci.ownerId, ci.memberDocId)"
+                          >
+                            {{ ci.ownerName }}
+                          </a>
+                          · {{ ci.classStartTime | date: 'EEE, MMM d, y · shortTime' }}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        class="delete-button"
+                        (click)="undoCheckIn(ci.docId, ci.classSummary)"
+                      >
+                        Undo
+                      </button>
+                    </div>
+                  }
+                </div>
+              }
+            </section>
+          </div>
         }
       }
 

@@ -16,21 +16,29 @@ import { FeatureFlagsService } from '../../feature-flags.service';
 import { DataManagerService } from '../../data-manager.service';
 import { FindInstructorsService } from '../../find-instructors.service';
 import {
+  BalanceBadgeTone,
   ClassAttendanceService,
   GeolocationStatus,
 } from '../class-attendance.service';
 import { PwaManifestService } from '../pwa-manifest.service';
 import { Views } from '../../app.config';
+import { initMember } from '../../../../functions/src/data-model/members';
 import {
   CheckInPreferences,
+  ClassBalanceStatus,
   ClassCalendarOwnerType,
+  ClassCheckInStatus,
   initCheckInPreferences,
+  initClassCheckIn,
+  initStudentCalendarAttendanceSummary,
+  StudentCalendarAttendanceSummary,
 } from '../../../../functions/src/data-model/class-attendance';
 
 function setupComponent(options: {
   enabled: boolean;
   favoritesCount: number;
   urlTab?: string;
+  signedIn?: boolean;
 }) {
   const tabSignal = signal(options.urlTab || '');
   const prefs: CheckInPreferences = {
@@ -52,6 +60,41 @@ function setupComponent(options: {
         : [],
   };
 
+  const sampleSummary: StudentCalendarAttendanceSummary = {
+    ...initStudentCalendarAttendanceSummary(),
+    docId: 'school__SCH-PARIS__mem-1',
+    ownerType: ClassCalendarOwnerType.School,
+    ownerId: 'SCH-PARIS',
+    ownerDocId: 'school-doc-1',
+    ownerName: 'ILC Paris',
+    memberDocId: 'mem-1',
+    memberId: 'FR101',
+    memberName: 'Alice Martin',
+    totalClassesAttended: 4,
+    totalClassesGranted: 5,
+    classesUsedFromCredits: 4,
+    remainingClassCredits: 1,
+    balanceStatus: ClassBalanceStatus.CreditsLow,
+    lastAttendedDate: '2026-12-05',
+  };
+
+  const sampleCheckIn = {
+    ...initClassCheckIn(),
+    docId: 'school__SCH-PARIS__evt-1__mem-1',
+    ownerType: ClassCalendarOwnerType.School,
+    ownerId: 'SCH-PARIS',
+    ownerDocId: 'school-doc-1',
+    ownerName: 'ILC Paris',
+    calendarEventId: 'evt-1',
+    classSummary: 'Tuesday Forms',
+    classStartTime: '2026-12-05T18:00:00Z',
+    classStartMs: Date.parse('2026-12-05T18:00:00Z'),
+    classDate: '2026-12-05',
+    memberDocId: 'mem-1',
+    memberName: 'Alice Martin',
+    status: ClassCheckInStatus.CheckedIn,
+  };
+
   const mockRouting = {
     signals: {
       [Views.ClassCheckIn]: {
@@ -62,8 +105,18 @@ function setupComponent(options: {
     navigateTo: vi.fn(),
   } as never as RoutingService<never>;
 
+  const mockUser = options.signedIn
+    ? {
+        isAdmin: false,
+        member: { ...initMember(), docId: 'mem-1', name: 'Alice Martin' },
+        memberProfiles: [],
+        schoolsManaged: [],
+        firebaseUser: { email: 'alice@example.com' },
+      }
+    : null;
+
   const mockFirebaseState = {
-    user: signal(null),
+    user: signal(mockUser),
     offerPasswordSetup: signal(false),
     passwordSavedNotice: signal(false),
     completedEmailLinkSignIn: signal(null),
@@ -82,11 +135,17 @@ function setupComponent(options: {
     instructors: { entries: signal([]), loading: signal(false) },
   } as never as FindInstructorsService;
 
+  const summaries = options.signedIn ? [sampleSummary] : [];
+  const summaryMap = new Map(summaries.map((s) => [`${s.ownerType}:${s.ownerId}`, s]));
+
   const mockAttendance = {
     preferences: signal(prefs),
     preferencesLoaded: signal(true),
     favoriteKeys: signal(new Set(prefs.favorites.map((f) => f.key))),
-    myRecentCheckIns: signal([]),
+    myRecentCheckIns: signal(options.signedIn ? [sampleCheckIn] : []),
+    myAttendanceSummaries: signal(summaries),
+    mySummaryByOwnerKey: signal(summaryMap),
+    myAttentionSummaries: signal(summaries),
     activeCheckInByClassKey: signal(new Map()),
     userCoords: signal(null),
     geolocationStatus: signal(GeolocationStatus.Idle),
@@ -96,6 +155,11 @@ function setupComponent(options: {
     calendarCheckInPath: (t: ClassCalendarOwnerType, id: string) => `/check-in/${t}/${id}`,
     classCheckInPath: (t: ClassCalendarOwnerType, id: string, e: string) =>
       `/check-in/${t}/${id}/class/${e}`,
+    studentAttendancePath: (t: ClassCalendarOwnerType, id: string, m: string) =>
+      `/${t === ClassCalendarOwnerType.School ? 'schools' : 'instructors'}/${id}/attendance/student/${m}`,
+    balanceStatusLabel: (s: StudentCalendarAttendanceSummary) =>
+      `${s.remainingClassCredits} class left (low)`,
+    balanceStatusTone: () => BalanceBadgeTone.Warning,
     classLookupKey: (t: ClassCalendarOwnerType, id: string, e: string) => `${t}:${id}:${e}`,
   } as never as ClassAttendanceService;
 
@@ -153,5 +217,19 @@ describe('ClassCheckInComponent', () => {
     });
     const activeTab = fixture.nativeElement.querySelector('.pill-tab.active');
     expect(activeTab?.textContent?.trim()).toBe('Settings');
+  });
+
+  it('renders per-calendar balances and attended classes on the My Attendance tab', () => {
+    const { fixture } = setupComponent({
+      enabled: true,
+      favoritesCount: 1,
+      urlTab: ClassCheckInTab.History,
+      signedIn: true,
+    });
+    const text = fixture.nativeElement.textContent as string;
+    expect(text).toContain('My Class Balances');
+    expect(text).toContain('ILC Paris');
+    expect(text).toContain('1 class left (low)');
+    expect(text).toContain('Tuesday Forms');
   });
 });

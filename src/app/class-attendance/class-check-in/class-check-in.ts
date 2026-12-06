@@ -30,6 +30,7 @@ import { FeatureFlagsService } from '../../feature-flags.service';
 import { DataManagerService } from '../../data-manager.service';
 import { FindInstructorsService } from '../../find-instructors.service';
 import {
+  BalanceBadgeTone,
   ClassAttendanceService,
   GeolocationStatus,
 } from '../class-attendance.service';
@@ -50,6 +51,7 @@ import {
   ClassCheckInStatus,
   ClassIndexEntry,
   ClassTimeProximity,
+  isBalanceNeedsAttention,
   rankCalendarClassesByTime,
   rankClassesForCheckIn,
   RankedClassProposal,
@@ -58,6 +60,7 @@ import {
 export enum ClassCheckInTab {
   Favorites = 'favorites',
   Now = 'now',
+  History = 'history',
   Settings = 'settings',
 }
 
@@ -99,6 +102,8 @@ export class ClassCheckInComponent implements OnInit, OnDestroy {
   protected readonly ClassTimeProximity = ClassTimeProximity;
   protected readonly ClassCheckInStatus = ClassCheckInStatus;
   protected readonly GeolocationStatus = GeolocationStatus;
+  protected readonly BalanceBadgeTone = BalanceBadgeTone;
+  protected readonly isBalanceNeedsAttention = isBalanceNeedsAttention;
 
   protected readonly user = this.firebaseState.user;
   protected readonly isSignedIn = computed(() => Boolean(this.user()));
@@ -111,6 +116,7 @@ export class ClassCheckInComponent implements OnInit, OnDestroy {
     if (
       urlTab === ClassCheckInTab.Favorites ||
       urlTab === ClassCheckInTab.Now ||
+      urlTab === ClassCheckInTab.History ||
       urlTab === ClassCheckInTab.Settings
     ) {
       return urlTab;
@@ -128,6 +134,10 @@ export class ClassCheckInComponent implements OnInit, OnDestroy {
   protected readonly indexError = signal<string | null>(null);
   protected readonly searchFilter = signal('');
   protected readonly showRecentCheckIns = signal(false);
+
+  // My Attendance tab filters.
+  protected readonly historyOwnerFilter = signal('');
+  protected readonly historySearch = signal('');
 
   // Per-class action state.
   protected readonly busyClassKey = signal<string | null>(null);
@@ -243,6 +253,37 @@ export class ClassCheckInComponent implements OnInit, OnDestroy {
       .myRecentCheckIns()
       .filter((c) => c.status === ClassCheckInStatus.CheckedIn),
   );
+
+  protected readonly historyCalendarOptions = computed(() => {
+    const map = new Map<string, string>();
+    for (const s of this.attendanceService.myAttendanceSummaries()) {
+      map.set(`${s.ownerType}:${s.ownerId}`, s.ownerName || s.ownerId);
+    }
+    for (const ci of this.activeRecentCheckIns()) {
+      const key = `${ci.ownerType}:${ci.ownerId}`;
+      if (!map.has(key)) {
+        map.set(key, ci.ownerName || ci.ownerId);
+      }
+    }
+    return [...map.entries()]
+      .map(([key, name]) => ({ key, name }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  });
+
+  protected readonly filteredHistoryCheckIns = computed(() => {
+    const ownerFilter = this.historyOwnerFilter();
+    const q = this.historySearch().trim().toLowerCase();
+    return this.activeRecentCheckIns().filter((ci) => {
+      if (ownerFilter && `${ci.ownerType}:${ci.ownerId}` !== ownerFilter) {
+        return false;
+      }
+      if (q) {
+        const hay = `${ci.classSummary} ${ci.ownerName} ${ci.classDate} ${ci.classLocation}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  });
 
   constructor() {
     // Keep autocomplete sets synced with loaded schools and instructors that have class calendars.

@@ -30,8 +30,10 @@ import { FirebaseStateService } from '../firebase-state.service';
 import { ClassCalendarService } from '../class-calendar.service';
 import { FirestoreCollection, FirestoreSubcollection } from '../../../functions/src/data-model/collections';
 import {
+  buildClassCalendarSettingsDocId,
   buildClassIndexDocId,
   buildFavoriteKey,
+  buildStudentCalendarSummaryDocId,
   CancelClassCheckInRequest,
   CancelClassCheckInResponse,
   CHECK_IN_PREFERENCES_DOC_ID,
@@ -39,20 +41,37 @@ import {
   CheckInPreferences,
   CheckInToClassRequest,
   CheckInToClassResponse,
+  ClassBalanceGrant,
+  ClassBalanceStatus,
   ClassCalendarOwnerType,
+  ClassCalendarSettings,
   ClassCheckIn,
   ClassCheckInStatus,
   ClassIndexEntry,
   firestoreDocToCheckInPreferences,
+  firestoreDocToClassBalanceGrant,
+  firestoreDocToClassCalendarSettings,
   firestoreDocToClassCheckIn,
   firestoreDocToClassIndexEntry,
+  firestoreDocToStudentCalendarAttendanceSummary,
   GeoCoordinates,
   googleEventToClassIndexEntry,
+  GrantClassBalanceRequest,
+  GrantClassBalanceResponse,
   initCheckInPreferences,
+  initClassCalendarSettings,
+  isBalanceNeedsAttention,
   ManualCheckInStudentRequest,
   ManualCheckInStudentResponse,
+  RecomputeCalendarSummariesRequest,
+  RecomputeCalendarSummariesResponse,
+  RevokeClassBalanceGrantRequest,
+  RevokeClassBalanceGrantResponse,
+  StudentCalendarAttendanceSummary,
   SyncClassCalendarIndexRequest,
   SyncClassCalendarIndexResponse,
+  UpdateClassCalendarSettingsRequest,
+  UpdateClassCalendarSettingsResponse,
 } from '../../../functions/src/data-model/class-attendance';
 
 export enum GeolocationStatus {
@@ -61,6 +80,13 @@ export enum GeolocationStatus {
   Granted = 'granted',
   Denied = 'denied',
   Unavailable = 'unavailable',
+}
+
+export enum BalanceBadgeTone {
+  Healthy = 'healthy',
+  Warning = 'warning',
+  Danger = 'danger',
+  Neutral = 'neutral',
 }
 
 export interface CalendarOwnerMetadata {
@@ -87,6 +113,7 @@ export class ClassAttendanceService implements OnDestroy {
   readonly preferencesLoaded = signal(false);
 
   readonly myRecentCheckIns = signal<ClassCheckIn[]>([]);
+  readonly myAttendanceSummaries = signal<StudentCalendarAttendanceSummary[]>([]);
   readonly userCoords = signal<GeoCoordinates | null>(null);
   readonly geolocationStatus = signal<GeolocationStatus>(GeolocationStatus.Idle);
 
@@ -105,8 +132,23 @@ export class ClassAttendanceService implements OnDestroy {
     return map;
   });
 
+  // Map from `${ownerType}:${ownerId}` to the signed-in student's cached summary doc.
+  readonly mySummaryByOwnerKey = computed(() => {
+    const map = new Map<string, StudentCalendarAttendanceSummary>();
+    for (const summary of this.myAttendanceSummaries()) {
+      map.set(buildFavoriteKey(summary.ownerType, summary.ownerId), summary);
+    }
+    return map;
+  });
+
+  // Summaries where the student's balance is running low, empty, owed, or expiring soon.
+  readonly myAttentionSummaries = computed(() =>
+    this.myAttendanceSummaries().filter((s) => isBalanceNeedsAttention(s.balanceStatus)),
+  );
+
   private unsubPrefs: Unsubscribe | null = null;
   private unsubMyCheckIns: Unsubscribe | null = null;
+  private unsubMySummaries: Unsubscribe | null = null;
   private activeMemberDocId: string | null = null;
 
   constructor() {
@@ -120,6 +162,7 @@ export class ClassAttendanceService implements OnDestroy {
 
       if (!memberDocId) {
         this.myRecentCheckIns.set([]);
+        this.myAttendanceSummaries.set([]);
         this.preferences.set(this.readLocalPreferences());
         this.preferencesLoaded.set(true);
         return;
@@ -155,6 +198,10 @@ export class ClassAttendanceService implements OnDestroy {
     if (this.unsubMyCheckIns) {
       this.unsubMyCheckIns();
       this.unsubMyCheckIns = null;
+    }
+    if (this.unsubMySummaries) {
+      this.unsubMySummaries();
+      this.unsubMySummaries = null;
     }
   }
 
@@ -196,7 +243,7 @@ export class ClassAttendanceService implements OnDestroy {
       collection(db, FirestoreCollection.ClassCheckIns),
       where('memberDocId', '==', memberDocId),
       orderBy('classStartMs', 'desc'),
-      limit(60),
+      limit(150),
     );
     this.unsubMyCheckIns = onSnapshot(
       checkInsQuery,
@@ -206,6 +253,23 @@ export class ClassAttendanceService implements OnDestroy {
       },
       (err) => {
         console.warn('[ClassAttendanceService] My check-ins listener error:', err);
+      },
+    );
+
+    const summariesQuery = query(
+      collection(db, FirestoreCollection.ClassAttendanceSummaries),
+      where('memberDocId', '==', memberDocId),
+      orderBy('lastUpdated', 'desc'),
+      limit(50),
+    );
+    this.unsubMySummaries = onSnapshot(
+      summariesQuery,
+      (snap) => {
+        const items = snap.docs.map((d) => firestoreDocToStudentCalendarAttendanceSummary(d));
+        this.myAttendanceSummaries.set(items);
+      },
+      (err) => {
+        console.warn('[ClassAttendanceService] My summaries listener error:', err);
       },
     );
   }
@@ -501,6 +565,154 @@ export class ClassAttendanceService implements OnDestroy {
     return snap.docs.map((d) => firestoreDocToClassCheckIn(d));
   }
 
+  // Loads all cached per-student attendance & balance summaries for a calendar (owner/manager/admin).
+  async loadOwnerAttendanceSummaries(
+    ownerType: ClassCalendarOwnerType,
+    ownerDocId: string,
+    maxCount = 300,
+  ): Promise<StudentCalendarAttendanceSummary[]> {
+    const db = this.db;
+    if (!db || !ownerDocId) return [];
+    const q = query(
+      collection(db, FirestoreCollection.ClassAttendanceSummaries),
+      where('ownerType', '==', ownerType),
+      where('ownerDocId', '==', ownerDocId),
+      orderBy('lastUpdated', 'desc'),
+      limit(maxCount),
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => firestoreDocToStudentCalendarAttendanceSummary(d));
+  }
+
+  // Loads calendar-level attendance & class balance defaults (falling back to defaults if not set).
+  async loadCalendarSettings(
+    ownerType: ClassCalendarOwnerType,
+    ownerId: string,
+    ownerDocId = '',
+    ownerName = '',
+  ): Promise<ClassCalendarSettings> {
+    const settingsDocId = buildClassCalendarSettingsDocId(ownerType, ownerId);
+    const fallback: ClassCalendarSettings = {
+      ...initClassCalendarSettings(),
+      docId: settingsDocId,
+      ownerType,
+      ownerId,
+      ownerDocId,
+      ownerName,
+    };
+    const db = this.db;
+    if (!db || !ownerId) return fallback;
+    const snap = await getDoc(doc(db, FirestoreCollection.ClassCalendarSettings, settingsDocId));
+    if (!snap.exists()) return fallback;
+    return firestoreDocToClassCalendarSettings(snap);
+  }
+
+  // Loads the single cached summary document for one (calendar, student) pair.
+  async loadStudentCalendarSummary(
+    ownerType: ClassCalendarOwnerType,
+    ownerId: string,
+    memberDocId: string,
+  ): Promise<StudentCalendarAttendanceSummary | null> {
+    const db = this.db;
+    if (!db || !ownerId || !memberDocId) return null;
+    const summaryDocId = buildStudentCalendarSummaryDocId(ownerType, ownerId, memberDocId);
+    const snap = await getDoc(
+      doc(db, FirestoreCollection.ClassAttendanceSummaries, summaryDocId),
+    );
+    return snap.exists() ? firestoreDocToStudentCalendarAttendanceSummary(snap) : null;
+  }
+
+  // Loads all attendance check-ins for one student on one calendar (accessible to student & calendar owner).
+  async loadStudentCalendarCheckIns(
+    ownerType: ClassCalendarOwnerType,
+    ownerDocId: string,
+    memberDocId: string,
+    maxCount = 300,
+  ): Promise<ClassCheckIn[]> {
+    const db = this.db;
+    if (!db || !ownerDocId || !memberDocId) return [];
+    const q = query(
+      collection(db, FirestoreCollection.ClassCheckIns),
+      where('ownerType', '==', ownerType),
+      where('ownerDocId', '==', ownerDocId),
+      where('memberDocId', '==', memberDocId),
+      orderBy('classStartMs', 'desc'),
+      limit(maxCount),
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => firestoreDocToClassCheckIn(d));
+  }
+
+  // Loads all class balance grants (credits & monthly passes) for one student on one calendar.
+  async loadStudentCalendarGrants(
+    ownerType: ClassCalendarOwnerType,
+    ownerDocId: string,
+    memberDocId: string,
+    maxCount = 200,
+  ): Promise<ClassBalanceGrant[]> {
+    const db = this.db;
+    if (!db || !ownerDocId || !memberDocId) return [];
+    const q = query(
+      collection(db, FirestoreCollection.ClassBalanceGrants),
+      where('ownerType', '==', ownerType),
+      where('ownerDocId', '==', ownerDocId),
+      where('memberDocId', '==', memberDocId),
+      orderBy('grantedAt', 'desc'),
+      limit(maxCount),
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => firestoreDocToClassBalanceGrant(d));
+  }
+
+  // Grants per-class credits or a monthly pass to a student on a calendar.
+  async grantClassBalance(
+    request: GrantClassBalanceRequest,
+  ): Promise<GrantClassBalanceResponse> {
+    const fn = httpsCallable<GrantClassBalanceRequest, GrantClassBalanceResponse>(
+      this.functions,
+      'grantClassBalance',
+    );
+    const result = await fn(request);
+    return result.data;
+  }
+
+  // Revokes an existing grant while preserving the audit trail.
+  async revokeClassBalanceGrant(
+    grantDocId: string,
+    reason?: string,
+  ): Promise<RevokeClassBalanceGrantResponse> {
+    const fn = httpsCallable<RevokeClassBalanceGrantRequest, RevokeClassBalanceGrantResponse>(
+      this.functions,
+      'revokeClassBalanceGrant',
+    );
+    const result = await fn({ grantDocId, reason });
+    return result.data;
+  }
+
+  // Updates calendar defaults (payment model, default pack size, low-balance thresholds) and refreshes summaries.
+  async updateCalendarSettings(
+    request: UpdateClassCalendarSettingsRequest,
+  ): Promise<UpdateClassCalendarSettingsResponse> {
+    const fn = httpsCallable<
+      UpdateClassCalendarSettingsRequest,
+      UpdateClassCalendarSettingsResponse
+    >(this.functions, 'updateClassCalendarSettings');
+    const result = await fn(request);
+    return result.data;
+  }
+
+  // Recomputes cached summary documents for a calendar (or a single student on that calendar).
+  async recomputeCalendarSummaries(
+    request: RecomputeCalendarSummariesRequest,
+  ): Promise<RecomputeCalendarSummariesResponse> {
+    const fn = httpsCallable<
+      RecomputeCalendarSummariesRequest,
+      RecomputeCalendarSummariesResponse
+    >(this.functions, 'recomputeCalendarAttendanceSummaries');
+    const result = await fn(request);
+    return result.data;
+  }
+
   // Key used for O(1) lookup of whether the current user is checked into a class.
   classLookupKey(
     ownerType: ClassCalendarOwnerType,
@@ -529,6 +741,63 @@ export class ClassAttendanceService implements OnDestroy {
     return ownerType === ClassCalendarOwnerType.School
       ? `/schools/${encodeURIComponent(ownerId)}/attendance`
       : `/instructors/${encodeURIComponent(ownerId)}/attendance`;
+  }
+
+  // Canonical relative path for the shared per-student × calendar attendance & balance view.
+  studentAttendancePath(
+    ownerType: ClassCalendarOwnerType,
+    ownerId: string,
+    memberDocId: string,
+  ): string {
+    return ownerType === ClassCalendarOwnerType.School
+      ? `/schools/${encodeURIComponent(ownerId)}/attendance/student/${encodeURIComponent(memberDocId)}`
+      : `/instructors/${encodeURIComponent(ownerId)}/attendance/student/${encodeURIComponent(memberDocId)}`;
+  }
+
+  // Human-readable concise label describing a student's balance status on a calendar.
+  balanceStatusLabel(summary: StudentCalendarAttendanceSummary): string {
+    switch (summary.balanceStatus) {
+      case ClassBalanceStatus.MonthlyActive:
+        return summary.activeMonthlyPassUntil
+          ? `Monthly pass until ${summary.activeMonthlyPassUntil}`
+          : 'Monthly pass active';
+      case ClassBalanceStatus.MonthlyExpiringSoon:
+        return summary.activeMonthlyPassUntil
+          ? `Monthly pass expires ${summary.activeMonthlyPassUntil}`
+          : 'Monthly pass expiring soon';
+      case ClassBalanceStatus.MonthlyExpired:
+        return summary.activeMonthlyPassUntil
+          ? `Monthly pass expired (${summary.activeMonthlyPassUntil})`
+          : 'Monthly pass expired';
+      case ClassBalanceStatus.CreditsHealthy:
+        return `${summary.remainingClassCredits} ${summary.remainingClassCredits === 1 ? 'class' : 'classes'} left`;
+      case ClassBalanceStatus.CreditsLow:
+        return `Running low · ${summary.remainingClassCredits} ${summary.remainingClassCredits === 1 ? 'class' : 'classes'} left`;
+      case ClassBalanceStatus.CreditsEmpty:
+        return '0 classes left';
+      case ClassBalanceStatus.CreditsOwed:
+        return `${Math.abs(summary.remainingClassCredits)} ${Math.abs(summary.remainingClassCredits) === 1 ? 'class' : 'classes'} owed`;
+      default:
+        return 'No balance tracked';
+    }
+  }
+
+  // Semantic visual tone for balance status badges & alert banners.
+  balanceStatusTone(status: ClassBalanceStatus): BalanceBadgeTone {
+    switch (status) {
+      case ClassBalanceStatus.MonthlyActive:
+      case ClassBalanceStatus.CreditsHealthy:
+        return BalanceBadgeTone.Healthy;
+      case ClassBalanceStatus.CreditsLow:
+      case ClassBalanceStatus.MonthlyExpiringSoon:
+        return BalanceBadgeTone.Warning;
+      case ClassBalanceStatus.CreditsEmpty:
+      case ClassBalanceStatus.CreditsOwed:
+      case ClassBalanceStatus.MonthlyExpired:
+        return BalanceBadgeTone.Danger;
+      default:
+        return BalanceBadgeTone.Neutral;
+    }
   }
 
   // Converts an internal path into a full absolute URL for QR codes and sharing.
