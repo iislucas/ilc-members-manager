@@ -1,7 +1,16 @@
-import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  inject,
+  Injector,
+  input,
+} from '@angular/core';
 import { InstructorPublicData, Member } from '../../../functions/src/data-model/members';
+import { extractGoogleCalendarId } from '../../../functions/src/calendar.types';
 import { CommonModule } from '@angular/common';
 import { IconComponent } from '../icons/icon.component';
+import { FeatureFlagsService } from '../feature-flags.service';
 
 @Component({
   selector: 'app-instructor-card',
@@ -12,10 +21,31 @@ import { IconComponent } from '../icons/icon.component';
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class InstructorCardComponent {
+  private injector = inject(Injector);
+  private featureFlags: FeatureFlagsService | null = (() => {
+    try {
+      return this.injector.get(FeatureFlagsService, null);
+    } catch {
+      return null;
+    }
+  })();
+
   instructor = input.required<InstructorPublicData>();
 
   // Link to the instructor's dedicated public profile page (hash route).
   profileHref = computed(() => `/instructors/${this.instructor().instructorId}`);
+
+  hasClassCalendar = computed(() =>
+    Boolean(extractGoogleCalendarId(this.instructor().publicClassGoogleCalendarId || '')),
+  );
+
+  isCheckInEnabled = computed(
+    () => this.instructor().classCheckInEnabled === true && this.hasClassCalendar(),
+  );
+
+  classCheckInAvailable = computed(() =>
+    this.featureFlags ? this.featureFlags.classCheckInAvailable() : true,
+  );
 
   // Whether the instructor holds the Grandmaster tag, in which case individual
   // student/application level chips are suppressed in the listing.

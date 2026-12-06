@@ -91,4 +91,30 @@ describe('InstructorCardComponent', () => {
     expect(el.querySelectorAll('.level-chip').length).toBe(0);
     expect(el.querySelector('.tag-chip')?.textContent?.trim()).toBe('grandmaster');
   });
+
+  it('renders Check In button only when both a Google Calendar and classCheckInEnabled are set', () => {
+    setInstructor({ publicClassGoogleCalendarId: '', classCheckInEnabled: false });
+    expect(fixture.nativeElement.textContent).not.toContain('Check In');
+
+    // Calendar without opt-in: shows Class Calendar only
+    setInstructor({
+      publicClassGoogleCalendarId: 'inst-101@group.calendar.google.com',
+      classCheckInEnabled: false,
+    });
+    expect(fixture.nativeElement.textContent).toContain('Class Calendar');
+    expect(fixture.nativeElement.textContent).not.toContain('Check In');
+
+    // Calendar with opt-in: shows both Class Calendar and Check In
+    setInstructor({
+      publicClassGoogleCalendarId: 'inst-101@group.calendar.google.com',
+      classCheckInEnabled: true,
+    });
+    const links: HTMLAnchorElement[] = Array.from(
+      fixture.nativeElement.querySelectorAll('a.subtle-button'),
+    );
+    const calLink = links.find((a) => a.textContent?.includes('Class Calendar'));
+    const checkInLink = links.find((a) => a.textContent?.includes('Check In'));
+    expect(calLink?.getAttribute('href')).toBe('/calendar/instructor/I-101');
+    expect(checkInLink?.getAttribute('href')).toBe('/check-in/instructor/I-101');
+  });
 });

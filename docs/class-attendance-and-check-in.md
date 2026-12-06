@@ -2,11 +2,14 @@
 
 This document describes the architecture, data model, QR code flows, standalone PWA installation, and security rules for **Class Check-In & Attendance Tracking**.
 
-## Rollout Stage (Fishfood + Linked-Calendar Auto-Enable)
+## Availability, Opt-In & Graduation
 
-The feature is gated by `FeatureKey.ClassCheckIn` (`classCheckIn`) in `/system/feature-flags`, defaulting to `FeatureRolloutStage.Fishfood` (admins + manually allowlisted testers in `/system/feature-flags/allowlists/{email}`). Whenever the rollout stage is not `Off`, Class Check-In is also **automatically enabled** for any signed-in member whose primary school, primary instructor, managed school, or own instructor profile has a linked Google Class Calendar (`schoolClassGoogleCalendarId` / `publicClassGoogleCalendarId`). Both the Angular UI (`FeatureFlagsService.classCheckInEnabled()`) and all backend Cloud Functions (`assertClassCheckInEnabled()`) enforce the exact same rules, with `FeatureRolloutStage.Off` preserved as a strict emergency kill switch.
+Class Check-In & Attendance has graduated out of the admin **Settings -> Features** testing panel (no fishfood/beta badge). An emergency `Off` kill switch remains honored via `/system/feature-flags` (`classCheckIn: { stage: 'off' }`).
 
-When a school has a linked Google Class Calendar, the School Edit page (`/schools/:schoolId/edit` and `/my-schools/:schoolId/edit`) surfaces quick links to **Class Calendar**, **Class Check-In**, **Check-In Settings**, **Check-In QR Codes**, **Attendance Roster**, and **Student Balances** alongside **Students** and **View Public Listing**.
+- **Explicit Opt-In (`classCheckInEnabled`)**: Instructors (in **My Profile** / **Member Details**) and school managers (in **School Edit**) opt in via the **Enable Class Check-In & Attendance** checkbox right under their **Class Calendar** field. The toggle requires a valid Google Class Calendar link (`publicClassGoogleCalendarId` / `schoolClassGoogleCalendarId`) to enable, and clearing the calendar link automatically turns check-in off.
+- **Train Tab & Navigation Menu**: Automatically shown for admins and any signed-in member whose primary school, primary instructor, managed school, or own instructor profile has **both** a linked Google Class Calendar **and** `classCheckInEnabled: true`.
+- **School & Instructor Pages**: Whenever a school or instructor has opted in with a linked Google Class Calendar, a **Check In** button appears on their public profile (`/school-profile/:schoolId`, `/instructors/:instructorId`), directory cards (**Find a School**, **Find an Instructor**, **Schools** list), and **Class Calendar** view.
+- **Edit & Settings Pages**: Both School Edit (`/schools/:schoolId/edit`, `/my-schools/:schoolId/edit`) and Member/Instructor Profile Edit (`/members/:id`, `/my-profile`) surface quick links to **Class Calendar**, **Class Check-In**, **Check-In Settings**, **Check-In QR Codes**, **Attendance Roster**, and **Student Balances** once check-in is enabled.
 
 ## Routes & Flows
 

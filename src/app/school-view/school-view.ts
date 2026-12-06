@@ -22,6 +22,7 @@ import {
 import { IlcEvent } from '../../../functions/src/data-model/events';
 import { InstructorPublicData } from '../../../functions/src/data-model/members';
 import { School, firestoreDocToSchool } from '../../../functions/src/data-model/schools';
+import { extractGoogleCalendarId } from '../../../functions/src/calendar.types';
 import { collection, getDocs, getFirestore, query, where, limit } from 'firebase/firestore';
 import { FIREBASE_APP, AppPathPatterns, Views } from '../app.config';
 import { DataManagerService } from '../data-manager.service';
@@ -119,15 +120,42 @@ export class SchoolViewComponent implements OnInit {
     });
   });
 
-  // Attendance & QR route for school owners/managers when ClassCheckIn feature is enabled.
+  // Attendance & QR route for school owners/managers when check-in is opted in for this school.
   schoolAttendanceHref = computed<string | null>(() => {
     const s = this.school();
-    if (!s || !s.schoolId || !this.canManageSchool() || !this.featureFlags.classCheckInEnabled()) {
+    if (
+      !s ||
+      !s.schoolId ||
+      s.classCheckInEnabled !== true ||
+      !extractGoogleCalendarId(s.schoolClassGoogleCalendarId || '') ||
+      !this.canManageSchool() ||
+      !this.featureFlags.classCheckInAvailable()
+    ) {
       return null;
     }
     return this.routingService.hrefForView(Views.SchoolAttendance, {
       schoolId: s.schoolId,
     });
+  });
+
+  // Check-in settings route for school owners/managers when check-in is opted in for this school.
+  schoolCheckInSettingsHref = computed<string | null>(() => {
+    const s = this.school();
+    if (
+      !s ||
+      !s.schoolId ||
+      s.classCheckInEnabled !== true ||
+      !extractGoogleCalendarId(s.schoolClassGoogleCalendarId || '') ||
+      !this.canManageSchool() ||
+      !this.featureFlags.classCheckInAvailable()
+    ) {
+      return null;
+    }
+    return this.routingService.hrefForView(
+      Views.SchoolAttendance,
+      { schoolId: s.schoolId },
+      { tab: 'settings' },
+    );
   });
 
   toggleMenu() {
@@ -144,18 +172,21 @@ export class SchoolViewComponent implements OnInit {
   // Link to the school's public class calendar, when configured.
   classCalendarHref = computed(() => {
     const s = this.school();
-    if (!s || !s.schoolClassGoogleCalendarId || !s.schoolId) return '';
+    if (!s || !extractGoogleCalendarId(s.schoolClassGoogleCalendarId || '') || !s.schoolId) {
+      return '';
+    }
     return `/calendar/school/${encodeURIComponent(s.schoolId)}`;
   });
 
-  // Link to the school's class check-in page when configured and enabled.
+  // Link to the school's class check-in page when check-in is opted in and a calendar is configured.
   classCheckInHref = computed(() => {
     const s = this.school();
     if (
       !s ||
-      !s.schoolClassGoogleCalendarId ||
+      s.classCheckInEnabled !== true ||
+      !extractGoogleCalendarId(s.schoolClassGoogleCalendarId || '') ||
       !s.schoolId ||
-      !this.featureFlags.classCheckInEnabled()
+      !this.featureFlags.classCheckInAvailable()
     ) {
       return '';
     }

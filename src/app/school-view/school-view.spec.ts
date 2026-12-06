@@ -165,6 +165,7 @@ describe('SchoolViewComponent', () => {
     component.school.set({
       ...school,
       schoolClassGoogleCalendarId: 'school-cal@group.calendar.google.com',
+      classCheckInEnabled: false,
     });
     fixture.detectChanges();
 
@@ -174,6 +175,20 @@ describe('SchoolViewComponent', () => {
     ).find((a) => a.textContent?.includes('Class Calendar'));
     expect(calendarLink).toBeTruthy();
     expect(calendarLink?.getAttribute('href')).toBe('/calendar/school/SCH-1');
+    expect(fixture.nativeElement.querySelector('a.checkin-button')).toBeNull();
+
+    component.school.set({
+      ...school,
+      schoolClassGoogleCalendarId: 'school-cal@group.calendar.google.com',
+      classCheckInEnabled: true,
+    });
+    fixture.detectChanges();
+
+    const checkInBtn: HTMLAnchorElement | null =
+      fixture.nativeElement.querySelector('a.checkin-button');
+    expect(checkInBtn).toBeTruthy();
+    expect(checkInBtn?.textContent).toContain('Check In');
+    expect(checkInBtn?.getAttribute('href')).toBe('/check-in/school/SCH-1');
   });
 
   describe('profile options menu', () => {
@@ -265,7 +280,7 @@ describe('SchoolViewComponent', () => {
       expect(fixture.nativeElement.querySelector('.profile-menu-trigger')).toBeTruthy();
     });
 
-    it('shows the 3-dots menu for an admin with ManageSchoolEdit and View students links', async () => {
+    it('shows the 3-dots menu for an admin with ManageSchoolEdit and View students links, plus attendance links when check-in is enabled', async () => {
       await (component as unknown as { loadSchool: () => Promise<void> }).loadSchool();
       firebaseStateMock.user.set(makeUser({ isAdmin: true, docId: 'admin-doc', instructorId: '' }));
       fixture.detectChanges();
@@ -277,15 +292,29 @@ describe('SchoolViewComponent', () => {
       trigger!.click();
       fixture.detectChanges();
 
-      const menuItems: HTMLAnchorElement[] = Array.from(
+      let menuItems: HTMLAnchorElement[] = Array.from(
         fixture.nativeElement.querySelectorAll('.profile-actions-menu a.menu-item'),
       );
-      expect(menuItems.length).toBe(3);
+      expect(menuItems.length).toBe(2);
       expect(menuItems[0].getAttribute('href')).toBe('/schools/SCH-1/edit');
       expect(menuItems[1].textContent).toContain('View students');
       expect(menuItems[1].getAttribute('href')).toBe('/school/SCH-1/members');
+
+      // Enabling class check-in with a calendar link adds Attendance & Check-In Settings menu items
+      component.school.set({
+        ...school,
+        schoolClassGoogleCalendarId: 'school-cal@group.calendar.google.com',
+        classCheckInEnabled: true,
+      });
+      fixture.detectChanges();
+
+      menuItems = Array.from(
+        fixture.nativeElement.querySelectorAll('.profile-actions-menu a.menu-item'),
+      );
+      expect(menuItems.length).toBe(4);
       expect(menuItems[2].textContent).toContain('Class Attendance');
       expect(menuItems[2].getAttribute('href')).toBe('/schools/SCH-1/attendance');
+      expect(menuItems[3].textContent).toContain('Check-In Settings');
     });
   });
 });

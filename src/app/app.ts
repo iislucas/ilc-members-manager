@@ -368,6 +368,14 @@ export class App {
     return instructor?.name || '';
   });
 
+  /** True when the viewed instructor has opted into Class Check-In. */
+  instructorCalendarCheckInEnabled = computed(() => {
+    const instructorId = this.routingService.signals[Views.ClassCalendarView].pathVars.instructorId();
+    if (!instructorId) return false;
+    const instructor = this.findInstructorsService.instructors.get(instructorId);
+    return instructor?.classCheckInEnabled === true;
+  });
+
   /** Resolved calendar ID for school calendar view. */
   schoolCalendarId = computed(() => {
     const schoolId = this.routingService.signals[Views.SchoolCalendarView].pathVars.schoolId();
@@ -382,6 +390,14 @@ export class App {
     if (!schoolId) return '';
     const school = this.dataService.schools.get(schoolId);
     return school?.schoolName || '';
+  });
+
+  /** True when the viewed school has opted into Class Check-In. */
+  schoolCalendarCheckInEnabled = computed(() => {
+    const schoolId = this.routingService.signals[Views.SchoolCalendarView].pathVars.schoolId();
+    if (!schoolId) return false;
+    const school = this.dataService.schools.get(schoolId);
+    return school?.classCheckInEnabled === true;
   });
   public Views = Views;
   public LoginStatus = LoginStatus;

@@ -164,6 +164,12 @@ export class SchoolEditComponent {
       schema.schoolClassGoogleCalendarId,
       () => !this.userIsAdmin() && !this.userIsSchoolManager(),
     );
+    disabled(
+      schema.classCheckInEnabled,
+      () =>
+        (!this.userIsAdmin() && !this.userIsSchoolManager()) ||
+        !this.hasEditableClassCalendar(),
+    );
     disabled(schema.ownerInstructorId, () => !this.userIsAdmin());
     disabled(
       schema.managerInstructorIds,
@@ -482,6 +488,16 @@ export class SchoolEditComponent {
     return Boolean(extractGoogleCalendarId(this.school()?.schoolClassGoogleCalendarId || ''));
   });
 
+  // True when the current form value has a valid Google Class Calendar link.
+  hasEditableClassCalendar = computed(() =>
+    Boolean(extractGoogleCalendarId(this.editableSchool().schoolClassGoogleCalendarId || '')),
+  );
+
+  // True when the saved school has both a linked Class Calendar and Class Check-In opted in.
+  hasCheckInEnabled = computed(
+    () => this.hasClassCalendar() && this.school()?.classCheckInEnabled === true,
+  );
+
   // Route identifier used for calendar and check-in links (prefers human-readable schoolId, falls back to docId).
   private calendarRouteSchoolId = computed(() => {
     if (this.isNewSchool()) return '';
@@ -492,7 +508,7 @@ export class SchoolEditComponent {
   private canManageCheckIn = computed(
     () =>
       (this.userIsAdmin() || this.userIsSchoolManager()) &&
-      this.featureFlags.classCheckInEnabled(),
+      this.featureFlags.classCheckInAvailable(),
   );
 
   // Public class schedule calendar for this school (when a calendar is linked).
@@ -505,7 +521,11 @@ export class SchoolEditComponent {
   // Student check-in page for this school's class calendar.
   classCheckInHref = computed(() => {
     const schoolId = this.calendarRouteSchoolId();
-    if (!schoolId || !this.hasClassCalendar() || !this.featureFlags.classCheckInEnabled()) {
+    if (
+      !schoolId ||
+      !this.hasCheckInEnabled() ||
+      !this.featureFlags.classCheckInAvailable()
+    ) {
       return '';
     }
     return this.routingService.hrefForView(Views.SchoolCalendarCheckIn, { schoolId });
@@ -514,7 +534,7 @@ export class SchoolEditComponent {
   // Check-in & balance defaults settings tab for this school's class calendar.
   checkInSettingsHref = computed(() => {
     const schoolId = this.calendarRouteSchoolId();
-    if (!schoolId || !this.hasClassCalendar() || !this.canManageCheckIn()) return '';
+    if (!schoolId || !this.hasCheckInEnabled() || !this.canManageCheckIn()) return '';
     return this.routingService.hrefForView(
       Views.SchoolAttendance,
       { schoolId },
@@ -525,7 +545,7 @@ export class SchoolEditComponent {
   // QR codes tab for this school's class calendar.
   checkInQrHref = computed(() => {
     const schoolId = this.calendarRouteSchoolId();
-    if (!schoolId || !this.hasClassCalendar() || !this.canManageCheckIn()) return '';
+    if (!schoolId || !this.hasCheckInEnabled() || !this.canManageCheckIn()) return '';
     return this.routingService.hrefForView(
       Views.SchoolAttendance,
       { schoolId },
@@ -536,7 +556,7 @@ export class SchoolEditComponent {
   // Attendance roster tab for this school's class calendar.
   attendanceRosterHref = computed(() => {
     const schoolId = this.calendarRouteSchoolId();
-    if (!schoolId || !this.hasClassCalendar() || !this.canManageCheckIn()) return '';
+    if (!schoolId || !this.hasCheckInEnabled() || !this.canManageCheckIn()) return '';
     return this.routingService.hrefForView(
       Views.SchoolAttendance,
       { schoolId },
@@ -547,7 +567,7 @@ export class SchoolEditComponent {
   // Students & class balances tab for this school's class calendar.
   studentBalancesHref = computed(() => {
     const schoolId = this.calendarRouteSchoolId();
-    if (!schoolId || !this.hasClassCalendar() || !this.canManageCheckIn()) return '';
+    if (!schoolId || !this.hasCheckInEnabled() || !this.canManageCheckIn()) return '';
     return this.routingService.hrefForView(
       Views.SchoolAttendance,
       { schoolId },
@@ -685,6 +705,9 @@ export class SchoolEditComponent {
       );
       school.schoolClassGoogleCalendarId = normalizedCalendarId;
       this.form.schoolClassGoogleCalendarId().value.set(normalizedCalendarId);
+      const checkInEnabled = Boolean(normalizedCalendarId && school.classCheckInEnabled);
+      school.classCheckInEnabled = checkInEnabled;
+      this.form.classCheckInEnabled().value.set(checkInEnabled);
 
       const schoolIdAssignment = this.schoolIdAssignment().kind;
       if (schoolIdAssignment === AssignKind.AssignNewAutoId) {

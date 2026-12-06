@@ -58,16 +58,18 @@
     </button>
   </div>
 
-  <!-- Compact toolbar: rollout stage link + Sync Email -->
+  <!-- Compact toolbar: rollout stage link (when not Public) + Sync Email -->
   <div class="inbox-toolbar">
-    <a
-      class="button subtle-button"
-      [href]="featureSettingsHref()"
-      title="Manage who can access Support Chat"
-    >
-      <span class="admin-chip">Rollout: {{ rolloutStageLabels[featureFlags.supportChatStage()] }}</span>
-      <span>Manage</span>
-    </a>
+    @if (featureFlags.supportChatStage() !== FeatureRolloutStage.Public) {
+      <a
+        class="button subtle-button"
+        [href]="featureSettingsHref()"
+        title="Manage who can access Support Chat"
+      >
+        <span class="admin-chip">Rollout: {{ rolloutStageLabels[featureFlags.supportChatStage()] }}</span>
+        <span>Manage</span>
+      </a>
+    }
 
     <button type="button" [disabled]="isSyncing()" (click)="syncEmailNow()">
       <app-icon name="sync" width="18px" height="18px"></app-icon>

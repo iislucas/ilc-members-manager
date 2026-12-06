@@ -147,7 +147,19 @@
                   (click)="$event.stopPropagation()"
                   >Class Calendar</a
                 >
-                @if (featureFlags.classCheckInEnabled() && school.schoolId) {
+                @if (school.classCheckInEnabled && featureFlags.classCheckInAvailable() && school.schoolId) {
+                  <a
+                    class="subtle-button"
+                    [href]="'/check-in/school/' + school.schoolId"
+                    (click)="$event.stopPropagation()"
+                    ><app-icon name="how_to_reg" width="14px" height="14px"></app-icon> Check In</a
+                  >
+                  <a
+                    class="subtle-button"
+                    [href]="'/schools/' + school.schoolId + '/attendance?tab=settings'"
+                    (click)="$event.stopPropagation()"
+                    >Check-In Settings</a
+                  >
                   <a
                     class="subtle-button"
                     [href]="'/schools/' + school.schoolId + '/attendance'"

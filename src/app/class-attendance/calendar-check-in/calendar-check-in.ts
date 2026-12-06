@@ -106,6 +106,11 @@ export class CalendarCheckInComponent implements OnDestroy {
 
   protected readonly user = this.firebaseState.user;
   protected readonly isSignedIn = computed(() => Boolean(this.user()));
+  protected readonly isCheckInEnabled = computed(() =>
+    typeof this.featureFlags.classCheckInAvailable === 'function'
+      ? this.featureFlags.classCheckInAvailable()
+      : this.featureFlags.classCheckInEnabled(),
+  );
 
   protected readonly ownerMeta = signal<CalendarOwnerMetadata | null>(null);
   protected readonly ownerLoading = signal(true);
@@ -262,6 +267,14 @@ export class CalendarCheckInComponent implements OnDestroy {
         return;
       }
 
+      if (meta.classCheckInEnabled !== true) {
+        this.classes.set([]);
+        this.ownerError.set(
+          `Class check-in is not enabled for ${meta.ownerName}.`,
+        );
+        return;
+      }
+
       await this.refreshClasses(meta);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to load class calendar.';
@@ -299,7 +312,7 @@ export class CalendarCheckInComponent implements OnDestroy {
     if (ownerType === ClassCalendarOwnerType.School) {
       let school: School | null =
         this.dataService.schools.get(ownerId) ??
-        this.dataService.schools.entries().find((s) => s.schoolId === ownerId) ??
+        this.dataService.schools.entries().find((s) => s.schoolId === ownerId || s.docId === ownerId) ??
         null;
       if (!school) {
         const snap = await getDocs(
@@ -320,6 +333,7 @@ export class CalendarCheckInComponent implements OnDestroy {
         ownerDocId: school.docId,
         ownerName: school.schoolName || school.schoolId,
         calendarId: extractGoogleCalendarId(school.schoolClassGoogleCalendarId || ''),
+        classCheckInEnabled: school.classCheckInEnabled === true,
         defaultLocation: [
           school.schoolAddress,
           school.schoolCity,
@@ -337,7 +351,7 @@ export class CalendarCheckInComponent implements OnDestroy {
       this.findInstructorsService.instructors.get(ownerId) ??
       this.findInstructorsService.instructors
         .entries()
-        .find((i) => i.instructorId === ownerId) ??
+        .find((i) => i.instructorId === ownerId || i.docId === ownerId) ??
       null;
     if (!instructor) {
       const snap = await getDocs(
@@ -358,6 +372,7 @@ export class CalendarCheckInComponent implements OnDestroy {
       ownerDocId: instructor.docId,
       ownerName: instructor.name || instructor.instructorId,
       calendarId: extractGoogleCalendarId(instructor.publicClassGoogleCalendarId || ''),
+      classCheckInEnabled: instructor.classCheckInEnabled === true,
       defaultLocation: [
         instructor.publicRegionOrCity,
         instructor.publicCountyOrState,

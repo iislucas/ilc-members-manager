@@ -145,6 +145,34 @@ describe('InstructorViewComponent', () => {
     expect(el.querySelector('.contact-row')).toBeNull();
   });
 
+  it('renders a Check In button only when both publicClassGoogleCalendarId and classCheckInEnabled are set', async () => {
+    mockFindInstructorsService.instructors.setEntries([
+      {
+        ...instructor,
+        publicClassGoogleCalendarId: 'inst-101@group.calendar.google.com',
+        classCheckInEnabled: false,
+      },
+    ]);
+    await (component as unknown as { loadInstructor: () => Promise<void> }).loadInstructor();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('a.checkin-button')).toBeNull();
+
+    mockFindInstructorsService.instructors.setEntries([
+      {
+        ...instructor,
+        publicClassGoogleCalendarId: 'inst-101@group.calendar.google.com',
+        classCheckInEnabled: true,
+      },
+    ]);
+    fixture.detectChanges();
+
+    const checkInBtn: HTMLAnchorElement | null =
+      fixture.nativeElement.querySelector('a.checkin-button');
+    expect(checkInBtn).toBeTruthy();
+    expect(checkInBtn?.textContent).toContain('Check In');
+    expect(checkInBtn?.getAttribute('href')).toBe('/check-in/instructor/I-101');
+  });
+
   describe('profile options menu', () => {
     function makeUser(overrides: Partial<UserDetails> & { docId?: string; instructorId?: string }): UserDetails {
       const member = {

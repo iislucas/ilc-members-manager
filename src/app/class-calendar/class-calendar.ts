@@ -58,11 +58,16 @@ export class ClassCalendarComponent {
   // Optional owner identity for linking directly to this calendar's check-in page.
   ownerType = input<ClassCalendarOwnerType | null>(null);
   ownerId = input<string>('');
+  checkInEnabled = input<boolean>(false);
 
   checkInHref = computed(() => {
     const type = this.ownerType();
     const id = this.ownerId().trim();
-    if (!type || !id || !this.calendarId() || !this.featureFlags.classCheckInEnabled()) {
+    const available =
+      typeof this.featureFlags.classCheckInAvailable === 'function'
+        ? this.featureFlags.classCheckInAvailable()
+        : this.featureFlags.classCheckInEnabled();
+    if (!type || !id || !this.calendarId() || !this.checkInEnabled() || !available) {
       return '';
     }
     return `/check-in/${type}/${encodeURIComponent(id)}`;

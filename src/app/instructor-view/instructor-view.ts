@@ -24,6 +24,7 @@ import { IlcEvent } from '../../../functions/src/data-model/events';
 import { masterLevelLabel } from '../../../functions/src/data-model/curriculum';
 import { InstructorPublicData, firestoreDocToInstructorPublicData } from '../../../functions/src/data-model/members';
 import { School } from '../../../functions/src/data-model/schools';
+import { extractGoogleCalendarId } from '../../../functions/src/calendar.types';
 import { collection, getDocs, getFirestore, query, where, limit } from 'firebase/firestore';
 import { FIREBASE_APP, AppPathPatterns, Views } from '../app.config';
 import { FindInstructorsService } from '../find-instructors.service';
@@ -112,11 +113,18 @@ export class InstructorViewComponent implements OnInit {
     return null;
   });
 
-  // Attendance & QR management route for this instructor or admins when ClassCheckIn is enabled.
+  // Attendance & QR management route for this instructor or admins when check-in is opted in.
   instructorAttendanceHref = computed<string | null>(() => {
     const user = this.firebaseState.user();
     const i = this.instructor();
-    if (!user || !i || !i.instructorId || !this.featureFlags.classCheckInEnabled()) {
+    if (
+      !user ||
+      !i ||
+      !i.instructorId ||
+      i.classCheckInEnabled !== true ||
+      !extractGoogleCalendarId(i.publicClassGoogleCalendarId || '') ||
+      !this.featureFlags.classCheckInAvailable()
+    ) {
       return null;
     }
     const isOwnInstructorProfile =
@@ -128,14 +136,40 @@ export class InstructorViewComponent implements OnInit {
     });
   });
 
-  // Link to the instructor's class check-in page when a calendar is configured and enabled.
+  // Check-in settings route for this instructor or admins when check-in is opted in.
+  instructorCheckInSettingsHref = computed<string | null>(() => {
+    const user = this.firebaseState.user();
+    const i = this.instructor();
+    if (
+      !user ||
+      !i ||
+      !i.instructorId ||
+      i.classCheckInEnabled !== true ||
+      !extractGoogleCalendarId(i.publicClassGoogleCalendarId || '') ||
+      !this.featureFlags.classCheckInAvailable()
+    ) {
+      return null;
+    }
+    const isOwnInstructorProfile =
+      (!!i.docId && user.member.docId === i.docId) ||
+      (!!i.instructorId && user.member.instructorId === i.instructorId);
+    if (!isOwnInstructorProfile && !user.isAdmin) return null;
+    return this.routingService.hrefForView(
+      Views.InstructorAttendance,
+      { instructorId: i.instructorId },
+      { tab: 'settings' },
+    );
+  });
+
+  // Link to the instructor's class check-in page when check-in is opted in and a calendar is configured.
   classCheckInHref = computed(() => {
     const i = this.instructor();
     if (
       !i ||
-      !i.publicClassGoogleCalendarId ||
+      i.classCheckInEnabled !== true ||
+      !extractGoogleCalendarId(i.publicClassGoogleCalendarId || '') ||
       !i.instructorId ||
-      !this.featureFlags.classCheckInEnabled()
+      !this.featureFlags.classCheckInAvailable()
     ) {
       return '';
     }

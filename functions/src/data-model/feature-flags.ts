@@ -63,6 +63,13 @@ export interface FeatureDefinition {
   label: string;
   description: string;
   defaultStage: FeatureRolloutStage;
+  /**
+   * When true, the feature has graduated out of "in testing" rollout: it is
+   * hidden from the admin Settings -> Features testing panel and shows no
+   * pre-public rollout/fishfood badge, while still honoring an explicit `Off`
+   * kill switch in `/system/feature-flags`.
+   */
+  graduated?: boolean;
 }
 
 export const FEATURE_DEFINITIONS: readonly FeatureDefinition[] = [
@@ -70,8 +77,8 @@ export const FEATURE_DEFINITIONS: readonly FeatureDefinition[] = [
     key: FeatureKey.SupportChat,
     label: 'Support Inbox & In-App Chat',
     description:
-      'Allows enrolled users to message the admin team via /support and lets admins manage conversations in /admin/support.',
-    defaultStage: FeatureRolloutStage.Fishfood,
+      'Allows anyone to message the admin team via /support and lets admins manage conversations in /admin/support.',
+    defaultStage: FeatureRolloutStage.Public,
   },
   {
     key: FeatureKey.ClassCheckIn,
@@ -79,6 +86,7 @@ export const FEATURE_DEFINITIONS: readonly FeatureDefinition[] = [
     description:
       'Enables QR-code and location-aware class check-in for students (/check-in), standalone check-in PWAs, and attendance rosters for school owners and instructors. Whenever not Off, also automatically enabled for members whose primary school, primary instructor, managed school, or own instructor profile has a linked Google Class Calendar.',
     defaultStage: FeatureRolloutStage.Fishfood,
+    graduated: true,
   },
 ];
 

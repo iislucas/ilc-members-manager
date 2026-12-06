@@ -22,10 +22,10 @@ function makeCtx(overrides: Partial<FeatureEvaluationContext> = {}): FeatureEval
 }
 
 describe('feature-flags', () => {
-  it('defaults supportChat to Fishfood when no Firestore doc exists', () => {
-    expect(resolveFeatureStage(FeatureKey.SupportChat, null)).toBe(FeatureRolloutStage.Fishfood);
+  it('defaults supportChat to Public when no Firestore doc exists', () => {
+    expect(resolveFeatureStage(FeatureKey.SupportChat, null)).toBe(FeatureRolloutStage.Public);
     expect(resolveFeatureStage(FeatureKey.SupportChat, { flags: {} })).toBe(
-      FeatureRolloutStage.Fishfood,
+      FeatureRolloutStage.Public,
     );
   });
 

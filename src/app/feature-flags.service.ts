@@ -41,6 +41,7 @@ import {
   FeatureKey,
   FeatureRolloutIcon,
   FeatureRolloutStage,
+  getFeatureDefinition,
   getFeatureRolloutBadge,
   getFeatureRolloutIcon,
   isFeatureEnabledForKeyAndStage,
@@ -212,8 +213,9 @@ export class FeatureFlagsService implements OnDestroy {
 
   /**
    * True when the signed-in user has a primary school, primary instructor,
-   * managed school, or own instructor profile with a linked Google Class
-   * Calendar. Evaluates reactively as schools and instructors load/sync.
+   * managed school, or own instructor profile with Class Check-In enabled and
+   * a linked Google Class Calendar. Evaluates reactively as schools and
+   * instructors load/sync.
    */
   readonly userHasLinkedClassCalendar = computed<boolean>(() => {
     const user = this.firebaseState.user();
@@ -237,7 +239,10 @@ export class FeatureFlagsService implements OnDestroy {
 
     for (const m of profiles) {
       if (!m) continue;
-      if (extractGoogleCalendarId(m.publicClassGoogleCalendarId || '')) {
+      if (
+        m.classCheckInEnabled === true &&
+        extractGoogleCalendarId(m.publicClassGoogleCalendarId || '')
+      ) {
         return true;
       }
       if (m.docId?.trim()) ownMemberDocIds.add(m.docId.trim());
@@ -250,7 +255,12 @@ export class FeatureFlagsService implements OnDestroy {
     const dm = this.dataManager;
     const schools = dm?.schools?.entries?.() ?? [];
     for (const school of schools) {
-      if (!extractGoogleCalendarId(school.schoolClassGoogleCalendarId || '')) continue;
+      if (
+        school.classCheckInEnabled !== true ||
+        !extractGoogleCalendarId(school.schoolClassGoogleCalendarId || '')
+      ) {
+        continue;
+      }
       const docId = school.docId?.trim() || '';
       const schoolId = school.schoolId?.trim() || '';
       const ownerDocId = school.ownerMemberDocId?.trim() || '';
@@ -272,7 +282,12 @@ export class FeatureFlagsService implements OnDestroy {
     const instructors =
       dm?.instructors?.entries?.() ?? this.findInstructors?.instructors?.entries?.() ?? [];
     for (const inst of instructors) {
-      if (!extractGoogleCalendarId(inst.publicClassGoogleCalendarId || '')) continue;
+      if (
+        inst.classCheckInEnabled !== true ||
+        !extractGoogleCalendarId(inst.publicClassGoogleCalendarId || '')
+      ) {
+        continue;
+      }
       const instId = inst.instructorId?.trim() || '';
       const docId = inst.docId?.trim() || '';
       if (
@@ -302,6 +317,7 @@ export class FeatureFlagsService implements OnDestroy {
   }
 
   rolloutBadgeFor(key: FeatureKey): { icon: FeatureRolloutIcon; label: string } | null {
+    if (getFeatureDefinition(key)?.graduated) return null;
     const stage = this.stageFor(key);
     const icon = getFeatureRolloutIcon(stage);
     const label = getFeatureRolloutBadge(stage);
@@ -318,8 +334,15 @@ export class FeatureFlagsService implements OnDestroy {
   );
 
   readonly classCheckInStage = computed(() => this.stageFor(FeatureKey.ClassCheckIn));
+  readonly classCheckInAvailable = computed(
+    () => this.classCheckInStage() !== FeatureRolloutStage.Off,
+  );
   readonly classCheckInEnabled = computed(() => this.isEnabled(FeatureKey.ClassCheckIn));
-  readonly classCheckInBadge = computed(() => getFeatureRolloutBadge(this.classCheckInStage()));
+  readonly classCheckInBadge = computed(() =>
+    getFeatureDefinition(FeatureKey.ClassCheckIn)?.graduated
+      ? null
+      : getFeatureRolloutBadge(this.classCheckInStage()),
+  );
   readonly classCheckInRollout = computed(() => this.rolloutBadgeFor(FeatureKey.ClassCheckIn));
 
   // ---------------------------------------------------------------------------

@@ -19,6 +19,7 @@ import { SpinnerComponent } from '../../spinner/spinner.component';
 import { ActivityBarComponent } from '../../activity-bar/activity-bar.component';
 import {
   FEATURE_ROLLOUT_STAGE_LABELS,
+  FeatureRolloutStage,
 } from '../../../../functions/src/data-model/feature-flags';
 import {
   SUPPORT_CATEGORY_LABELS,
@@ -47,6 +48,7 @@ export class AdminSupportInboxComponent implements OnInit {
   private destroyRef = inject(DestroyRef);
 
   readonly Views = Views;
+  readonly FeatureRolloutStage = FeatureRolloutStage;
   readonly SupportThreadStatus = SupportThreadStatus;
   readonly SupportChannel = SupportChannel;
   readonly categoryLabels = SUPPORT_CATEGORY_LABELS;

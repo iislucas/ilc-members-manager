@@ -51,7 +51,8 @@ export const DELTA_LOOKBACK_MS = 10_000;
 //  11 — Added publicProfileImageOriginalUrl & publicCoverImageOriginalUrl to School and Member.
 //  12 — Prevent full sync from persisting offline/fromCache snapshots or advancing empty-cache cursors.
 //  13 — Normalise Member & InstructorPublicData mastersLevels to single ordered MasterLevel.
-export const CACHE_SCHEMA_VERSION = 13;
+//  14 — Added classCheckInEnabled opt-in toggle to School, Member, and InstructorPublicData.
+export const CACHE_SCHEMA_VERSION = 14;
 
 export interface CachedCollectionBundle<T> {
   entries: T[];
