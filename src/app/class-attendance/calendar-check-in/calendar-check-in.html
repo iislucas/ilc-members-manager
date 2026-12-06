@@ -260,6 +260,25 @@
                   </button>
                 } @else if (busyEventId() === proposal.entry.calendarEventId) {
                   <app-spinner>Checking in...</app-spinner>
+                } @else if (isTooEarlyForCheckIn(proposal.entry.startMs)) {
+                  <span
+                    class="tag-chip"
+                    title="Check-in opens 1 hour before class starts. You can also check in retrospectively after class begins."
+                  >
+                    Opens 1h before class
+                  </span>
+                  <a
+                    class="subtle-button"
+                    [href]="
+                      attendanceService.classCheckInPath(
+                        proposal.entry.ownerType,
+                        proposal.entry.ownerId,
+                        proposal.entry.calendarEventId
+                      )
+                    "
+                  >
+                    Details
+                  </a>
                 } @else {
                   <button
                     type="button"

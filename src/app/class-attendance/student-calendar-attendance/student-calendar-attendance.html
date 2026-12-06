@@ -233,29 +233,53 @@
             </div>
           } @else {
             <div class="grant-presets">
-              <span class="note">Quick period:</span>
-              <button type="button" class="subtle-button" (click)="applyMonthlyPreset('this_month')">
-                This Month
+              <span class="note">Start date:</span>
+              <button type="button" class="subtle-button" (click)="setStartDatePreset('first_of_month')">
+                1st of This Month
               </button>
-              <button type="button" class="subtle-button" (click)="applyMonthlyPreset('next_month')">
-                Next Month
+              <button type="button" class="subtle-button" (click)="setStartDatePreset('today')">
+                Today
               </button>
-              <button type="button" class="subtle-button" (click)="applyMonthlyPreset('next_30_days')">
-                Next 30 Days
+              <button type="button" class="subtle-button" (click)="setStartDatePreset('first_of_next_month')">
+                1st of Next Month
               </button>
+            </div>
+            <div class="grant-presets">
+              <span class="note">Duration:</span>
+              @for (m of quickMonthPresets; track m) {
+                <button
+                  type="button"
+                  class="subtle-button"
+                  (click)="setGrantMonths(m)"
+                >
+                  {{ m }} {{ m === 1 ? 'Month' : 'Months' }}
+                </button>
+              }
             </div>
             <div class="grant-fields-row">
               <div class="form-field">
-                <label for="grant-from-input">Valid From</label>
+                <label for="grant-from-input">Start Date</label>
                 <input
                   id="grant-from-input"
                   type="date"
                   [ngModel]="grantValidFrom()"
-                  (ngModelChange)="grantValidFrom.set($event)"
+                  (ngModelChange)="onGrantStartDateChange($event)"
                 />
               </div>
               <div class="form-field">
-                <label for="grant-until-input">Valid Until</label>
+                <label for="grant-months-input">Months</label>
+                <input
+                  id="grant-months-input"
+                  type="number"
+                  min="1"
+                  max="36"
+                  step="1"
+                  [ngModel]="grantMonths()"
+                  (ngModelChange)="setGrantMonths($event)"
+                />
+              </div>
+              <div class="form-field">
+                <label for="grant-until-input">Valid Until (inclusive)</label>
                 <input
                   id="grant-until-input"
                   type="date"

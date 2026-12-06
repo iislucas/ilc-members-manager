@@ -37,6 +37,7 @@ import { IconComponent } from '../../icons/icon.component';
 import { SpinnerComponent } from '../../spinner/spinner.component';
 import { extractGoogleCalendarId } from '../../../../functions/src/calendar.types';
 import {
+  addMonthsToYmdInclusive,
   ClassBalanceGrant,
   ClassBalanceStatus,
   ClassCalendarOwnerType,
@@ -89,6 +90,7 @@ export class StudentCalendarAttendanceComponent {
   protected readonly ClassBalanceStatus = ClassBalanceStatus;
   protected readonly BalanceBadgeTone = BalanceBadgeTone;
   protected readonly StudentLedgerTab = StudentLedgerTab;
+  protected readonly quickMonthPresets = [1, 2, 3, 6, 12];
 
   protected activeTab = signal<StudentLedgerTab>(StudentLedgerTab.Classes);
   protected loading = signal(false);
@@ -104,8 +106,11 @@ export class StudentCalendarAttendanceComponent {
   protected showGrantForm = signal(false);
   protected grantType = signal<ClassGrantType>(ClassGrantType.ClassCredits);
   protected grantCredits = signal<number>(10);
+  protected grantMonths = signal<number>(1);
   protected grantValidFrom = signal<string>(this.firstDayOfCurrentMonth());
-  protected grantValidUntil = signal<string>(this.lastDayOfCurrentMonth());
+  protected grantValidUntil = signal<string>(
+    addMonthsToYmdInclusive(this.firstDayOfCurrentMonth(), 1),
+  );
   protected grantNotes = signal<string>('');
   protected grantSubmitting = signal(false);
 
@@ -322,27 +327,36 @@ export class StudentCalendarAttendanceComponent {
     return isDateCoveredByMonthlyPass(ci.classDate, this.activeGrants());
   }
 
-  protected applyMonthlyPreset(preset: 'this_month' | 'next_month' | 'next_30_days'): void {
+  protected setGrantMonths(rawMonths: number | string): void {
+    const parsed = Math.max(1, Math.min(36, Math.round(Number(rawMonths) || 1)));
+    this.grantMonths.set(parsed);
+    const start = this.grantValidFrom();
+    if (start) {
+      this.grantValidUntil.set(addMonthsToYmdInclusive(start, parsed));
+    }
+  }
+
+  protected onGrantStartDateChange(ymd: string): void {
+    this.grantValidFrom.set(ymd);
+    if (ymd) {
+      this.grantValidUntil.set(addMonthsToYmdInclusive(ymd, this.grantMonths()));
+    }
+  }
+
+  protected setStartDatePreset(
+    preset: 'first_of_month' | 'today' | 'first_of_next_month',
+  ): void {
     const now = new Date();
-    if (preset === 'this_month') {
-      this.grantValidFrom.set(this.firstDayOfMonth(now.getUTCFullYear(), now.getUTCMonth()));
-      this.grantValidUntil.set(this.lastDayOfMonth(now.getUTCFullYear(), now.getUTCMonth()));
-      return;
-    }
-    if (preset === 'next_month') {
+    let startYmd: string;
+    if (preset === 'first_of_month') {
+      startYmd = this.firstDayOfMonth(now.getUTCFullYear(), now.getUTCMonth());
+    } else if (preset === 'first_of_next_month') {
       const nextMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
-      this.grantValidFrom.set(
-        this.firstDayOfMonth(nextMonth.getUTCFullYear(), nextMonth.getUTCMonth()),
-      );
-      this.grantValidUntil.set(
-        this.lastDayOfMonth(nextMonth.getUTCFullYear(), nextMonth.getUTCMonth()),
-      );
-      return;
+      startYmd = this.firstDayOfMonth(nextMonth.getUTCFullYear(), nextMonth.getUTCMonth());
+    } else {
+      startYmd = toUtcYmd(Date.now());
     }
-    const startMs = Date.now();
-    const endMs = startMs + 30 * 24 * 60 * 60 * 1000;
-    this.grantValidFrom.set(toUtcYmd(startMs));
-    this.grantValidUntil.set(toUtcYmd(endMs));
+    this.onGrantStartDateChange(startYmd);
   }
 
   protected async submitGrant(): Promise<void> {

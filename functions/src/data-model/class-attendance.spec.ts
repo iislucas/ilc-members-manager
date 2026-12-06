@@ -6,6 +6,7 @@
 
 import { describe, it, expect } from 'vitest';
 import {
+  addMonthsToYmdInclusive,
   buildClassCheckInDocId,
   buildClassIndexDocId,
   buildFavoriteKey,
@@ -22,6 +23,7 @@ import {
   googleEventToClassIndexEntry,
   haversineDistanceKm,
   initClassIndexEntry,
+  isTooEarlyForCheckIn,
   rankCalendarClassesByTime,
   rankClassesForCheckIn,
   tryParseExplicitCoordinates,
@@ -475,6 +477,26 @@ describe('computeStudentCalendarSummary', () => {
     expect(s.totalClassesAttended).toBe(1);
     expect(s.activePaymentModel).toBe(ClassPaymentModel.None);
     expect(s.balanceStatus).toBe(ClassBalanceStatus.Untracked);
+  });
+
+  it('computes inclusive end dates for N-month time-based passes', () => {
+    expect(addMonthsToYmdInclusive('2026-12-01', 1)).toBe('2026-12-31');
+    expect(addMonthsToYmdInclusive('2026-12-01', 3)).toBe('2027-02-28');
+    expect(addMonthsToYmdInclusive('2026-12-01', 12)).toBe('2027-11-30');
+    expect(addMonthsToYmdInclusive('2026-01-15', 1)).toBe('2026-02-14');
+    expect(addMonthsToYmdInclusive('2026-01-31', 1)).toBe('2026-02-28');
+  });
+
+  it('blocks check-ins more than 1 hour in the future while permitting retrospective check-ins', () => {
+    const now = Date.parse('2026-12-06T12:00:00Z');
+    // More than 1 hour in the future -> blocked
+    expect(isTooEarlyForCheckIn(now + 61 * 60 * 1000, now)).toBe(true);
+    // Exactly 1 hour in the future -> allowed
+    expect(isTooEarlyForCheckIn(now + 60 * 60 * 1000, now)).toBe(false);
+    // Happening now -> allowed
+    expect(isTooEarlyForCheckIn(now - 15 * 60 * 1000, now)).toBe(false);
+    // Retrospective (days ago) -> allowed
+    expect(isTooEarlyForCheckIn(now - 5 * 24 * 60 * 60 * 1000, now)).toBe(false);
   });
 });
 

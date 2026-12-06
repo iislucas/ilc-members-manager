@@ -583,8 +583,8 @@ describe('class-attendance Cloud Functions', () => {
           ownerId: 'SCH-PARIS',
           calendarEventId: 'evt-bal-1',
           classSummary: 'Evening Class',
-          classStartTime: '2026-12-06T18:00:00Z',
-          classEndTime: '2026-12-06T19:30:00Z',
+          classStartTime: '2026-12-05T18:00:00Z',
+          classEndTime: '2026-12-05T19:30:00Z',
           classLocation: 'Paris',
           method: ClassCheckInMethod.ClassQr,
         },
@@ -618,6 +618,82 @@ describe('class-attendance Cloud Functions', () => {
       expect(revoked.status).toBe(ClassGrantStatus.Revoked);
       expect(revoked.summary.totalClassesGranted).toBe(0);
       expect(revoked.summary.remainingClassCredits).toBe(0);
+    });
+
+    it('rejects check-ins more than 1 hour in the future while allowing <=1 hour and retrospective check-ins', async () => {
+      db.seed(FEATURE_FLAGS_DOC_PATH, {
+        flags: { [FeatureKey.ClassCheckIn]: { stage: FeatureRolloutStage.Public } },
+      });
+
+      const now = Date.now();
+      const twoHoursAhead = new Date(now + 2 * 60 * 60 * 1000).toISOString();
+      const twoHoursAheadEnd = new Date(now + 3 * 60 * 60 * 1000).toISOString();
+
+      await expect(
+        handleCheckInToClass(db.asFirestore(), {
+          auth: makeAuth('alice@example.com'),
+          data: {
+            ownerType: ClassCalendarOwnerType.School,
+            ownerId: 'SCH-PARIS',
+            calendarEventId: 'evt-future',
+            classSummary: 'Future Class',
+            classStartTime: twoHoursAhead,
+            classEndTime: twoHoursAheadEnd,
+            classLocation: 'Paris',
+            method: ClassCheckInMethod.CalendarQr,
+          },
+        }),
+      ).rejects.toThrow(/1 hour before class starts/i);
+
+      await expect(
+        handleManualCheckInStudent(db.asFirestore(), {
+          auth: makeAuth('jean@example.com'),
+          data: {
+            ownerType: ClassCalendarOwnerType.School,
+            ownerId: 'SCH-PARIS',
+            calendarEventId: 'evt-future',
+            classSummary: 'Future Class',
+            classStartTime: twoHoursAhead,
+            classEndTime: twoHoursAheadEnd,
+            classLocation: 'Paris',
+            memberDocId: 'student-doc-1',
+          },
+        }),
+      ).rejects.toThrow(/1 hour before class starts/i);
+
+      // Within 1 hour (30 minutes before start) -> allowed
+      const thirtyMinAhead = new Date(now + 30 * 60 * 1000).toISOString();
+      const soonRes = await handleCheckInToClass(db.asFirestore(), {
+        auth: makeAuth('alice@example.com'),
+        data: {
+          ownerType: ClassCalendarOwnerType.School,
+          ownerId: 'SCH-PARIS',
+          calendarEventId: 'evt-soon',
+          classSummary: 'Starting Soon Class',
+          classStartTime: thirtyMinAhead,
+          classEndTime: new Date(now + 90 * 60 * 1000).toISOString(),
+          classLocation: 'Paris',
+          method: ClassCheckInMethod.CalendarQr,
+        },
+      });
+      expect(soonRes.alreadyCheckedIn).toBe(false);
+
+      // Retrospective (3 days ago) -> allowed
+      const threeDaysAgo = new Date(now - 3 * 24 * 60 * 60 * 1000).toISOString();
+      const retroRes = await handleCheckInToClass(db.asFirestore(), {
+        auth: makeAuth('alice@example.com'),
+        data: {
+          ownerType: ClassCalendarOwnerType.School,
+          ownerId: 'SCH-PARIS',
+          calendarEventId: 'evt-retro',
+          classSummary: 'Past Class',
+          classStartTime: threeDaysAgo,
+          classEndTime: new Date(now - 3 * 24 * 60 * 60 * 1000 + 3600000).toISOString(),
+          classLocation: 'Paris',
+          method: ClassCheckInMethod.CalendarQr,
+        },
+      });
+      expect(retroRes.alreadyCheckedIn).toBe(false);
     });
 
     it('supports monthly pass grants and updates existing summaries when calendar defaults change', async () => {

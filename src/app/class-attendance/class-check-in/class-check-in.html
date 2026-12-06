@@ -240,6 +240,13 @@
                         </span>
                       } @else if (busyClassKey() === classKey(top.entry)) {
                         <app-spinner>Checking in...</app-spinner>
+                      } @else if (isTooEarlyForCheckIn(top.entry.startMs)) {
+                        <span
+                          class="tag-chip"
+                          title="Check-in opens 1 hour before class starts. You can also check in retrospectively after class begins."
+                        >
+                          Opens 1h before class
+                        </span>
                       } @else {
                         <button
                           type="button"
@@ -452,6 +459,13 @@
                     </span>
                   } @else if (busyClassKey() === classKey(proposal.entry)) {
                     <app-spinner>Checking in...</app-spinner>
+                  } @else if (isTooEarlyForCheckIn(proposal.entry.startMs)) {
+                    <span
+                      class="tag-chip"
+                      title="Check-in opens 1 hour before class starts. You can also check in retrospectively after class begins."
+                    >
+                      Opens 1h before class
+                    </span>
                   } @else {
                     <button
                       type="button"

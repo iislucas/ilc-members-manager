@@ -1245,3 +1245,38 @@ export function isBalanceNeedsAttention(status: ClassBalanceStatus): boolean {
   );
 }
 
+// Check-in opens 1 hour before a class starts; retrospective check-in for past classes is allowed.
+export const MAX_EARLY_CHECKIN_MS = 60 * 60 * 1000;
+
+export function isTooEarlyForCheckIn(
+  classStartMs: number,
+  nowMs: number = Date.now(),
+): boolean {
+  if (!Number.isFinite(classStartMs) || classStartMs <= 0) return false;
+  return classStartMs - nowMs > MAX_EARLY_CHECKIN_MS;
+}
+
+// Computes the inclusive YYYY-MM-DD end date for an N-month time-based pass starting on `startYmd`.
+// Examples:
+//   - ('2026-12-01', 1)  -> '2026-12-31'
+//   - ('2026-12-01', 3)  -> '2027-02-28'
+//   - ('2026-01-15', 1)  -> '2026-02-14'
+//   - ('2026-01-31', 1)  -> '2026-02-28'
+export function addMonthsToYmdInclusive(startYmd: string, months: number): string {
+  if (!isValidYmdDate(startYmd) || !Number.isFinite(months) || months < 1) {
+    return startYmd;
+  }
+  const [y, m, d] = startYmd.split('-').map(Number);
+  const wholeMonths = Math.max(1, Math.round(months));
+  const totalMonths = m - 1 + wholeMonths;
+  const targetYear = y + Math.floor(totalMonths / 12);
+  const targetMonthIndex = totalMonths % 12;
+  const daysInTargetMonth = new Date(
+    Date.UTC(targetYear, targetMonthIndex + 1, 0),
+  ).getUTCDate();
+  if (d > daysInTargetMonth) {
+    return toUtcYmd(Date.UTC(targetYear, targetMonthIndex, daysInTargetMonth));
+  }
+  return toUtcYmd(Date.UTC(targetYear, targetMonthIndex, d - 1));
+}
+

@@ -64,6 +64,7 @@ import {
   initClassBalanceGrant,
   initClassCalendarSettings,
   initClassCheckIn,
+  isTooEarlyForCheckIn,
   isValidYmdDate,
   ManualCheckInStudentRequest,
   ManualCheckInStudentResponse,
@@ -320,6 +321,12 @@ function validateEventPayload(data: {
   const classStartMs = parseCalendarTimeMs(classStartTime);
   if (!classStartTime || classStartMs <= 0) {
     throw new HttpsError('invalid-argument', 'A valid class start time is required.');
+  }
+  if (isTooEarlyForCheckIn(classStartMs)) {
+    throw new HttpsError(
+      'failed-precondition',
+      'Check-in opens 1 hour before class starts. You can also check in retrospectively after a class has started.',
+    );
   }
   const classDate = extractClassDateYmd(classStartTime);
   const classLocation = (data.classLocation || '').trim().slice(0, MAX_LOCATION_LEN);

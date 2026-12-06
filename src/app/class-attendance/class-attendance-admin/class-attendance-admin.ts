@@ -43,6 +43,7 @@ import { SearchableSet } from '../../searchable-set';
 import { Member } from '../../../../functions/src/data-model/members';
 import { extractGoogleCalendarId } from '../../../../functions/src/calendar.types';
 import {
+  addMonthsToYmdInclusive,
   ClassBalanceStatus,
   ClassCalendarOwnerType,
   ClassCalendarSettings,
@@ -55,6 +56,7 @@ import {
   ClassTimeProximity,
   initClassCalendarSettings,
   isBalanceNeedsAttention,
+  isTooEarlyForCheckIn,
   rankCalendarClassesByTime,
   RankedClassProposal,
   StudentCalendarAttendanceSummary,
@@ -120,6 +122,8 @@ export class ClassAttendanceAdminComponent {
   protected readonly ClassGrantType = ClassGrantType;
   protected readonly ClassPaymentModel = ClassPaymentModel;
   protected readonly BalanceBadgeTone = BalanceBadgeTone;
+  protected readonly quickMonthPresets = [1, 2, 3, 6, 12];
+  protected readonly isTooEarlyForCheckIn = isTooEarlyForCheckIn;
 
   protected readonly user = this.firebaseState.user;
 
@@ -235,8 +239,11 @@ export class ClassAttendanceAdminComponent {
   protected readonly grantTargetSummary = signal<StudentCalendarAttendanceSummary | null>(null);
   protected readonly grantType = signal<ClassGrantType>(ClassGrantType.ClassCredits);
   protected readonly grantCredits = signal<number>(10);
+  protected readonly grantMonths = signal<number>(1);
   protected readonly grantValidFrom = signal<string>(this.firstDayOfCurrentMonth());
-  protected readonly grantValidUntil = signal<string>(this.lastDayOfCurrentMonth());
+  protected readonly grantValidUntil = signal<string>(
+    addMonthsToYmdInclusive(this.firstDayOfCurrentMonth(), 1),
+  );
   protected readonly grantNotes = signal('');
   protected readonly grantSubmitting = signal(false);
 
@@ -633,23 +640,43 @@ export class ClassAttendanceAdminComponent {
     this.showGrantForm.set(true);
   }
 
-  protected setMonthlyPreset(mode: 'this_month' | 'next_month' | 'thirty_days'): void {
+  protected readonly selectedClassTooEarly = computed(() => {
+    const eventId = this.selectedEventId().trim();
+    if (!eventId) return false;
+    const opt = this.classOptions().find((c) => c.calendarEventId === eventId);
+    return opt ? isTooEarlyForCheckIn(opt.startMs) : false;
+  });
+
+  protected setGrantMonths(rawMonths: number | string): void {
+    const parsed = Math.max(1, Math.min(36, Math.round(Number(rawMonths) || 1)));
+    this.grantMonths.set(parsed);
+    const start = this.grantValidFrom();
+    if (start) {
+      this.grantValidUntil.set(addMonthsToYmdInclusive(start, parsed));
+    }
+  }
+
+  protected onGrantStartDateChange(ymd: string): void {
+    this.grantValidFrom.set(ymd);
+    if (ymd) {
+      this.grantValidUntil.set(addMonthsToYmdInclusive(ymd, this.grantMonths()));
+    }
+  }
+
+  protected setStartDatePreset(
+    preset: 'first_of_month' | 'today' | 'first_of_next_month',
+  ): void {
     const now = new Date();
-    if (mode === 'this_month') {
-      this.grantValidFrom.set(this.firstDayOfMonth(now.getUTCFullYear(), now.getUTCMonth()));
-      this.grantValidUntil.set(this.lastDayOfMonth(now.getUTCFullYear(), now.getUTCMonth()));
-      return;
-    }
-    if (mode === 'next_month') {
+    let startYmd: string;
+    if (preset === 'first_of_month') {
+      startYmd = this.firstDayOfMonth(now.getUTCFullYear(), now.getUTCMonth());
+    } else if (preset === 'first_of_next_month') {
       const next = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
-      this.grantValidFrom.set(this.firstDayOfMonth(next.getUTCFullYear(), next.getUTCMonth()));
-      this.grantValidUntil.set(this.lastDayOfMonth(next.getUTCFullYear(), next.getUTCMonth()));
-      return;
+      startYmd = this.firstDayOfMonth(next.getUTCFullYear(), next.getUTCMonth());
+    } else {
+      startYmd = toUtcYmd(Date.now());
     }
-    const start = toUtcYmd(now.getTime());
-    const end = toUtcYmd(now.getTime() + 29 * 86400000);
-    this.grantValidFrom.set(start);
-    this.grantValidUntil.set(end);
+    this.onGrantStartDateChange(startYmd);
   }
 
   protected async submitGrant(): Promise<void> {

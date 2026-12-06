@@ -336,6 +336,10 @@
             <p class="note">
               Select a specific class above to manually check in a student who forgot their phone.
             </p>
+          } @else if (selectedClassTooEarly()) {
+            <p class="note">
+              Check-in opens 1 hour before this class starts. You can check students in once within 1 hour of start time, or retrospectively afterward.
+            </p>
           } @else {
             <div class="manual-checkin-row">
               <div class="manual-member-picker">
@@ -600,25 +604,52 @@
               </div>
             } @else {
               <div class="grant-field">
-                <label>Pass validity window</label>
+                <label>Start date</label>
                 <div class="preset-row">
-                  <button type="button" class="subtle-button" (click)="setMonthlyPreset('this_month')">
-                    This Month
+                  <button type="button" class="subtle-button" (click)="setStartDatePreset('first_of_month')">
+                    1st of This Month
                   </button>
-                  <button type="button" class="subtle-button" (click)="setMonthlyPreset('next_month')">
-                    Next Month
+                  <button type="button" class="subtle-button" (click)="setStartDatePreset('today')">
+                    Today
                   </button>
-                  <button type="button" class="subtle-button" (click)="setMonthlyPreset('thirty_days')">
-                    Next 30 Days
+                  <button type="button" class="subtle-button" (click)="setStartDatePreset('first_of_next_month')">
+                    1st of Next Month
                   </button>
                 </div>
+              </div>
+              <div class="grant-field">
+                <label for="admin-grant-months">Duration (months)</label>
+                <div class="preset-row">
+                  @for (m of quickMonthPresets; track m) {
+                    <button
+                      type="button"
+                      class="subtle-button"
+                      (click)="setGrantMonths(m)"
+                    >
+                      {{ m }} {{ m === 1 ? 'Month' : 'Months' }}
+                    </button>
+                  }
+                  <input
+                    id="admin-grant-months"
+                    type="number"
+                    min="1"
+                    max="36"
+                    step="1"
+                    class="compact-number-input"
+                    [ngModel]="grantMonths()"
+                    (ngModelChange)="setGrantMonths($event)"
+                  />
+                </div>
+              </div>
+              <div class="grant-field">
+                <label>Validity dates</label>
                 <div class="date-range-inputs">
                   <label>
-                    <span>From</span>
+                    <span>Start Date</span>
                     <input
                       type="date"
                       [ngModel]="grantValidFrom()"
-                      (ngModelChange)="grantValidFrom.set($event)"
+                      (ngModelChange)="onGrantStartDateChange($event)"
                     />
                   </label>
                   <label>

@@ -52,6 +52,7 @@ import {
   ClassIndexEntry,
   ClassTimeProximity,
   isBalanceNeedsAttention,
+  isTooEarlyForCheckIn,
   rankCalendarClassesByTime,
   rankClassesForCheckIn,
   RankedClassProposal,
@@ -104,6 +105,7 @@ export class ClassCheckInComponent implements OnInit, OnDestroy {
   protected readonly GeolocationStatus = GeolocationStatus;
   protected readonly BalanceBadgeTone = BalanceBadgeTone;
   protected readonly isBalanceNeedsAttention = isBalanceNeedsAttention;
+  protected readonly isTooEarlyForCheckIn = isTooEarlyForCheckIn;
 
   protected readonly user = this.firebaseState.user;
   protected readonly isSignedIn = computed(() => Boolean(this.user()));
