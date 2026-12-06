@@ -118,7 +118,7 @@ The portal provides an end-to-end automated email notification system:
 - **Email Templates Manager**: Administrators can view, customize, and test all templates in the dedicated Email Notifications space at `/app-notifications`, featuring live previews and a foldable placeholder token toolbar with short descriptions.
 - **Member Preferences**: Members can select their preferred digest frequency (`weekly`, `monthly`, or `none`) at `/notifications/settings`.
 - **Mail Logs & Queue Viewer**: Administrators can inspect all recent outbound emails, check delivery status (`SUCCESS`, `PENDING`, `ERROR`), view delivery headers and timestamps, and retry failed emails directly from `/app-notifications?tab=logs`.
-- **Google Group Reply-To**: Outbound emails send via `notifications@iliqchuan.com` while replies route to `web-helper-team@iliqchuan.com` (Google Group).
+- **Google Group Reply-To**: Outbound emails send via `support@iliqchuan.com` while replies route to `web-helper-team@iliqchuan.com` (Google Group).
 - **Anti-Circular Protection**: Email documents in Firestore `/mail` follow a strict state machine (`PENDING` -> `PROCESSING` -> `SUCCESS` | `ERROR`) locked via atomic transactions to eliminate circular triggers or duplicate dispatches.
 
 Outbound emails are delivered via the built-in `processMailQueue` Cloud Function (`functions/src/mail-processor.ts`), which authenticates using the `SMTP_PASSWORD` secret in Secret Manager. See [SETUP.md](./SETUP.md#5-setting-up-email-notifications--event-digests) for Google Workspace setup, Google Group access permissions, secret setup, and DNS deliverability records.
