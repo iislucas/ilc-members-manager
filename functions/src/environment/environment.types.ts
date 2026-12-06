@@ -58,7 +58,7 @@ export interface FunctionsEnvironment {
   // They are separate so outbound email can be switched off without also
   // removing the address members are told to write to.
   email: {
-    // Default 'From' email sender address (e.g. 'notifications@iliqchuan.com').
+    // Default 'From' email sender address (e.g. 'support@iliqchuan.com').
     // If left empty (''), outbound email notifications are disabled and only in-app alerts are created.
     from: string;
     // Display name paired with `from` (e.g. 'I Liq Chuan Association').

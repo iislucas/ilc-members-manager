@@ -1,15 +1,15 @@
 /* inbound-email-sync.ts
  *
  * Bridges emails delivered to `web-helper-team@iliqchuan.com` (via the
- * `notifications@iliqchuan.com` Workspace mailbox added to the Google Group)
+ * `support@iliqchuan.com` Workspace mailbox added to the Google Group)
  * into the portal's unified `support_threads` Firestore collection.
  *
  * Authentication (stored in a single optional Cloud Secret `GMAIL_SUPPORT_CREDENTIALS`):
  *   1. Service Account JSON with Domain-Wide Delegation enabled for Gmail scope
  *      (`https://www.googleapis.com/auth/gmail.modify`), impersonating
- *      `environment.email.smtpUser || environment.email.from` (e.g. `notifications@iliqchuan.com`).
+ *      `environment.email.smtpUser || environment.email.from` (e.g. `support@iliqchuan.com`).
  *   2. OR OAuth2 JSON `{ "client_id": "...", "client_secret": "...", "refresh_token": "..." }`
- *      authorized for the `notifications@iliqchuan.com` mailbox.
+ *      authorized for the `support@iliqchuan.com` mailbox.
  *
  * When `GMAIL_SUPPORT_CREDENTIALS` is unset, sync functions no-op gracefully so
  * the rest of the Support Inbox deploys and operates cleanly in-app.
@@ -237,7 +237,7 @@ export async function ingestInboundEmailMessage(
   }
 
   const groupEmail = normalizeEmail(environment.email?.contact || 'web-helper-team@iliqchuan.com');
-  const portalFromEmail = normalizeEmail(environment.email?.from || 'notifications@iliqchuan.com');
+  const portalFromEmail = normalizeEmail(environment.email?.from || 'support@iliqchuan.com');
   const sender = resolveInboundSender(parsed, groupEmail);
 
   if (!sender.email) {
@@ -765,7 +765,7 @@ export async function runInboundEmailSync(
   rawSecret: string,
 ): Promise<SyncInboundSupportEmailsResponse> {
   const mailboxEmail = normalizeEmail(
-    environment.email?.smtpUser || environment.email?.from || 'notifications@iliqchuan.com',
+    environment.email?.smtpUser || environment.email?.from || 'support@iliqchuan.com',
   );
   const contactGroup = normalizeEmail(
     environment.email?.contact || 'web-helper-team@iliqchuan.com',
@@ -788,7 +788,7 @@ export async function runInboundEmailSync(
   const headers = { Authorization: `Bearer ${accessToken}` };
   const labelId = await ensureGmailLabel(accessToken, SYNCED_LABEL_NAME);
 
-  // Query recent unsynced emails sent to web-helper-team@ (or direct replies to notifications@)
+  // Query recent unsynced emails sent to web-helper-team@ (or direct replies to support@)
   const q = `-label:${SYNCED_LABEL_NAME} (to:${contactGroup} OR list:${contactGroup} OR in:inbox) newer_than:14d`;
   const listRes = await axios.get('https://gmail.googleapis.com/gmail/v1/users/me/messages', {
     headers,

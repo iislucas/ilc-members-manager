@@ -210,24 +210,27 @@ Outbound delivery uses a decoupled queue architecture:
 1. When actions occur (purchases, event registrations, renewals), the system writes task documents to the `/mail` collection in Firestore.
 2. The built-in Cloud Function **`processMailQueue`** (`functions/src/mail-processor.ts`) is automatically triggered whenever a document is added to `/mail`. It authenticates with your SMTP server using the secure `SMTP_PASSWORD` secret and delivers the email via `nodemailer`.
 
-### 5.1 Google Workspace Setup for `notifications@iliqchuan.com`
+### 5.1 Google Workspace Setup for `support@iliqchuan.com`
 
 The application uses Google Workspace with an authenticated App Password for reliable, authenticated outbound delivery via `smtp.gmail.com`.
 
 #### Step A: Enable 2-Step Verification & App Passwords in Google Workspace Admin
 1. Open the [Google Workspace Admin Console](https://admin.google.com) as an administrator.
 2. Navigate to **Security > Authentication > 2-Step Verification**.
-3. Under **User enrollment**, ensure **"Allow users to turn on 2-Step Verification"** is checked/enabled for your organization or the organizational unit containing `notifications@iliqchuan.com`.
+3. Select the organizational unit (OU) containing `support@iliqchuan.com` and verify:
+   - **"Allow users to turn on 2-Step Verification"** is checked/enabled.
+   - **Allowed methods** is set to **"Any"** (not "Only security key", which blocks App Passwords).
+   - **Advanced Protection Program** is not enabled for the account.
 4. (Optional) If your domain has restrictions on third-party apps, go to **Security > Access and data control > Less secure apps** (or **API Controls**) and ensure user accounts are allowed to manage their own app passwords.
 
-#### Step B: Enable 2SV on `notifications@iliqchuan.com`
-1. Open an Incognito/Private browser window and sign in to Google with `notifications@iliqchuan.com`.
+#### Step B: Enable 2SV on `support@iliqchuan.com`
+1. Open an Incognito/Private browser window and sign in to Google with `support@iliqchuan.com`.
 2. Go to [Google Account Security](https://myaccount.google.com/security).
 3. Turn on **2-Step Verification** (register a phone number or authenticator app).
-   > **Note**: Google will only show the **App passwords** option *after* 2-Step Verification is active on the account.
+   > **Note**: Google will display *"The setting you are looking for is not available for your account"* at `myaccount.google.com/apppasswords` until 2-Step Verification is active on that specific account (and allowed by its Workspace OU). Using an Incognito window also avoids multi-account `/u/0/` redirects.
 
 #### Step C: Generate the 16-Character App Password
-1. While logged in as `notifications@iliqchuan.com`, go directly to:
+1. While logged in as `support@iliqchuan.com`, go directly to:
    **[myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords)**
    *(Or search "App passwords" in the search box at the top of your Google Account page).*
 2. Enter an app name, e.g. `ILC Members Manager` or `Firebase Cloud Functions`.
@@ -252,12 +255,12 @@ In `functions/src/environment/environment.ts` (and `environment.template.ts`), v
 export const environment: FunctionsEnvironment = {
   // ...
   email: {
-    from: 'notifications@iliqchuan.com', // Outbound sender address
+    from: 'support@iliqchuan.com', // Outbound sender address
     fromName: 'I Liq Chuan Association',
     contact: 'web-helper-team@iliqchuan.com', // Member reply-to / inquiries
     smtpHost: 'smtp.gmail.com',          // Google Workspace authenticated SMTP host
     smtpPort: 465,                       // 465 for SSL (or 587 for TLS)
-    smtpUser: 'notifications@iliqchuan.com', // Authenticaticating Google Workspace user
+    smtpUser: 'support@iliqchuan.com', // Authenticating Google Workspace user
   },
   // ...
 };
@@ -269,7 +272,7 @@ export const environment: FunctionsEnvironment = {
 ### 5.4 Google Group Configuration for Reply-To (`web-helper-team@iliqchuan.com`)
 
 The application decouples the sending address from the reply address:
-- **`From`**: `"I Liq Chuan Association" <notifications@iliqchuan.com>` (authenticates through SMTP).
+- **`From`**: `"I Liq Chuan Association" <support@iliqchuan.com>` (authenticates through SMTP).
 - **`Reply-To` & Member Inquiries**: `web-helper-team@iliqchuan.com` (Google Group).
 
 When any recipient clicks **Reply** in their email client (Gmail, Apple Mail, Outlook, etc.), the response is routed to the group, which distributes it to the staff configured as members of that group.
@@ -416,9 +419,9 @@ printf '{}' | firebase functions:secrets:set GMAIL_SUPPORT_CREDENTIALS
 
 #### Option B: Wire Live `web-helper-team@iliqchuan.com` Inbound Email Sync
 
-When you are ready for emails sent to `web-helper-team@iliqchuan.com` to flow automatically into `/admin/support` (via the `notifications@iliqchuan.com` mailbox):
+When you are ready for emails sent to `web-helper-team@iliqchuan.com` (and direct emails to `support@iliqchuan.com`) to flow automatically into `/admin/support`:
 
-1. **Add `notifications@iliqchuan.com` to the `web-helper-team@iliqchuan.com` Google Group** so inbound support emails are delivered to that mailbox.
+1. **Add `support@iliqchuan.com` to the `web-helper-team@iliqchuan.com` Google Group** so inbound support emails are delivered to that mailbox.
 2. **Enable the Gmail API** (`gmail.googleapis.com`) in Google Cloud Console for your Firebase project.
 3. **Create a GCP Service Account & JSON Key** (recommended — never expires):
    - In Google Cloud Console -> **IAM & Admin -> Service Accounts -> Create Service Account** (e.g. `ilc-support-email-sync`; no GCP IAM roles are needed).
@@ -427,14 +430,14 @@ When you are ready for emails sent to `web-helper-team@iliqchuan.com` to flow au
 4. **Authorize Domain-Wide Delegation in Google Workspace Admin** (`admin.google.com`):
    - Go to **Security -> Access and data control -> API controls -> Manage Domain Wide Delegation -> Add new**.
    - **Client ID**: paste the service account's numeric **Unique ID**.
-   - **OAuth scopes**: `https://www.googleapis.com/auth/gmail.modify` (reads inbound mail in `notifications@iliqchuan.com` and applies the `PortalSynced` label).
+   - **OAuth scopes**: `https://www.googleapis.com/auth/gmail.modify` (reads inbound mail in `support@iliqchuan.com` and applies the `PortalSynced` label).
    - Click **Authorize**.
 5. **Upload the JSON Key to Cloud Secret Manager**:
    ```bash
    firebase functions:secrets:set GMAIL_SUPPORT_CREDENTIALS < path/to/service-account-key.json
    ```
    Delete the local `.json` key file after uploading.
-   *(Alternative: instead of Domain-Wide Delegation, you may store an OAuth2 refresh token JSON `{ "client_id": "...", "client_secret": "...", "refresh_token": "..." }` from an **Internal** Workspace OAuth client authorized for `notifications@iliqchuan.com` with `https://www.googleapis.com/auth/gmail.modify`.)*
+   *(Alternative: instead of Domain-Wide Delegation, you may store an OAuth2 refresh token JSON `{ "client_id": "...", "client_secret": "...", "refresh_token": "..." }` from an **Internal** Workspace OAuth client authorized for `support@iliqchuan.com` with `https://www.googleapis.com/auth/gmail.modify`.)*
 6. **Verify**: Deploy functions (`pnpm run deploy:functions`), open `/admin/support`, and click **Sync Email** to run `manualSyncSupportEmails` immediately.
 
 ---
