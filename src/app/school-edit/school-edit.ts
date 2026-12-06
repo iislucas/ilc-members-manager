@@ -476,6 +476,85 @@ export class SchoolEditComponent {
     return this.routingService.hrefForView(Views.SchoolView, { schoolId });
   });
 
+  // True when the saved school has a linked Google Class Calendar ID or URL.
+  hasClassCalendar = computed(() => {
+    if (this.isNewSchool()) return false;
+    return Boolean(extractGoogleCalendarId(this.school()?.schoolClassGoogleCalendarId || ''));
+  });
+
+  // Route identifier used for calendar and check-in links (prefers human-readable schoolId, falls back to docId).
+  private calendarRouteSchoolId = computed(() => {
+    if (this.isNewSchool()) return '';
+    const s = this.school() ?? this.editableSchool();
+    return (s?.schoolId || s?.docId || '').trim();
+  });
+
+  private canManageCheckIn = computed(
+    () =>
+      (this.userIsAdmin() || this.userIsSchoolManager()) &&
+      this.featureFlags.classCheckInEnabled(),
+  );
+
+  // Public class schedule calendar for this school (when a calendar is linked).
+  classCalendarHref = computed(() => {
+    const schoolId = this.calendarRouteSchoolId();
+    if (!schoolId || !this.hasClassCalendar()) return '';
+    return this.routingService.hrefForView(Views.SchoolCalendarView, { schoolId });
+  });
+
+  // Student check-in page for this school's class calendar.
+  classCheckInHref = computed(() => {
+    const schoolId = this.calendarRouteSchoolId();
+    if (!schoolId || !this.hasClassCalendar() || !this.featureFlags.classCheckInEnabled()) {
+      return '';
+    }
+    return this.routingService.hrefForView(Views.SchoolCalendarCheckIn, { schoolId });
+  });
+
+  // Check-in & balance defaults settings tab for this school's class calendar.
+  checkInSettingsHref = computed(() => {
+    const schoolId = this.calendarRouteSchoolId();
+    if (!schoolId || !this.hasClassCalendar() || !this.canManageCheckIn()) return '';
+    return this.routingService.hrefForView(
+      Views.SchoolAttendance,
+      { schoolId },
+      { tab: 'settings' },
+    );
+  });
+
+  // QR codes tab for this school's class calendar.
+  checkInQrHref = computed(() => {
+    const schoolId = this.calendarRouteSchoolId();
+    if (!schoolId || !this.hasClassCalendar() || !this.canManageCheckIn()) return '';
+    return this.routingService.hrefForView(
+      Views.SchoolAttendance,
+      { schoolId },
+      { tab: 'qr' },
+    );
+  });
+
+  // Attendance roster tab for this school's class calendar.
+  attendanceRosterHref = computed(() => {
+    const schoolId = this.calendarRouteSchoolId();
+    if (!schoolId || !this.hasClassCalendar() || !this.canManageCheckIn()) return '';
+    return this.routingService.hrefForView(
+      Views.SchoolAttendance,
+      { schoolId },
+      { tab: 'roster' },
+    );
+  });
+
+  // Students & class balances tab for this school's class calendar.
+  studentBalancesHref = computed(() => {
+    const schoolId = this.calendarRouteSchoolId();
+    if (!schoolId || !this.hasClassCalendar() || !this.canManageCheckIn()) return '';
+    return this.routingService.hrefForView(
+      Views.SchoolAttendance,
+      { schoolId },
+      { tab: 'students' },
+    );
+  });
+
   // Link for school managers to the license purchase page with this school
   // pre-selected for renewal; '' when not applicable (non-managers, new schools,
   // or life licenses — an empty schoolLicenseExpires means a life license, as in

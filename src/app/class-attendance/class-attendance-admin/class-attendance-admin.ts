@@ -136,7 +136,7 @@ export class ClassAttendanceAdminComponent {
     if (type === ClassCalendarOwnerType.School) {
       const school =
         this.dataService.schools.get(id) ??
-        this.dataService.schools.entries().find((s) => s.schoolId === id);
+        this.dataService.schools.entries().find((s) => s.schoolId === id || s.docId === id);
       if (!school) return null;
       return {
         ownerType: ClassCalendarOwnerType.School,
@@ -159,7 +159,9 @@ export class ClassAttendanceAdminComponent {
 
     const inst =
       this.findInstructorsService.instructors.get(id) ??
-      this.findInstructorsService.instructors.entries().find((i) => i.instructorId === id);
+      this.findInstructorsService.instructors
+        .entries()
+        .find((i) => i.instructorId === id || i.docId === id);
     if (!inst) return null;
     return {
       ownerType: ClassCalendarOwnerType.Instructor,

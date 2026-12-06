@@ -77,7 +77,7 @@ export const FEATURE_DEFINITIONS: readonly FeatureDefinition[] = [
     key: FeatureKey.ClassCheckIn,
     label: 'Class Check-In & Attendance',
     description:
-      'Enables QR-code and location-aware class check-in for students (/check-in), standalone check-in PWAs, and attendance rosters for school owners and instructors.',
+      'Enables QR-code and location-aware class check-in for students (/check-in), standalone check-in PWAs, and attendance rosters for school owners and instructors. Whenever not Off, also automatically enabled for members whose primary school, primary instructor, managed school, or own instructor profile has a linked Google Class Calendar.',
     defaultStage: FeatureRolloutStage.Fishfood,
   },
 ];
@@ -110,6 +110,12 @@ export interface FeatureEvaluationContext {
   isActiveInstructor: boolean;
   isActiveMember: boolean;
   isAllowlisted: boolean;
+  /**
+   * For FeatureKey.ClassCheckIn: true when the signed-in user has a primary
+   * school, primary instructor, managed school, or own instructor profile with
+   * a linked Google Class Calendar. Ignored when stage is Off.
+   */
+  hasLinkedClassCalendar?: boolean;
 }
 
 export function getFeatureDefinition(key: FeatureKey): FeatureDefinition | undefined {
@@ -153,12 +159,32 @@ export function isFeatureEnabledForStage(
   }
 }
 
+/**
+ * Feature-aware rollout evaluation shared identically between the Angular client
+ * and Cloud Functions. Enforces `Off` as a strict kill switch and applies
+ * feature-specific eligibility rules (such as linked Google Class Calendars for
+ * `FeatureKey.ClassCheckIn`).
+ */
+export function isFeatureEnabledForKeyAndStage(
+  key: FeatureKey,
+  stage: FeatureRolloutStage,
+  ctx: FeatureEvaluationContext,
+): boolean {
+  if (stage === FeatureRolloutStage.Off) {
+    return false;
+  }
+  if (key === FeatureKey.ClassCheckIn && ctx.hasLinkedClassCalendar) {
+    return true;
+  }
+  return isFeatureEnabledForStage(stage, ctx);
+}
+
 export function isFeatureEnabled(
   key: FeatureKey,
   doc: Partial<FeatureFlagsDoc> | null | undefined,
   ctx: FeatureEvaluationContext,
 ): boolean {
-  return isFeatureEnabledForStage(resolveFeatureStage(key, doc), ctx);
+  return isFeatureEnabledForKeyAndStage(key, resolveFeatureStage(key, doc), ctx);
 }
 
 export type FeatureRolloutIcon = 'fishfood' | 'science';

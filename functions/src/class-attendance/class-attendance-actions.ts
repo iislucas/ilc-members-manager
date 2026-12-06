@@ -30,9 +30,11 @@ import {
   FeatureFlagAllowlistEntry,
   FeatureFlagsDoc,
   FeatureKey,
+  FeatureRolloutStage,
   isAclActiveInstructor,
   isAclActiveMember,
   isFeatureEnabled,
+  resolveFeatureStage,
 } from '../data-model/feature-flags';
 import { randomBytes } from 'node:crypto';
 import {
@@ -130,6 +132,119 @@ export async function loadCallerAclContext(
   };
 }
 
+async function schoolHasLinkedCalendar(
+  db: admin.firestore.Firestore,
+  idOrDocId: string,
+): Promise<boolean> {
+  const trimmed = (idOrDocId || '').trim();
+  if (!trimmed) return false;
+  const direct = await db.collection(FirestoreCollection.Schools).doc(trimmed).get();
+  if (direct.exists) {
+    const data = direct.data() as Partial<School>;
+    if (extractGoogleCalendarId(data.schoolClassGoogleCalendarId || '')) {
+      return true;
+    }
+  }
+  const bySchoolId = await db
+    .collection(FirestoreCollection.Schools)
+    .where('schoolId', '==', trimmed)
+    .limit(1)
+    .get();
+  if (!bySchoolId.empty) {
+    const data = bySchoolId.docs[0].data() as Partial<School>;
+    if (extractGoogleCalendarId(data.schoolClassGoogleCalendarId || '')) {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function instructorHasLinkedCalendar(
+  db: admin.firestore.Firestore,
+  instructorIdOrDocId: string,
+): Promise<boolean> {
+  const trimmed = (instructorIdOrDocId || '').trim();
+  if (!trimmed) return false;
+  const byInstId = await db
+    .collection(FirestoreCollection.Instructors)
+    .where('instructorId', '==', trimmed)
+    .limit(1)
+    .get();
+  if (!byInstId.empty) {
+    const data = byInstId.docs[0].data() as Partial<Member>;
+    if (extractGoogleCalendarId(data.publicClassGoogleCalendarId || '')) {
+      return true;
+    }
+  }
+  const direct = await db.collection(FirestoreCollection.Instructors).doc(trimmed).get();
+  if (direct.exists) {
+    const data = direct.data() as Partial<Member>;
+    if (extractGoogleCalendarId(data.publicClassGoogleCalendarId || '')) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Returns true when the caller has a primary school, primary instructor,
+ * managed school, or own instructor profile with a linked Google Class Calendar.
+ */
+export async function callerHasLinkedClassCalendar(
+  db: admin.firestore.Firestore,
+  caller: CallerAclContext,
+): Promise<boolean> {
+  const schoolIdsToCheck = new Set<string>(
+    caller.schoolDocIds.map((id) => id.trim()).filter(Boolean),
+  );
+  const instructorIdsToCheck = new Set<string>(
+    caller.instructorIds.map((id) => id.trim()).filter(Boolean),
+  );
+
+  // Check caller's linked member profiles for own calendar and primary school/instructor.
+  if (caller.memberDocIds.length > 0) {
+    const memberSnaps = await Promise.all(
+      caller.memberDocIds
+        .map((id) => id.trim())
+        .filter(Boolean)
+        .map((id) => db.collection(FirestoreCollection.Members).doc(id).get()),
+    );
+    for (const snap of memberSnaps) {
+      if (!snap.exists) continue;
+      const member = snap.data() as Partial<Member>;
+      if (extractGoogleCalendarId(member.publicClassGoogleCalendarId || '')) {
+        return true;
+      }
+      if (member.primarySchoolDocId?.trim()) {
+        schoolIdsToCheck.add(member.primarySchoolDocId.trim());
+      }
+      if (member.primarySchoolId?.trim()) {
+        schoolIdsToCheck.add(member.primarySchoolId.trim());
+      }
+      if (member.primaryInstructorId?.trim()) {
+        instructorIdsToCheck.add(member.primaryInstructorId.trim());
+      }
+      if (member.instructorId?.trim()) {
+        instructorIdsToCheck.add(member.instructorId.trim());
+      }
+    }
+  }
+
+  for (const schoolId of schoolIdsToCheck) {
+    if (await schoolHasLinkedCalendar(db, schoolId)) {
+      return true;
+    }
+  }
+
+  for (const instId of instructorIdsToCheck) {
+    if (await instructorHasLinkedCalendar(db, instId)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 // Verifies that FeatureKey.ClassCheckIn is enabled for the caller. Fails closed.
 export async function assertClassCheckInEnabled(
   db: admin.firestore.Firestore,
@@ -145,18 +260,35 @@ export async function assertClassCheckInEnabled(
   ]);
 
   const flagsDoc = flagsSnap.exists ? (flagsSnap.data() as Partial<FeatureFlagsDoc>) : null;
+  const stage = resolveFeatureStage(FeatureKey.ClassCheckIn, flagsDoc);
+  if (stage === FeatureRolloutStage.Off) {
+    throw new HttpsError(
+      'permission-denied',
+      'Class check-in is currently disabled.',
+    );
+  }
+
   const allow = allowSnap.exists
     ? (allowSnap.data() as Partial<FeatureFlagAllowlistEntry>)
     : null;
 
-  const allowed = isFeatureEnabled(FeatureKey.ClassCheckIn, flagsDoc, {
+  const baseCtx = {
     isSignedIn: true,
     isAdmin: caller.isAdmin,
     isActiveInstructor: isAclActiveInstructor(caller.acl),
     isActiveMember: isAclActiveMember(caller.acl),
     isAllowlisted:
       Array.isArray(allow?.features) && allow.features.includes(FeatureKey.ClassCheckIn),
-  });
+  };
+
+  let allowed = isFeatureEnabled(FeatureKey.ClassCheckIn, flagsDoc, baseCtx);
+  if (!allowed) {
+    const hasLinkedClassCalendar = await callerHasLinkedClassCalendar(db, caller);
+    allowed = isFeatureEnabled(FeatureKey.ClassCheckIn, flagsDoc, {
+      ...baseCtx,
+      hasLinkedClassCalendar,
+    });
+  }
 
   if (!allowed) {
     throw new HttpsError(

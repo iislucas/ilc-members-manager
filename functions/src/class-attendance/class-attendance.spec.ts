@@ -279,6 +279,119 @@ describe('class-attendance Cloud Functions', () => {
         }),
       ).rejects.toThrow(/verified email/i);
     });
+
+    it('allows a regular student in Fishfood when their primary school has a linked Google Calendar', async () => {
+      db.seed('members/student-doc-1', {
+        memberId: 'FR101',
+        name: 'Alice Martin',
+        emails: ['alice@example.com'],
+        primarySchoolId: 'SCH-PARIS',
+        primarySchoolDocId: 'school-doc-1',
+      });
+
+      const res = await handleCheckInToClass(db.asFirestore(), {
+        auth: makeAuth('alice@example.com'),
+        data: {
+          ownerType: ClassCalendarOwnerType.School,
+          ownerId: 'SCH-PARIS',
+          calendarEventId: 'evt-primary-school',
+          classSummary: 'Evening Class',
+          classStartTime: '2026-12-05T18:00:00Z',
+          classEndTime: '2026-12-05T19:30:00Z',
+          classLocation: 'Paris Dojo',
+          method: ClassCheckInMethod.CalendarQr,
+        },
+      });
+
+      expect(res.alreadyCheckedIn).toBe(false);
+      expect(res.checkIn.memberDocId).toBe('student-doc-1');
+    });
+
+    it('allows a regular student in Fishfood when their primary instructor has a linked Google Calendar', async () => {
+      db.seed('members/student-doc-1', {
+        memberId: 'FR101',
+        name: 'Alice Martin',
+        emails: ['alice@example.com'],
+        primaryInstructorId: '10',
+      });
+
+      const res = await handleCheckInToClass(db.asFirestore(), {
+        auth: makeAuth('alice@example.com'),
+        data: {
+          ownerType: ClassCalendarOwnerType.Instructor,
+          ownerId: '10',
+          calendarEventId: 'evt-primary-inst',
+          classSummary: 'Sifu Jean Workshop',
+          classStartTime: '2026-12-05T18:00:00Z',
+          classEndTime: '2026-12-05T19:30:00Z',
+          classLocation: 'Paris Dojo',
+          method: ClassCheckInMethod.CalendarQr,
+        },
+      });
+
+      expect(res.alreadyCheckedIn).toBe(false);
+      expect(res.checkIn.ownerId).toBe('10');
+    });
+
+    it('keeps blocking students whose primary school has no linked Google Calendar', async () => {
+      db.seed('schools/school-no-cal', {
+        schoolId: 'SCH-NOCAL',
+        schoolName: 'No Calendar School',
+        schoolClassGoogleCalendarId: '',
+      });
+      db.seed('members/student-doc-1', {
+        memberId: 'FR101',
+        name: 'Alice Martin',
+        emails: ['alice@example.com'],
+        primarySchoolId: 'SCH-NOCAL',
+        primarySchoolDocId: 'school-no-cal',
+      });
+
+      await expect(
+        handleCheckInToClass(db.asFirestore(), {
+          auth: makeAuth('alice@example.com'),
+          data: {
+            ownerType: ClassCalendarOwnerType.School,
+            ownerId: 'SCH-PARIS',
+            calendarEventId: 'evt-blocked',
+            classSummary: 'Evening Class',
+            classStartTime: '2026-12-05T18:00:00Z',
+            classEndTime: '2026-12-05T19:30:00Z',
+            classLocation: 'Paris Dojo',
+            method: ClassCheckInMethod.ClassQr,
+          },
+        }),
+      ).rejects.toThrow(/early access/i);
+    });
+
+    it('blocks linked-calendar students when feature stage is Off', async () => {
+      db.seed(FEATURE_FLAGS_DOC_PATH, {
+        flags: { [FeatureKey.ClassCheckIn]: { stage: FeatureRolloutStage.Off } },
+      });
+      db.seed('members/student-doc-1', {
+        memberId: 'FR101',
+        name: 'Alice Martin',
+        emails: ['alice@example.com'],
+        primarySchoolId: 'SCH-PARIS',
+        primarySchoolDocId: 'school-doc-1',
+      });
+
+      await expect(
+        handleCheckInToClass(db.asFirestore(), {
+          auth: makeAuth('alice@example.com'),
+          data: {
+            ownerType: ClassCalendarOwnerType.School,
+            ownerId: 'SCH-PARIS',
+            calendarEventId: 'evt-off',
+            classSummary: 'Evening Class',
+            classStartTime: '2026-12-05T18:00:00Z',
+            classEndTime: '2026-12-05T19:30:00Z',
+            classLocation: 'Paris Dojo',
+            method: ClassCheckInMethod.ClassQr,
+          },
+        }),
+      ).rejects.toThrow(/disabled/i);
+    });
   });
 
   describe('checkInToClass & cancelClassCheckIn', () => {
