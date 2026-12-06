@@ -7,17 +7,20 @@ import { TestBed } from '@angular/core/testing';
 import { AnalyticsErrorHandler } from './analytics-error-handler';
 import { AnalyticsService } from './analytics.service';
 import { AppPathPatterns, initPathPatterns, ROUTING_CONFIG } from './app.config';
+import { AppUpdateService } from './app-update.service';
 import { RoutingService } from './routing.service';
 
 describe('AnalyticsErrorHandler', () => {
   let handler: ErrorHandler;
   let routing: RoutingService<AppPathPatterns>;
   let logClientErrorSpy: ReturnType<typeof vi.fn>;
+  let recoverSpy: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
     window.history.replaceState(null, '', '/events/ev-42');
     window.scrollTo = vi.fn();
     logClientErrorSpy = vi.fn().mockReturnValue(true);
+    recoverSpy = vi.fn().mockResolvedValue(true);
 
     TestBed.configureTestingModule({
       providers: [
@@ -33,6 +36,12 @@ describe('AnalyticsErrorHandler', () => {
             logPageView: vi.fn(),
             logClientError: logClientErrorSpy,
           } as never as AnalyticsService,
+        },
+        {
+          provide: AppUpdateService,
+          useValue: {
+            recoverFromStaleAssets: recoverSpy,
+          } as never as AppUpdateService,
         },
         { provide: ErrorHandler, useClass: AnalyticsErrorHandler },
       ],
@@ -54,6 +63,7 @@ describe('AnalyticsErrorHandler', () => {
       viewId: 'eventView',
       fatal: false,
     });
+    expect(recoverSpy).not.toHaveBeenCalled();
     consoleSpy.mockRestore();
   });
 
@@ -69,6 +79,18 @@ describe('AnalyticsErrorHandler', () => {
       viewId: 'not_found',
       fatal: false,
     });
+    expect(recoverSpy).not.toHaveBeenCalled();
+    consoleSpy.mockRestore();
+  });
+
+  it('triggers stale asset recovery when an NG0750 / chunk load error is caught', () => {
+    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const err = new Error('NG0750: Failed to load defer block');
+
+    handler.handleError(err);
+
+    expect(logClientErrorSpy).toHaveBeenCalled();
+    expect(recoverSpy).toHaveBeenCalledWith('chunk-load-error');
     consoleSpy.mockRestore();
   });
 });
