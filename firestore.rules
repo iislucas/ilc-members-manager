@@ -299,6 +299,53 @@ service cloud.firestore {
         allow read: if isAdmin() || isSchoolManager();
         allow write: if isAdmin();
       }
+
+      // True if any of the caller's linked member profiles is mirrored as a
+      // student of this school under `/schools/{schoolDocId}/members/{memberDocId}`.
+      function isStudentInSchool() {
+        let memberIds = getUserMemberDocIds();
+        return (memberIds.size() > 0 && exists(/databases/$(database)/documents/schools/$(schoolDocId)/members/$(memberIds[0])))
+          || (memberIds.size() > 1 && exists(/databases/$(database)/documents/schools/$(schoolDocId)/members/$(memberIds[1])))
+          || (memberIds.size() > 2 && exists(/databases/$(database)/documents/schools/$(schoolDocId)/members/$(memberIds[2])))
+          || (memberIds.size() > 3 && exists(/databases/$(database)/documents/schools/$(schoolDocId)/members/$(memberIds[3])))
+          || (memberIds.size() > 4 && exists(/databases/$(database)/documents/schools/$(schoolDocId)/members/$(memberIds[4])));
+      }
+
+      // School Chat channels & private student-to-managers DMs.
+      // All mutations go through validated Callable Cloud Functions (school-chat-actions.ts).
+      match /chat_channels/{channelId} {
+        function isChannelStudentDmOwner() {
+          let studentId = resource.data.get('studentMemberDocId', '');
+          return studentId != '' && studentId in getUserMemberDocIds();
+        }
+        allow read: if isAdmin() || isSchoolManager() || (
+          hasAuthEmail() && (
+            (resource.data.get('kind', '') == 'channel' && isStudentInSchool()) ||
+            (resource.data.get('kind', '') == 'student_dm' && isChannelStudentDmOwner())
+          )
+        );
+        allow write: if false;
+
+        match /messages/{messageId} {
+          function canReadParentChannel() {
+            let chPath = /databases/$(database)/documents/schools/$(schoolDocId)/chat_channels/$(channelId);
+            return exists(chPath) && (
+              (get(chPath).data.get('kind', '') == 'channel' && isStudentInSchool()) ||
+              (get(chPath).data.get('kind', '') == 'student_dm' &&
+                get(chPath).data.get('studentMemberDocId', '') != '' &&
+                get(chPath).data.get('studentMemberDocId', '') in getUserMemberDocIds())
+            );
+          }
+          allow read: if isAdmin() || isSchoolManager() || (hasAuthEmail() && canReadParentChannel());
+          allow write: if false;
+        }
+      }
+
+      // Per-member notification subscriptions & last-read cursors for this school's chat.
+      match /chat_member_states/{memberDocId} {
+        allow read: if isAdmin() || (hasAuthEmail() && memberDocId in getUserMemberDocIds());
+        allow write: if false;
+      }
     }
 
     match /acl/{email} {

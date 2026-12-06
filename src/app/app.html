@@ -1282,6 +1282,30 @@
             <div></div>
           }
         }
+        @case (Views.SchoolChat) {
+          @defer (prefetch on idle) {
+            <app-school-chat
+              (titleLoaded)="onChatTitleLoaded($event)"
+            ></app-school-chat>
+          } @loading (minimum 150ms) {
+            <app-spinner class="view-loading">Loading school chat...</app-spinner>
+          } @placeholder {
+            <div></div>
+          }
+        }
+        @case (Views.SchoolChatChannel) {
+          @defer (prefetch on idle) {
+            <app-school-chat
+              [routeSchoolDocId]="routingService.signals[Views.SchoolChatChannel].pathVars.schoolDocId()"
+              [routeChannelId]="routingService.signals[Views.SchoolChatChannel].pathVars.channelId()"
+              (titleLoaded)="onChatTitleLoaded($event)"
+            ></app-school-chat>
+          } @loading (minimum 150ms) {
+            <app-spinner class="view-loading">Loading school chat...</app-spinner>
+          } @placeholder {
+            <div></div>
+          }
+        }
         @case (Views.AdminSupportInbox) {
           @if (user.isAdmin) {
             @defer {

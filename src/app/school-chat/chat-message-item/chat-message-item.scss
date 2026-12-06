@@ -1,0 +1,336 @@
+@use "../../../scss_variables" as v;
+
+.chat-msg {
+  display: flex;
+  gap: 0.7rem;
+  padding: 0.55rem 0.75rem;
+  border-radius: 10px;
+  transition: background-color 0.12s ease;
+  position: relative;
+
+  &:hover {
+    background: rgba(15, 23, 42, 0.03);
+
+    .msg-actions {
+      opacity: 1;
+    }
+  }
+
+  &.own-message {
+    background: rgba(26, 115, 232, 0.04);
+
+    &:hover {
+      background: rgba(26, 115, 232, 0.07);
+    }
+  }
+
+  &.is-pending {
+    opacity: 0.72;
+  }
+
+  &.is-deleted {
+    opacity: 0.75;
+  }
+}
+
+.msg-avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: #e2e8f0;
+  color: #334155;
+  font-size: 0.8rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-top: 2px;
+
+  &.role-manager {
+    background: #dbeafe;
+    color: #1d4ed8;
+  }
+
+  &.role-admin {
+    background: #fef3c7;
+    color: #92400e;
+  }
+}
+
+.msg-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.msg-header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-bottom: 0.2rem;
+}
+
+.msg-author {
+  font-weight: 600;
+  font-size: 0.92rem;
+  color: v.$text-primary;
+}
+
+.role-badge {
+  font-size: 0.7rem;
+  font-weight: 600;
+  padding: 0.1rem 0.45rem;
+  border-radius: 999px;
+  background: #e8f0fe;
+  color: #174ea6;
+
+  &.admin-badge {
+    background: #fef3c7;
+    color: #92400e;
+  }
+}
+
+.msg-time {
+  font-size: 0.76rem;
+  color: v.$text-muted;
+}
+
+.msg-edited,
+.msg-pending-tag {
+  font-size: 0.74rem;
+  color: v.$text-muted;
+  font-style: italic;
+}
+
+.msg-actions {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15rem;
+  opacity: 0.45;
+  transition: opacity 0.12s ease;
+
+  @media (hover: none) {
+    opacity: 1;
+  }
+}
+
+.msg-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: v.$text-secondary;
+  cursor: pointer;
+
+  &:hover {
+    background: rgba(15, 23, 42, 0.08);
+    color: v.$text-primary;
+  }
+
+  &.danger-action:hover {
+    background: #fee2e2;
+    color: #b91c1c;
+  }
+}
+
+.reaction-picker-anchor {
+  position: relative;
+}
+
+.picker-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+}
+
+.emoji-popover {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 50;
+  display: grid;
+  grid-template-columns: repeat(4, 34px);
+  gap: 4px;
+  padding: 6px;
+  background: #ffffff;
+  border: 1px solid v.$border-color-light;
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14);
+}
+
+.emoji-choice-btn {
+  width: 34px;
+  height: 34px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  font-size: 1.1rem;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+
+  &:hover {
+    background: #f1f5f9;
+  }
+
+  &.selected {
+    background: #e8f0fe;
+    border-color: #93c5fd;
+  }
+}
+
+.msg-body {
+  font-size: 0.94rem;
+  line-height: 1.48;
+  color: v.$text-primary;
+  word-break: break-word;
+
+  ::ng-deep p:first-child {
+    margin-top: 0;
+  }
+
+  ::ng-deep p:last-child {
+    margin-bottom: 0;
+  }
+}
+
+.deleted-placeholder {
+  margin: 0.15rem 0 0;
+  font-size: 0.88rem;
+  font-style: italic;
+  color: v.$text-muted;
+}
+
+.msg-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.45rem;
+}
+
+.attachment-thumb-btn {
+  border: 1px solid v.$border-color-light;
+  border-radius: 8px;
+  padding: 0;
+  background: #f8fafc;
+  overflow: hidden;
+  cursor: pointer;
+  max-width: 240px;
+  max-height: 180px;
+  display: inline-flex;
+
+  img {
+    display: block;
+    max-width: 240px;
+    max-height: 180px;
+    object-fit: cover;
+  }
+
+  &:hover {
+    border-color: #93c5fd;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.1);
+  }
+}
+
+.attachment-loading-tile {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.45rem 0.65rem;
+  border-radius: 8px;
+  border: 1px dashed v.$border-color-light;
+  font-size: 0.82rem;
+  color: v.$text-muted;
+}
+
+.reactions-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  margin-top: 0.45rem;
+}
+
+.reaction-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  padding: 0.16rem 0.5rem;
+  border-radius: 999px;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+  color: v.$text-primary;
+  font-size: 0.82rem;
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+
+  &:hover {
+    background: #f1f5f9;
+    border-color: #cbd5e1;
+  }
+
+  &.reacted {
+    background: #e8f0fe;
+    border-color: #93c5fd;
+    color: #174ea6;
+    font-weight: 600;
+  }
+
+  &.add-more-pill {
+    padding: 0.2rem 0.42rem;
+    color: v.$text-muted;
+  }
+}
+
+.reaction-emoji {
+  font-size: 0.95rem;
+  line-height: 1;
+}
+
+.reaction-count {
+  font-size: 0.78rem;
+}
+
+.delete-confirm-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0.35rem 0;
+  padding: 0.45rem 0.65rem;
+  border-radius: 8px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  font-size: 0.85rem;
+  color: #991b1b;
+}
+
+.delete-confirm-actions {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.inline-edit-box {
+  margin-top: 0.35rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.inline-edit-actions {
+  display: flex;
+  gap: 0.45rem;
+}
+
+.compact-btn {
+  padding: 0.3rem 0.7rem;
+  font-size: 0.84rem;
+}

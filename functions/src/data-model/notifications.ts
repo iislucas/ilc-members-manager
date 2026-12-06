@@ -107,6 +107,8 @@ export enum NotificationKind {
   SupportThreadAdminReplied = 'SupportThreadAdminReplied',
   // Sent to an instructor or school owner/managers when a student undoes their own class check-in.
   ClassCheckInUndone = 'ClassCheckInUndone',
+  // Sent to subscribed school members / managers when a new message arrives in a school chat channel or DM.
+  SchoolChatMessage = 'SchoolChatMessage',
 }
 
 // Two presentation styles for notifications: an 'action' has an expectation/TODO
@@ -556,7 +558,23 @@ export type MemberNotification = MemberNotificationCommon & (
     kind: NotificationKind.ClassCheckInUndone;
     data: NotificationClassCheckInUndoneData;
   }
+  | {
+    kind: NotificationKind.SchoolChatMessage;
+    data: NotificationSchoolChatData;
+  }
 );
+
+export interface NotificationSchoolChatData {
+  schoolDocId: string;
+  schoolId: string;
+  schoolName: string;
+  channelId: string;
+  channelName: string;
+  channelKind: 'channel' | 'student_dm';
+  lastMessageId: string;
+  lastAuthorName: string;
+  unreadCount: number;
+}
 
 export interface NotificationClassCheckInUndoneData {
   checkInDocId: string;

@@ -49,4 +49,6 @@ export enum FirestoreSubcollection {
   Messages = 'messages',
   InternalNotes = 'internal_notes',
   CheckInPreferences = 'checkInPreferences',
+  ChatChannels = 'chat_channels',
+  ChatMemberStates = 'chat_member_states',
 }

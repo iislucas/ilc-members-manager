@@ -85,6 +85,7 @@ import { AuthCompleteComponent } from './auth-complete/auth-complete';
 import { AdminSupportInboxComponent } from './support/admin-support-inbox/admin-support-inbox';
 import { AdminSupportThreadComponent } from './support/admin-support-thread/admin-support-thread';
 import { MemberSupportComponent } from './support/member-support/member-support';
+import { SchoolChatComponent } from './school-chat/school-chat/school-chat';
 import { ClassCheckInComponent } from './class-attendance/class-check-in/class-check-in';
 import { CalendarCheckInComponent } from './class-attendance/calendar-check-in/calendar-check-in';
 import { ClassSpecificCheckInComponent } from './class-attendance/class-specific-check-in/class-specific-check-in';
@@ -214,6 +215,7 @@ const VIEWS_WITH_OWN_PASSWORD_SETUP: ReadonlySet<Views> = new Set([
     ClassSpecificCheckInComponent,
     ClassAttendanceAdminComponent,
     StudentCalendarAttendanceComponent,
+    SchoolChatComponent,
   ],
   templateUrl: './app.html',
   styleUrl: './app.scss',
@@ -266,6 +268,10 @@ export class App {
 
   onSupportTitleLoaded(title: string) {
     this.navTree.loadedSupportTitle.set(title);
+  }
+
+  onChatTitleLoaded(title: string) {
+    this.navTree.loadedChatTitle.set(title);
   }
 
   onCheckInTitleLoaded(title: string) {

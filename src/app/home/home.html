@@ -498,6 +498,26 @@
             </a>
           }
 
+          @if (schoolChat.hasChatAccess()) {
+            <!-- School Chat -->
+            <a class="card" [href]="routingService.hrefForView(Views.SchoolChat)">
+              <div class="icon-container">
+                <app-icon name="chat" width="48px" height="48px"></app-icon>
+              </div>
+              <div class="content">
+                <h2>
+                  Chat
+                  @if (schoolChat.unreadChatCount() > 0) {
+                    <span class="chat-unread-badge" [attr.aria-label]="schoolChat.unreadChatCount() + ' unread'">
+                      {{ schoolChat.unreadChatCount() }}
+                    </span>
+                  }
+                </h2>
+                <p>{{ chatCardSubtitle() }}</p>
+              </div>
+            </a>
+          }
+
           <!-- Orders & Subscriptions -->
           <a class="card" [href]="routingService.hrefForView(Views.MyOrders)">
             <div class="icon-container">

@@ -133,6 +133,8 @@ export enum Views {
   InstructorAttendance = 'instructorAttendance',
   SchoolStudentAttendance = 'schoolStudentAttendance',
   InstructorStudentAttendance = 'instructorStudentAttendance',
+  SchoolChat = 'schoolChat',
+  SchoolChatChannel = 'schoolChatChannel',
 }
 
 // Views that are accessible without login.
@@ -389,6 +391,8 @@ export const initPathPatterns = {
   [Views.InstructorAttendance]: addUrlParams(pathPattern`instructors/${pv('instructorId')}/attendance`, ['tab', 'eventId']),
   [Views.SchoolStudentAttendance]: pathPattern`schools/${pv('schoolId')}/attendance/student/${pv('memberDocId')}`,
   [Views.InstructorStudentAttendance]: pathPattern`instructors/${pv('instructorId')}/attendance/student/${pv('memberDocId')}`,
+  [Views.SchoolChat]: pathPattern`chat`,
+  [Views.SchoolChatChannel]: pathPattern`chat/${pv('schoolDocId')}/${pv('channelId')}`,
 };
 
 // Santiy check for type correctness...

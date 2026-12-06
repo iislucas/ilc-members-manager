@@ -132,6 +132,50 @@ service firebase.storage {
       );
     }
 
+    // School Chat image attachments.
+    // Readable by admins, school managers, or authorized students of that channel/DM.
+    // Creatable by anyone allowed to post in that channel (images only, < 10 MB).
+    // Immutable once uploaded; deletable by admins or school managers.
+    match /schools/{schoolDocId}/chat/{channelId}/{fileId} {
+      function isChatSchoolManager() {
+        return getUserEmail() != '' && schoolDocId in getUserSchoolDocIds();
+      }
+      function isChatStudentInSchool() {
+        let memberIds = getUserMemberDocIds();
+        return (memberIds.size() > 0 && firestore.exists(/databases/(default)/documents/schools/$(schoolDocId)/members/$(memberIds[0])))
+          || (memberIds.size() > 1 && firestore.exists(/databases/(default)/documents/schools/$(schoolDocId)/members/$(memberIds[1])))
+          || (memberIds.size() > 2 && firestore.exists(/databases/(default)/documents/schools/$(schoolDocId)/members/$(memberIds[2])));
+      }
+      function getChatChannelPath() {
+        return /databases/(default)/documents/schools/$(schoolDocId)/chat_channels/$(channelId);
+      }
+      function canReadChatChannel() {
+        let chPath = getChatChannelPath();
+        return firestore.exists(chPath) && (
+          (firestore.get(chPath).data.get('kind', '') == 'channel' && isChatStudentInSchool()) ||
+          (firestore.get(chPath).data.get('kind', '') == 'student_dm' &&
+            firestore.get(chPath).data.get('studentMemberDocId', '') != '' &&
+            firestore.get(chPath).data.get('studentMemberDocId', '') in getUserMemberDocIds())
+        );
+      }
+      function canPostChatChannel() {
+        let chPath = getChatChannelPath();
+        return firestore.exists(chPath) && (
+          (firestore.get(chPath).data.get('kind', '') == 'channel' &&
+            firestore.get(chPath).data.get('postingPolicy', 'everyone') == 'everyone' &&
+            isChatStudentInSchool()) ||
+          (firestore.get(chPath).data.get('kind', '') == 'student_dm' &&
+            firestore.get(chPath).data.get('studentMemberDocId', '') != '' &&
+            firestore.get(chPath).data.get('studentMemberDocId', '') in getUserMemberDocIds())
+        );
+      }
+      allow read: if isAdmin() || isChatSchoolManager() || (getUserEmail() != '' && canReadChatChannel());
+      allow create: if (isAdmin() || isChatSchoolManager() || (getUserEmail() != '' && canPostChatChannel())) &&
+        request.resource.size < 10 * 1024 * 1024 &&
+        request.resource.contentType.matches('image/(jpeg|png|webp|gif)');
+      allow delete: if isAdmin() || isChatSchoolManager();
+    }
+
     // Construct today's date as a YYYY-MM-DD string from request.time.
     // Used for lexicographic comparison against stored expiry dates.
     function todayStr() {

@@ -170,6 +170,16 @@ export function generateBackendNotificationDocId(
     }
   }
 
+  // 6b. School Chat notifications — one live notification per channel/DM per
+  // recipient, clearly labelled with school & channel name.
+  if (kind === NotificationKind.SchoolChatMessage) {
+    const schoolDocId = data['schoolDocId'] as string | undefined;
+    const channelId = data['channelId'] as string | undefined;
+    if (schoolDocId && channelId) {
+      return `${schoolDocId}_${channelId}_school_chat`;
+    }
+  }
+
   // 7. Class check-in undo notifications — distinct timestamped record per undo event.
   const checkInDocId = data['checkInDocId'] as string | undefined;
   if (checkInDocId && kind === NotificationKind.ClassCheckInUndone) {

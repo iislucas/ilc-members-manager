@@ -1,0 +1,506 @@
+/* school-chat-actions.spec.ts
+ *
+ * Unit tests for School Chat Cloud Function core handlers:
+ * - School opt-in & default channel seeding (#class-updates, #general)
+ * - Role enforcement (managers_only vs everyone, private student DMs)
+ * - Retrospective editing, soft-deletion, and multi-emoji transactional reactions
+ * - Per-channel notification subscriptions, live per-channel notifications, and mark-read dismissal
+ */
+
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import * as admin from 'firebase-admin';
+import { CallableRequest } from 'firebase-functions/v2/https';
+import {
+  deleteSchoolChatMessageCore,
+  editSchoolChatMessageCore,
+  ensureSchoolStudentDmCore,
+  markSchoolChatReadCore,
+  saveSchoolChatChannelCore,
+  sendSchoolChatMessageCore,
+  setSchoolChatEnabledCore,
+  toggleSchoolChatReactionCore,
+  updateSchoolChatSubscriptionCore,
+} from './school-chat-actions';
+import {
+  SchoolChatChannelKind,
+  SchoolChatPostingPolicy,
+  buildSchoolChatNotificationDocId,
+} from '../data-model/school-chat';
+import { NotificationKind } from '../data-model/notifications';
+
+vi.mock('../send-push', () => ({
+  sendWebPushForNotification: vi.fn().mockResolvedValue(1),
+}));
+
+import { sendWebPushForNotification } from '../send-push';
+
+function createMockFirestore(initialDocs: Record<string, Record<string, unknown>> = {}) {
+  const store = new Map<string, Record<string, unknown>>();
+  let autoIdCounter = 1;
+
+  for (const [path, data] of Object.entries(initialDocs)) {
+    store.set(path, structuredClone(data));
+  }
+
+  function applySpecialValues(
+    existing: Record<string, unknown>,
+    incoming: Record<string, unknown>,
+  ): Record<string, unknown> {
+    const out = structuredClone(existing);
+    for (const [k, v] of Object.entries(incoming)) {
+      if (v && typeof v === 'object' && '_methodName' in (v as Record<string, unknown>)) {
+        const method = (v as Record<string, unknown>)['_methodName'];
+        if (method === 'FieldValue.increment') {
+          const operand = Number((v as Record<string, unknown>)['_operand'] ?? 0);
+          out[k] = Number(out[k] ?? 0) + operand;
+        } else if (method === 'FieldValue.serverTimestamp') {
+          out[k] = new Date().toISOString();
+        } else {
+          out[k] = v;
+        }
+      } else if (
+        v &&
+        typeof v === 'object' &&
+        !Array.isArray(v) &&
+        out[k] &&
+        typeof out[k] === 'object' &&
+        !Array.isArray(out[k])
+      ) {
+        // Handle merge-friendly plain nested maps (like channelSubscriptions / lastReadAtByChannel)
+        out[k] = { ...(out[k] as Record<string, unknown>), ...(v as Record<string, unknown>) };
+      } else {
+        out[k] = structuredClone(v);
+      }
+    }
+    return out;
+  }
+
+  function listCollectionDocs(colPath: string) {
+    const prefix = `${colPath}/`;
+    const docs: Array<{ id: string; data: Record<string, unknown> }> = [];
+    for (const [path, data] of store.entries()) {
+      if (!path.startsWith(prefix)) continue;
+      const rest = path.slice(prefix.length);
+      if (!rest.includes('/')) {
+        docs.push({ id: rest, data: structuredClone(data) });
+      }
+    }
+    return docs;
+  }
+
+  function makeSnap(path: string, id: string) {
+    const data = store.get(path);
+    return {
+      id,
+      exists: data !== undefined,
+      ref: makeDocRef(path, id),
+      data: () => (data ? structuredClone(data) : undefined),
+    };
+  }
+
+  function makeQuery(
+    colPath: string,
+    filters: Array<{ field: string; op: string; value: unknown }> = [],
+    maxLimit?: number,
+  ) {
+    return {
+      where(field: string, op: string, value: unknown) {
+        return makeQuery(colPath, [...filters, { field, op, value }], maxLimit);
+      },
+      limit(n: number) {
+        return makeQuery(colPath, filters, n);
+      },
+      async get() {
+        let matched = listCollectionDocs(colPath).filter((d) =>
+          filters.every((f) => {
+            const val = d.data[f.field];
+            if (f.op === '==') return val === f.value;
+            if (f.op === 'array-contains') return Array.isArray(val) && val.includes(f.value);
+            return true;
+          }),
+        );
+        if (typeof maxLimit === 'number') {
+          matched = matched.slice(0, maxLimit);
+        }
+        const docs = matched.map((d) => makeSnap(`${colPath}/${d.id}`, d.id));
+        return { empty: docs.length === 0, size: docs.length, docs };
+      },
+    };
+  }
+
+  function applyWrite(
+    op: 'set' | 'update' | 'delete',
+    path: string,
+    data?: Record<string, unknown>,
+    opts?: { merge?: boolean },
+  ) {
+    if (op === 'delete') {
+      store.delete(path);
+      return;
+    }
+    const existing = store.get(path) ?? {};
+    if (op === 'set' && !opts?.merge) {
+      store.set(path, applySpecialValues({}, data || {}));
+    } else {
+      store.set(path, applySpecialValues(existing, data || {}));
+    }
+  }
+
+  function makeDocRef(path: string, id: string) {
+    return {
+      id,
+      path,
+      collection(sub: string) {
+        return makeCollectionRef(`${path}/${sub}`);
+      },
+      async get() {
+        return makeSnap(path, id);
+      },
+      async set(data: Record<string, unknown>, opts?: { merge?: boolean }) {
+        applyWrite('set', path, data, opts);
+      },
+      async update(data: Record<string, unknown>) {
+        applyWrite('update', path, data);
+      },
+      async delete() {
+        applyWrite('delete', path);
+      },
+    };
+  }
+
+  function makeCollectionRef(colPath: string) {
+    const q = makeQuery(colPath);
+    return {
+      doc(id?: string) {
+        const docId = id || `auto_${autoIdCounter++}`;
+        return makeDocRef(`${colPath}/${docId}`, docId);
+      },
+      where: q.where,
+      limit: q.limit,
+      get: q.get,
+    };
+  }
+
+  const db = {
+    collection(colPath: string) {
+      return makeCollectionRef(colPath);
+    },
+    batch() {
+      const ops: Array<() => void> = [];
+      return {
+        set(ref: { path: string }, data: Record<string, unknown>, opts?: { merge?: boolean }) {
+          ops.push(() => applyWrite('set', ref.path, data, opts));
+        },
+        update(ref: { path: string }, data: Record<string, unknown>) {
+          ops.push(() => applyWrite('update', ref.path, data));
+        },
+        delete(ref: { path: string }) {
+          ops.push(() => applyWrite('delete', ref.path));
+        },
+        async commit() {
+          for (const fn of ops) fn();
+        },
+      };
+    },
+    async runTransaction<T>(fn: (tx: unknown) => Promise<T>): Promise<T> {
+      const tx = {
+        async get(ref: { get: () => Promise<unknown> }) {
+          return ref.get();
+        },
+        update(ref: { path: string }, data: Record<string, unknown>) {
+          applyWrite('update', ref.path, data);
+        },
+        set(ref: { path: string }, data: Record<string, unknown>, opts?: { merge?: boolean }) {
+          applyWrite('set', ref.path, data, opts);
+        },
+      };
+      return fn(tx);
+    },
+  };
+
+  return { db: db as unknown as admin.firestore.Firestore, store };
+}
+
+function makeAuth(email: string): CallableRequest['auth'] {
+  return {
+    uid: `uid_${email}`,
+    token: {
+      email,
+      email_verified: true,
+    },
+  } as unknown as CallableRequest['auth'];
+}
+
+function seedBaseSchoolFixture() {
+  return createMockFirestore({
+    'schools/sch_paris': {
+      schoolId: 'FR_PARIS',
+      schoolName: 'Paris ILC',
+      ownerInstructorId: '15',
+      ownerMemberDocId: 'm_mgr',
+      managerInstructorIds: [],
+      chatEnabled: false,
+    },
+    'acl/manager@example.com': {
+      isAdmin: false,
+      memberDocIds: ['m_mgr'],
+      instructorIds: ['15'],
+      schoolDocIds: ['sch_paris'],
+    },
+    'acl/alice@example.com': {
+      isAdmin: false,
+      memberDocIds: ['m_alice'],
+      instructorIds: [],
+      schoolDocIds: [],
+    },
+    'acl/bob@example.com': {
+      isAdmin: false,
+      memberDocIds: ['m_bob'],
+      instructorIds: [],
+      schoolDocIds: [],
+    },
+    'acl/outsider@example.com': {
+      isAdmin: false,
+      memberDocIds: ['m_out'],
+      instructorIds: [],
+      schoolDocIds: [],
+    },
+    'members/m_mgr': { name: 'Lucas Manager', instructorId: '15', primarySchoolId: 'FR_PARIS', primarySchoolDocId: 'sch_paris' },
+    'members/m_alice': { name: 'Alice Student', memberId: 'FR101', primarySchoolId: 'FR_PARIS', primarySchoolDocId: 'sch_paris' },
+    'members/m_bob': { name: 'Bob Student', memberId: 'FR102', primarySchoolId: 'FR_PARIS', primarySchoolDocId: 'sch_paris' },
+    'members/m_out': { name: 'Outsider', memberId: 'US999', primarySchoolId: 'US_NY', primarySchoolDocId: 'sch_ny' },
+    'schools/sch_paris/members/m_alice': { name: 'Alice Student' },
+    'schools/sch_paris/members/m_bob': { name: 'Bob Student' },
+  });
+}
+
+describe('School Chat Cloud Function handlers', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('enables School Chat for managers, seeds default channels, and rejects students', async () => {
+    const { db, store } = seedBaseSchoolFixture();
+
+    await expect(
+      setSchoolChatEnabledCore(db, makeAuth('alice@example.com'), {
+        schoolDocId: 'sch_paris',
+        enabled: true,
+      }),
+    ).rejects.toThrow('Only school owners, managers, or HQ admins');
+
+    const res = await setSchoolChatEnabledCore(db, makeAuth('manager@example.com'), {
+      schoolDocId: 'sch_paris',
+      enabled: true,
+    });
+    expect(res.success).toBe(true);
+    expect(res.chatEnabled).toBe(true);
+    expect(res.seededChannelIds).toEqual(['class-updates', 'general']);
+    expect(store.get('schools/sch_paris')?.['chatEnabled']).toBe(true);
+    expect(store.get('schools/sch_paris/chat_channels/class-updates')?.['postingPolicy']).toBe(
+      SchoolChatPostingPolicy.ManagersOnly,
+    );
+    expect(store.get('schools/sch_paris/chat_channels/general')?.['postingPolicy']).toBe(
+      SchoolChatPostingPolicy.Everyone,
+    );
+  });
+
+  it('enforces posting policies, sends live per-channel notifications + push, and respects mutes', async () => {
+    const { db, store } = seedBaseSchoolFixture();
+    await setSchoolChatEnabledCore(db, makeAuth('manager@example.com'), {
+      schoolDocId: 'sch_paris',
+      enabled: true,
+    });
+
+    // Outsider cannot post in #general
+    await expect(
+      sendSchoolChatMessageCore(db, makeAuth('outsider@example.com'), {
+        schoolDocId: 'sch_paris',
+        channelId: 'general',
+        bodyText: 'Hello!',
+      }),
+    ).rejects.toThrow('must belong to this school');
+
+    // Student cannot post in managers_only #class-updates
+    await expect(
+      sendSchoolChatMessageCore(db, makeAuth('alice@example.com'), {
+        schoolDocId: 'sch_paris',
+        channelId: 'class-updates',
+        bodyText: 'Can I post here?',
+      }),
+    ).rejects.toThrow('Only school instructors and managers can post');
+
+    // Bob mutes #class-updates
+    await updateSchoolChatSubscriptionCore(db, makeAuth('bob@example.com'), {
+      schoolDocId: 'sch_paris',
+      channelId: 'class-updates',
+      subscribed: false,
+    });
+
+    // Manager posts in #class-updates -> Alice gets notified & pushed; Bob is muted; Manager excluded
+    const send1 = await sendSchoolChatMessageCore(
+      db,
+      makeAuth('manager@example.com'),
+      {
+        schoolDocId: 'sch_paris',
+        channelId: 'class-updates',
+        bodyText: 'Class starts 15 min later tonight!',
+      },
+      'fake-vapid-key',
+    );
+    expect(send1.notifiedCount).toBe(1);
+
+    const notifId = buildSchoolChatNotificationDocId('sch_paris', 'class-updates');
+    const aliceNotif1 = store.get(`members/m_alice/notifications/${notifId}`);
+    expect(aliceNotif1?.['kind']).toBe(NotificationKind.SchoolChatMessage);
+    expect(aliceNotif1?.['dismissed']).toBe(false);
+    expect(String(aliceNotif1?.['markdown'])).toContain('Paris ILC · #class-updates');
+    expect((aliceNotif1?.['data'] as Record<string, unknown>)?.['unreadCount']).toBe(1);
+    expect(store.get(`members/m_bob/notifications/${notifId}`)).toBeUndefined();
+    expect(sendWebPushForNotification).toHaveBeenCalledTimes(1);
+
+    // Second message updates the SAME live notification with unreadCount: 2
+    await sendSchoolChatMessageCore(
+      db,
+      makeAuth('manager@example.com'),
+      {
+        schoolDocId: 'sch_paris',
+        channelId: 'class-updates',
+        bodyText: 'Meet by the north gate.',
+      },
+      'fake-vapid-key',
+    );
+    const aliceNotif2 = store.get(`members/m_alice/notifications/${notifId}`);
+    expect((aliceNotif2?.['data'] as Record<string, unknown>)?.['unreadCount']).toBe(2);
+    expect(String(aliceNotif2?.['markdown'])).toContain('(2 new messages)');
+
+    // Alice marks channel read -> live notification is dismissed
+    await markSchoolChatReadCore(db, makeAuth('alice@example.com'), {
+      schoolDocId: 'sch_paris',
+      channelId: 'class-updates',
+    });
+    expect(store.get(`members/m_alice/notifications/${notifId}`)?.['dismissed']).toBe(true);
+  });
+
+  it('supports multi-emoji reactions even in managers_only channels, retrospective editing, and moderation deletion', async () => {
+    const { db, store } = seedBaseSchoolFixture();
+    await setSchoolChatEnabledCore(db, makeAuth('manager@example.com'), {
+      schoolDocId: 'sch_paris',
+      enabled: true,
+    });
+
+    // Manager posts announcement; student Alice adds 2 different emoji reactions
+    const announcement = await sendSchoolChatMessageCore(db, makeAuth('manager@example.com'), {
+      schoolDocId: 'sch_paris',
+      channelId: 'class-updates',
+      bodyText: 'Park class is on!',
+    });
+
+    const r1 = await toggleSchoolChatReactionCore(db, makeAuth('alice@example.com'), {
+      schoolDocId: 'sch_paris',
+      channelId: 'class-updates',
+      messageId: announcement.messageId,
+      emoji: '👍',
+    });
+    expect(r1.added).toBe(true);
+
+    const r2 = await toggleSchoolChatReactionCore(db, makeAuth('alice@example.com'), {
+      schoolDocId: 'sch_paris',
+      channelId: 'class-updates',
+      messageId: announcement.messageId,
+      emoji: '🙏',
+    });
+    expect(r2.added).toBe(true);
+    expect(Object.keys(r2.reactions).sort()).toEqual(['👍', '🙏']);
+
+    // Alice posts in #general and retrospectively edits her typo
+    const aliceMsg = await sendSchoolChatMessageCore(db, makeAuth('alice@example.com'), {
+      schoolDocId: 'sch_paris',
+      channelId: 'general',
+      bodyText: 'Wehre is the park entrance?',
+    });
+    const editRes = await editSchoolChatMessageCore(db, makeAuth('alice@example.com'), {
+      schoolDocId: 'sch_paris',
+      channelId: 'general',
+      messageId: aliceMsg.messageId,
+      bodyText: 'Where is the park entrance?',
+    });
+    expect(editRes.editedAt).toBeTruthy();
+    const editedDoc = store.get(`schools/sch_paris/chat_channels/general/messages/${aliceMsg.messageId}`);
+    expect(editedDoc?.['bodyText']).toBe('Where is the park entrance?');
+    expect(editedDoc?.['editedAt']).toBe(editRes.editedAt);
+
+    // Bob cannot edit or delete Alice's message
+    await expect(
+      editSchoolChatMessageCore(db, makeAuth('bob@example.com'), {
+        schoolDocId: 'sch_paris',
+        channelId: 'general',
+        messageId: aliceMsg.messageId,
+        bodyText: 'Hacked',
+      }),
+    ).rejects.toThrow('only edit your own messages');
+    await expect(
+      deleteSchoolChatMessageCore(db, makeAuth('bob@example.com'), {
+        schoolDocId: 'sch_paris',
+        channelId: 'general',
+        messageId: aliceMsg.messageId,
+      }),
+    ).rejects.toThrow('Only the message author or a school manager');
+
+    // School manager CAN moderate/delete Alice's message
+    const delRes = await deleteSchoolChatMessageCore(db, makeAuth('manager@example.com'), {
+      schoolDocId: 'sch_paris',
+      channelId: 'general',
+      messageId: aliceMsg.messageId,
+    });
+    expect(delRes.success).toBe(true);
+    const deletedDoc = store.get(`schools/sch_paris/chat_channels/general/messages/${aliceMsg.messageId}`);
+    expect(deletedDoc?.['deleted']).toBe(true);
+    expect(deletedDoc?.['bodyText']).toBe('');
+  });
+
+  it('supports private student-to-managers DMs and custom channels', async () => {
+    const { db, store } = seedBaseSchoolFixture();
+    await setSchoolChatEnabledCore(db, makeAuth('manager@example.com'), {
+      schoolDocId: 'sch_paris',
+      enabled: true,
+    });
+
+    // Manager creates a custom channel
+    const custom = await saveSchoolChatChannelCore(db, makeAuth('manager@example.com'), {
+      schoolDocId: 'sch_paris',
+      name: 'Workshop Carpool',
+      description: 'Coordinate rides to workshops',
+      postingPolicy: SchoolChatPostingPolicy.Everyone,
+      defaultSubscribed: false,
+    });
+    expect(custom.channel.docId).toBe('workshop-carpool');
+    expect(custom.channel.defaultSubscribed).toBe(false);
+
+    // Alice opens her private Message Instructors DM
+    const dmRes = await ensureSchoolStudentDmCore(db, makeAuth('alice@example.com'), {
+      schoolDocId: 'sch_paris',
+    });
+    expect(dmRes.channel.kind).toBe(SchoolChatChannelKind.StudentDm);
+    expect(dmRes.channel.docId).toBe('dm_m_alice');
+
+    // Alice sends a private DM -> Manager is notified, Bob is NOT notified & cannot post in Alice's DM
+    const dmMsg = await sendSchoolChatMessageCore(db, makeAuth('alice@example.com'), {
+      schoolDocId: 'sch_paris',
+      channelId: dmRes.channel.docId,
+      bodyText: 'I have a knee injury, can I still attend?',
+    });
+    expect(dmMsg.notifiedCount).toBe(1);
+    const dmNotifId = buildSchoolChatNotificationDocId('sch_paris', 'dm_m_alice');
+    expect(store.get(`members/m_mgr/notifications/${dmNotifId}`)).toBeDefined();
+    expect(store.get(`members/m_bob/notifications/${dmNotifId}`)).toBeUndefined();
+
+    await expect(
+      sendSchoolChatMessageCore(db, makeAuth('bob@example.com'), {
+        schoolDocId: 'sch_paris',
+        channelId: dmRes.channel.docId,
+        bodyText: 'Snooping!',
+      }),
+    ).rejects.toThrow('do not have access to this direct message');
+  });
+});

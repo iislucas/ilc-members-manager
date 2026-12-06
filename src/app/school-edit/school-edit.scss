@@ -118,3 +118,17 @@
   font-size: small;
   font-style: italic;
 }
+
+.school-chat-toggle-rhs {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.chat-optin-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-weight: 500;
+  cursor: pointer;
+}
