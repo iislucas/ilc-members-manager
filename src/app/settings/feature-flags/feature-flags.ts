@@ -35,7 +35,7 @@ import {
 export class FeatureFlagsSettingsComponent implements OnInit, OnDestroy {
   protected featureFlags = inject(FeatureFlagsService);
 
-  protected readonly definitions = FEATURE_DEFINITIONS;
+  protected readonly definitions = FEATURE_DEFINITIONS.filter((d) => !d.graduated);
   protected readonly stages = ALL_FEATURE_ROLLOUT_STAGES;
   protected readonly stageLabels = FEATURE_ROLLOUT_STAGE_LABELS;
   protected readonly stageDescriptions = FEATURE_ROLLOUT_STAGE_DESCRIPTIONS;

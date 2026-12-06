@@ -136,6 +136,36 @@
           <app-icon name="map" /> Schools
         </a>
       }
+      @if (instructorClassCalendarHref(); as href) {
+        <a class="subtle-button" [href]="href">
+          <app-icon name="calendar_today" /> Class Calendar
+        </a>
+      }
+      @if (instructorCheckInHref(); as href) {
+        <a class="subtle-button" [href]="href">
+          <app-icon name="how_to_reg" /> Class Check-In
+        </a>
+      }
+      @if (instructorCheckInSettingsHref(); as href) {
+        <a class="subtle-button" [href]="href">
+          <app-icon name="settings" /> Check-In Settings
+        </a>
+      }
+      @if (instructorCheckInQrHref(); as href) {
+        <a class="subtle-button" [href]="href">
+          <app-icon name="qr_code_2" /> Check-In QR Codes
+        </a>
+      }
+      @if (instructorAttendanceRosterHref(); as href) {
+        <a class="subtle-button" [href]="href">
+          <app-icon name="history" /> Attendance Roster
+        </a>
+      }
+      @if (instructorStudentBalancesHref(); as href) {
+        <a class="subtle-button" [href]="href">
+          <app-icon name="group" /> Student Balances
+        </a>
+      }
     </div>
   } @else if (
     isOwnProfile() &&
@@ -158,6 +188,36 @@
       @if (memberSchoolsLink(); as schoolsHref) {
         <a class="subtle-button" [href]="schoolsHref">
           <app-icon name="map" /> Schools
+        </a>
+      }
+      @if (instructorClassCalendarHref(); as href) {
+        <a class="subtle-button" [href]="href">
+          <app-icon name="calendar_today" /> Class Calendar
+        </a>
+      }
+      @if (instructorCheckInHref(); as href) {
+        <a class="subtle-button" [href]="href">
+          <app-icon name="how_to_reg" /> Class Check-In
+        </a>
+      }
+      @if (instructorCheckInSettingsHref(); as href) {
+        <a class="subtle-button" [href]="href">
+          <app-icon name="settings" /> Check-In Settings
+        </a>
+      }
+      @if (instructorCheckInQrHref(); as href) {
+        <a class="subtle-button" [href]="href">
+          <app-icon name="qr_code_2" /> Check-In QR Codes
+        </a>
+      }
+      @if (instructorAttendanceRosterHref(); as href) {
+        <a class="subtle-button" [href]="href">
+          <app-icon name="history" /> Attendance Roster
+        </a>
+      }
+      @if (instructorStudentBalancesHref(); as href) {
+        <a class="subtle-button" [href]="href">
+          <app-icon name="group" /> Student Balances
         </a>
       }
     </div>
@@ -824,9 +884,21 @@
               placeholder="e.g. abc123@group.calendar.google.com or Google Calendar link"
               [formField]="form.publicClassGoogleCalendarId"
             />
-            <span class="note"
-              >Google Calendar ID or public Google Calendar link for your class schedule</span
-            >
+            <span class="note">
+              Google Calendar ID or public Google Calendar link for your class schedule
+              @if (instructorClassCalendarHref(); as calHref) {
+                · <a class="inline-link-button" [href]="calHref">View Class Calendar</a>
+                @if (instructorCheckInHref(); as checkInHref) {
+                  · <a class="inline-link-button" [href]="checkInHref">Class Check-In</a>
+                }
+                @if (instructorCheckInSettingsHref(); as settingsHref) {
+                  · <a class="inline-link-button" [href]="settingsHref">Check-In Settings</a>
+                }
+                @if (instructorCheckInQrHref(); as qrHref) {
+                  · <a class="inline-link-button" [href]="qrHref">Manage Attendance &amp; QR Codes</a>
+                }
+              }
+            </span>
           </div>
 
           <label for="publicEmail">Public Email</label>

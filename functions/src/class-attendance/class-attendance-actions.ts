@@ -245,7 +245,10 @@ export async function callerHasLinkedClassCalendar(
   return false;
 }
 
-// Verifies that FeatureKey.ClassCheckIn is enabled for the caller. Fails closed.
+// Verifies that FeatureKey.ClassCheckIn is enabled for the caller.
+// Since ClassCheckIn has graduated out of testing, any signed-in verified caller
+// interacting with a configured class calendar is allowed unless `/system/feature-flags`
+// explicitly configures a restricted rollout stage (or `Off` as an emergency kill switch).
 export async function assertClassCheckInEnabled(
   db: admin.firestore.Firestore,
   caller: CallerAclContext,
@@ -260,6 +263,12 @@ export async function assertClassCheckInEnabled(
   ]);
 
   const flagsDoc = flagsSnap.exists ? (flagsSnap.data() as Partial<FeatureFlagsDoc>) : null;
+  const configuredStage = flagsDoc?.flags?.[FeatureKey.ClassCheckIn]?.stage;
+  if (!configuredStage) {
+    // Graduated default: allowed for configured calendars unless explicitly restricted/Off.
+    return;
+  }
+
   const stage = resolveFeatureStage(FeatureKey.ClassCheckIn, flagsDoc);
   if (stage === FeatureRolloutStage.Off) {
     throw new HttpsError(

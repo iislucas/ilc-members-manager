@@ -96,6 +96,11 @@ export class ClassSpecificCheckInComponent implements OnDestroy {
 
   protected readonly user = this.firebaseState.user;
   protected readonly isSignedIn = computed(() => Boolean(this.user()));
+  protected readonly isCheckInEnabled = computed(() =>
+    typeof this.featureFlags.classCheckInAvailable === 'function'
+      ? this.featureFlags.classCheckInAvailable()
+      : this.featureFlags.classCheckInEnabled(),
+  );
 
   protected readonly ownerMeta = signal<CalendarOwnerMetadata | null>(null);
   protected readonly classEntry = signal<ClassIndexEntry | null>(null);

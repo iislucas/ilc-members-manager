@@ -214,8 +214,29 @@ describe('class-attendance Cloud Functions', () => {
     });
   });
 
-  describe('Fishfood feature flag enforcement', () => {
-    it('blocks non-admin regular students when stage defaults to Fishfood', async () => {
+  describe('Feature flag enforcement (graduated default + explicit Fishfood/Off)', () => {
+    it('allows verified students to check in to a configured calendar by default when no stage override exists', async () => {
+      const res = await handleCheckInToClass(db.asFirestore(), {
+        auth: makeAuth('alice@example.com'),
+        data: {
+          ownerType: ClassCalendarOwnerType.School,
+          ownerId: 'SCH-PARIS',
+          calendarEventId: 'evt-graduated-default',
+          classSummary: 'Evening Class',
+          classStartTime: '2026-12-05T18:00:00Z',
+          classEndTime: '2026-12-05T19:30:00Z',
+          classLocation: 'Paris Dojo',
+          method: ClassCheckInMethod.ClassQr,
+        },
+      });
+      expect(res.alreadyCheckedIn).toBe(false);
+      expect(res.checkIn.memberDocId).toBe('student-doc-1');
+    });
+
+    it('blocks non-admin regular students without a linked calendar when stage is explicitly set to Fishfood', async () => {
+      db.seed(FEATURE_FLAGS_DOC_PATH, {
+        flags: { [FeatureKey.ClassCheckIn]: { stage: FeatureRolloutStage.Fishfood } },
+      });
       await expect(
         handleCheckInToClass(db.asFirestore(), {
           auth: makeAuth('alice@example.com'),
@@ -233,7 +254,10 @@ describe('class-attendance Cloud Functions', () => {
       ).rejects.toThrow(/early access/i);
     });
 
-    it('allows allowlisted student even in Fishfood stage', async () => {
+    it('allows allowlisted student even in explicit Fishfood stage', async () => {
+      db.seed(FEATURE_FLAGS_DOC_PATH, {
+        flags: { [FeatureKey.ClassCheckIn]: { stage: FeatureRolloutStage.Fishfood } },
+      });
       db.seed(
         `${FEATURE_FLAGS_DOC_PATH}/${FEATURE_FLAGS_ALLOWLISTS_SUBCOLLECTION}/alice@example.com`,
         {
@@ -333,7 +357,10 @@ describe('class-attendance Cloud Functions', () => {
       expect(res.checkIn.ownerId).toBe('10');
     });
 
-    it('keeps blocking students whose primary school has no linked Google Calendar', async () => {
+    it('keeps blocking students whose primary school has no linked Google Calendar in explicit Fishfood stage', async () => {
+      db.seed(FEATURE_FLAGS_DOC_PATH, {
+        flags: { [FeatureKey.ClassCheckIn]: { stage: FeatureRolloutStage.Fishfood } },
+      });
       db.seed('schools/school-no-cal', {
         schoolId: 'SCH-NOCAL',
         schoolName: 'No Calendar School',

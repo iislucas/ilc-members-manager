@@ -69,11 +69,17 @@
         <a [href]="'tel:' + i.publicPhone">{{ i.publicPhone }}</a>
       </div>
     }
-    @if (i.publicClassGoogleCalendarId) {
+    @if (hasClassCalendar()) {
       <a class="subtle-button" [href]="'/calendar/instructor/' + i.instructorId">
         <app-icon name="calendar_today" width="14px" height="14px"></app-icon>
         Class Calendar
       </a>
+      @if (classCheckInAvailable() && i.instructorId) {
+        <a class="subtle-button" [href]="'/check-in/instructor/' + i.instructorId">
+          <app-icon name="how_to_reg" width="14px" height="14px"></app-icon>
+          Check In
+        </a>
+      }
     }
   </div>
 </div>

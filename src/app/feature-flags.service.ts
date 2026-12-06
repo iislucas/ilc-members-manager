@@ -41,6 +41,7 @@ import {
   FeatureKey,
   FeatureRolloutIcon,
   FeatureRolloutStage,
+  getFeatureDefinition,
   getFeatureRolloutBadge,
   getFeatureRolloutIcon,
   isFeatureEnabledForKeyAndStage,
@@ -302,6 +303,7 @@ export class FeatureFlagsService implements OnDestroy {
   }
 
   rolloutBadgeFor(key: FeatureKey): { icon: FeatureRolloutIcon; label: string } | null {
+    if (getFeatureDefinition(key)?.graduated) return null;
     const stage = this.stageFor(key);
     const icon = getFeatureRolloutIcon(stage);
     const label = getFeatureRolloutBadge(stage);
@@ -318,8 +320,15 @@ export class FeatureFlagsService implements OnDestroy {
   );
 
   readonly classCheckInStage = computed(() => this.stageFor(FeatureKey.ClassCheckIn));
+  readonly classCheckInAvailable = computed(
+    () => this.classCheckInStage() !== FeatureRolloutStage.Off,
+  );
   readonly classCheckInEnabled = computed(() => this.isEnabled(FeatureKey.ClassCheckIn));
-  readonly classCheckInBadge = computed(() => getFeatureRolloutBadge(this.classCheckInStage()));
+  readonly classCheckInBadge = computed(() =>
+    getFeatureDefinition(FeatureKey.ClassCheckIn)?.graduated
+      ? null
+      : getFeatureRolloutBadge(this.classCheckInStage()),
+  );
   readonly classCheckInRollout = computed(() => this.rolloutBadgeFor(FeatureKey.ClassCheckIn));
 
   // ---------------------------------------------------------------------------

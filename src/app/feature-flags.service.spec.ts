@@ -89,12 +89,20 @@ describe('FeatureFlagsService', () => {
     service = TestBed.inject(FeatureFlagsService);
   });
 
-  it('defaults supportChat to Fishfood (admins and allowlisted emails only)', () => {
-    expect(service.supportChatStage()).toBe(FeatureRolloutStage.Fishfood);
+  it('defaults supportChat to Public (enabled for everyone, including signed-out visitors, with no fishfood badge)', () => {
+    expect(service.supportChatStage()).toBe(FeatureRolloutStage.Public);
+    expect(service.supportChatBadge()).toBeNull();
+    expect(service.supportChatRollout()).toBeNull();
+
+    // Signed-out visitor -> true in Public
+    expect(service.supportChatEnabled()).toBe(true);
+
+    // Explicit Fishfood stage still restricts to admins and allowlisted emails
+    service.flagsDoc.set({
+      flags: { [FeatureKey.SupportChat]: { stage: FeatureRolloutStage.Fishfood } },
+    });
     expect(service.supportChatBadge()).toBe('Fishfood');
     expect(service.supportChatRollout()).toEqual({ icon: 'fishfood', label: 'Fishfood' });
-
-    // Signed-out visitor -> false
     expect(service.supportChatEnabled()).toBe(false);
 
     // Active instructor (non-admin) -> false in Fishfood
@@ -161,9 +169,10 @@ describe('FeatureFlagsService', () => {
     expect(service.supportChatAdminEnabled()).toBe(false);
   });
 
-  it('defaults classCheckIn to Fishfood and unlocks for admins and allowlisted testers', () => {
-    expect(service.classCheckInStage()).toBe(FeatureRolloutStage.Fishfood);
-    expect(service.classCheckInRollout()).toEqual({ icon: 'fishfood', label: 'Fishfood' });
+  it('graduates classCheckIn (no fishfood badge) while keeping Train-tab gating for admins, allowlisted testers, and linked calendars', () => {
+    expect(service.classCheckInAvailable()).toBe(true);
+    expect(service.classCheckInRollout()).toBeNull();
+    expect(service.classCheckInBadge()).toBeNull();
 
     userSignal.set(makeUser({ activeMember: true }));
     expect(service.classCheckInEnabled()).toBe(false);
@@ -208,11 +217,10 @@ describe('FeatureFlagsService', () => {
     expect(service.userHasLinkedClassCalendar()).toBe(false);
     expect(service.classCheckInEnabled()).toBe(false);
 
-    // Primary school WITH calendar (by schoolId or docId) -> true for ClassCheckIn, false for SupportChat
+    // Primary school WITH calendar (by schoolId or docId) -> true for ClassCheckIn
     userSignal.set(makeUser({ primarySchoolId: 'SCH-042' }));
     expect(service.userHasLinkedClassCalendar()).toBe(true);
     expect(service.classCheckInEnabled()).toBe(true);
-    expect(service.supportChatEnabled()).toBe(false);
 
     userSignal.set(makeUser({ primarySchoolDocId: '8JbQZ3KbNDQPfI5QpbC2' }));
     expect(service.classCheckInEnabled()).toBe(true);
@@ -234,5 +242,6 @@ describe('FeatureFlagsService', () => {
       flags: { [FeatureKey.ClassCheckIn]: { stage: FeatureRolloutStage.Off } },
     });
     expect(service.classCheckInEnabled()).toBe(false);
+    expect(service.classCheckInAvailable()).toBe(false);
   });
 });

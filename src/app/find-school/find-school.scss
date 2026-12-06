@@ -137,6 +137,7 @@
 
       .detail-row {
         display: flex;
+        flex-wrap: wrap;
         align-items: center;
         gap: 8px;
         color: v.$text-secondary;
@@ -159,11 +160,19 @@
 
         // Internal app links use subtle-button; shrink padding for inline context
         .subtle-button {
+          display: inline-flex;
+          align-items: center;
+          gap: 4px;
           padding: 0.1em 0.3em;
           font-size: inherit;
           color: v.$text-primary;
           text-decoration: none;
           border-radius: 4px;
+
+          app-icon {
+            width: 15px;
+            height: 15px;
+          }
 
           &:hover {
             background-color: v.$menu-item-hover-color;

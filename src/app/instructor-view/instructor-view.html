@@ -86,6 +86,12 @@
                     <span>Class Attendance &amp; QR</span>
                   </a>
                 }
+                @if (instructorCheckInSettingsHref(); as settingsHref) {
+                  <a class="menu-item" [href]="settingsHref" (click)="closeMenu()">
+                    <app-icon name="settings" />
+                    <span>Check-In Settings</span>
+                  </a>
+                }
               </div>
             }
           </div>
@@ -118,8 +124,8 @@
           </a>
         }
         @if (classCheckInHref(); as checkInHref) {
-          <a class="contact-link" [href]="checkInHref">
-            <app-icon name="how_to_reg" width="16px" height="16px" /> Check In to Class
+          <a class="button primary-button checkin-button" [href]="checkInHref">
+            <app-icon name="how_to_reg" width="16px" height="16px" /> Check In
           </a>
         }
       </div>

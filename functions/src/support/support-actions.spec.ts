@@ -467,9 +467,21 @@ describe('support-actions', () => {
     expect(mem.getDoc(`support_threads/${created.threadId}`)?.unreadByAdmin).toBe(false);
   });
 
-  it('enforces rollout stages (Fishfood, TrustedTesters, ActiveMembers) and manual allowlists', async () => {
-    // Default (no feature-flags doc) = Fishfood (admins + allowlist only)
+  it('enforces rollout stages (Public default, Fishfood, TrustedTesters, ActiveMembers) and manual allowlists', async () => {
+    // Default (no feature-flags doc) = Public (anyone, including signed-out guests, can submit)
     mem.docs.delete(FEATURE_FLAGS_DOC_PATH);
+    const publicGuestRes = await createSupportThreadCore(db, null, {
+      subject: 'Guest question',
+      bodyText: 'Need help signing in',
+      guestEmail: 'guest@example.com',
+      guestName: 'Guest Visitor',
+    });
+    expect(publicGuestRes.success).toBe(true);
+
+    // Explicit Fishfood stage (admins + allowlist only)
+    mem.seed(FEATURE_FLAGS_DOC_PATH, {
+      flags: { [FeatureKey.SupportChat]: { stage: FeatureRolloutStage.Fishfood } },
+    });
 
     // Non-admin member & guest blocked in Fishfood
     await expect(
@@ -479,7 +491,7 @@ describe('support-actions', () => {
       createSupportThreadCore(db, null, {
         subject: 'Help',
         bodyText: 'Blocked guest',
-        guestEmail: 'guest@example.com',
+        guestEmail: 'guest2@example.com',
       }),
     ).rejects.toThrow(/early access/i);
 

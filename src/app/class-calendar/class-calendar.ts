@@ -62,7 +62,11 @@ export class ClassCalendarComponent {
   checkInHref = computed(() => {
     const type = this.ownerType();
     const id = this.ownerId().trim();
-    if (!type || !id || !this.calendarId() || !this.featureFlags.classCheckInEnabled()) {
+    const available =
+      typeof this.featureFlags.classCheckInAvailable === 'function'
+        ? this.featureFlags.classCheckInAvailable()
+        : this.featureFlags.classCheckInEnabled();
+    if (!type || !id || !this.calendarId() || !available) {
       return '';
     }
     return `/check-in/${type}/${encodeURIComponent(id)}`;

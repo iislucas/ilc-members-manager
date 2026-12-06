@@ -80,6 +80,7 @@ import { MergeMembersResponse } from '../../../functions/src/data-model/member-m
 import { PasswordSetupComponent } from '../inline-auth/password-setup.component';
 import { environment } from '../../environments/environment';
 import { NotificationService } from '../notification.service';
+import { FeatureFlagsService } from '../feature-flags.service';
 
 export interface GroupedGrantItem {
   videoId: string;
@@ -133,6 +134,7 @@ export interface GroupedSeriesGrant {
 export class MemberDetailsComponent {
   private firebaseState = inject(FirebaseStateService);
   public membersService = inject(DataManagerService);
+  protected featureFlags = inject(FeatureFlagsService);
   public routingService: RoutingService<AppPathPatterns> =
     inject(RoutingService);
   private firebaseApp = inject(FIREBASE_APP);
@@ -726,6 +728,116 @@ export class MemberDetailsComponent {
           instructorId: m.instructorId,
         })
       : '';
+  });
+
+  /** True when the saved member is an instructor with a linked Google Class Calendar. */
+  hasInstructorClassCalendar = computed(() => {
+    const m = this.member();
+    return Boolean(
+      m?.instructorId?.trim() &&
+        extractGoogleCalendarId(m.publicClassGoogleCalendarId || ''),
+    );
+  });
+
+  private instructorCalendarRouteId = computed(() => {
+    const m = this.member();
+    return (m?.instructorId || '').trim();
+  });
+
+  private canManageInstructorCheckIn = computed(
+    () =>
+      (this.userIsAdmin() || this.isOwnProfile()) &&
+      this.featureFlags.classCheckInEnabled(),
+  );
+
+  /** Public class schedule calendar for this instructor (when configured). */
+  instructorClassCalendarHref = computed(() => {
+    const instructorId = this.instructorCalendarRouteId();
+    if (!instructorId || !this.hasInstructorClassCalendar()) return '';
+    return this.routingService.hrefForView(Views.ClassCalendarView, { instructorId });
+  });
+
+  /** Student check-in page for this instructor's class calendar. */
+  instructorCheckInHref = computed(() => {
+    const instructorId = this.instructorCalendarRouteId();
+    if (
+      !instructorId ||
+      !this.hasInstructorClassCalendar() ||
+      !this.featureFlags.classCheckInEnabled()
+    ) {
+      return '';
+    }
+    return this.routingService.hrefForView(Views.InstructorCalendarCheckIn, {
+      instructorId,
+    });
+  });
+
+  /** Check-in & balance defaults settings tab for this instructor's class calendar. */
+  instructorCheckInSettingsHref = computed(() => {
+    const instructorId = this.instructorCalendarRouteId();
+    if (
+      !instructorId ||
+      !this.hasInstructorClassCalendar() ||
+      !this.canManageInstructorCheckIn()
+    ) {
+      return '';
+    }
+    return this.routingService.hrefForView(
+      Views.InstructorAttendance,
+      { instructorId },
+      { tab: 'settings' },
+    );
+  });
+
+  /** QR codes tab for this instructor's class calendar. */
+  instructorCheckInQrHref = computed(() => {
+    const instructorId = this.instructorCalendarRouteId();
+    if (
+      !instructorId ||
+      !this.hasInstructorClassCalendar() ||
+      !this.canManageInstructorCheckIn()
+    ) {
+      return '';
+    }
+    return this.routingService.hrefForView(
+      Views.InstructorAttendance,
+      { instructorId },
+      { tab: 'qr' },
+    );
+  });
+
+  /** Attendance roster tab for this instructor's class calendar. */
+  instructorAttendanceRosterHref = computed(() => {
+    const instructorId = this.instructorCalendarRouteId();
+    if (
+      !instructorId ||
+      !this.hasInstructorClassCalendar() ||
+      !this.canManageInstructorCheckIn()
+    ) {
+      return '';
+    }
+    return this.routingService.hrefForView(
+      Views.InstructorAttendance,
+      { instructorId },
+      { tab: 'roster' },
+    );
+  });
+
+  /** Students & class balances tab for this instructor's class calendar. */
+  instructorStudentBalancesHref = computed(() => {
+    const instructorId = this.instructorCalendarRouteId();
+    if (
+      !instructorId ||
+      !this.hasInstructorClassCalendar() ||
+      !this.canManageInstructorCheckIn()
+    ) {
+      return '';
+    }
+    return this.routingService.hrefForView(
+      Views.InstructorAttendance,
+      { instructorId },
+      { tab: 'students' },
+    );
   });
 
   /** Whether this member owns or manages at least one school. */

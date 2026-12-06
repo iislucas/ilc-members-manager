@@ -91,4 +91,18 @@ describe('InstructorCardComponent', () => {
     expect(el.querySelectorAll('.level-chip').length).toBe(0);
     expect(el.querySelector('.tag-chip')?.textContent?.trim()).toBe('grandmaster');
   });
+
+  it('renders Class Calendar and Check In buttons when a Google Calendar is linked', () => {
+    setInstructor({ publicClassGoogleCalendarId: '' });
+    expect(fixture.nativeElement.textContent).not.toContain('Check In');
+
+    setInstructor({ publicClassGoogleCalendarId: 'inst-101@group.calendar.google.com' });
+    const links: HTMLAnchorElement[] = Array.from(
+      fixture.nativeElement.querySelectorAll('a.subtle-button'),
+    );
+    const calLink = links.find((a) => a.textContent?.includes('Class Calendar'));
+    const checkInLink = links.find((a) => a.textContent?.includes('Check In'));
+    expect(calLink?.getAttribute('href')).toBe('/calendar/instructor/I-101');
+    expect(checkInLink?.getAttribute('href')).toBe('/check-in/instructor/I-101');
+  });
 });

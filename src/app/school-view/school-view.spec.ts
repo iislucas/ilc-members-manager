@@ -174,6 +174,12 @@ describe('SchoolViewComponent', () => {
     ).find((a) => a.textContent?.includes('Class Calendar'));
     expect(calendarLink).toBeTruthy();
     expect(calendarLink?.getAttribute('href')).toBe('/calendar/school/SCH-1');
+
+    const checkInBtn: HTMLAnchorElement | null =
+      fixture.nativeElement.querySelector('a.checkin-button');
+    expect(checkInBtn).toBeTruthy();
+    expect(checkInBtn?.textContent).toContain('Check In');
+    expect(checkInBtn?.getAttribute('href')).toBe('/check-in/school/SCH-1');
   });
 
   describe('profile options menu', () => {
