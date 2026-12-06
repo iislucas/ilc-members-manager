@@ -211,7 +211,8 @@
                     {{ proposal.timeLabel }}
                   </span>
                   <span class="class-time-meta">
-                    {{ proposal.entry.startTime | date: 'EEE, MMM d · shortTime' }}
+                    {{ proposal.entry.startTime | date: 'EEE, MMM d' }} ·
+                    {{ proposal.entry.startTime | date: 'shortTime' }}
                     @if (proposal.entry.endTime) {
                       – {{ proposal.entry.endTime | date: 'shortTime' }}
                     }
