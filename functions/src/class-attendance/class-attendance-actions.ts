@@ -141,7 +141,10 @@ async function schoolHasLinkedCalendar(
   const direct = await db.collection(FirestoreCollection.Schools).doc(trimmed).get();
   if (direct.exists) {
     const data = direct.data() as Partial<School>;
-    if (extractGoogleCalendarId(data.schoolClassGoogleCalendarId || '')) {
+    if (
+      data.classCheckInEnabled === true &&
+      extractGoogleCalendarId(data.schoolClassGoogleCalendarId || '')
+    ) {
       return true;
     }
   }
@@ -152,7 +155,10 @@ async function schoolHasLinkedCalendar(
     .get();
   if (!bySchoolId.empty) {
     const data = bySchoolId.docs[0].data() as Partial<School>;
-    if (extractGoogleCalendarId(data.schoolClassGoogleCalendarId || '')) {
+    if (
+      data.classCheckInEnabled === true &&
+      extractGoogleCalendarId(data.schoolClassGoogleCalendarId || '')
+    ) {
       return true;
     }
   }
@@ -172,14 +178,20 @@ async function instructorHasLinkedCalendar(
     .get();
   if (!byInstId.empty) {
     const data = byInstId.docs[0].data() as Partial<Member>;
-    if (extractGoogleCalendarId(data.publicClassGoogleCalendarId || '')) {
+    if (
+      data.classCheckInEnabled === true &&
+      extractGoogleCalendarId(data.publicClassGoogleCalendarId || '')
+    ) {
       return true;
     }
   }
   const direct = await db.collection(FirestoreCollection.Instructors).doc(trimmed).get();
   if (direct.exists) {
     const data = direct.data() as Partial<Member>;
-    if (extractGoogleCalendarId(data.publicClassGoogleCalendarId || '')) {
+    if (
+      data.classCheckInEnabled === true &&
+      extractGoogleCalendarId(data.publicClassGoogleCalendarId || '')
+    ) {
       return true;
     }
   }
@@ -188,7 +200,8 @@ async function instructorHasLinkedCalendar(
 
 /**
  * Returns true when the caller has a primary school, primary instructor,
- * managed school, or own instructor profile with a linked Google Class Calendar.
+ * managed school, or own instructor profile with Class Check-In enabled and a
+ * linked Google Class Calendar.
  */
 export async function callerHasLinkedClassCalendar(
   db: admin.firestore.Firestore,
@@ -212,7 +225,10 @@ export async function callerHasLinkedClassCalendar(
     for (const snap of memberSnaps) {
       if (!snap.exists) continue;
       const member = snap.data() as Partial<Member>;
-      if (extractGoogleCalendarId(member.publicClassGoogleCalendarId || '')) {
+      if (
+        member.classCheckInEnabled === true &&
+        extractGoogleCalendarId(member.publicClassGoogleCalendarId || '')
+      ) {
         return true;
       }
       if (member.primarySchoolDocId?.trim()) {
@@ -343,6 +359,12 @@ export async function resolveCalendarOwner(
         'This school does not have a class calendar configured.',
       );
     }
+    if (school.classCheckInEnabled !== true) {
+      throw new HttpsError(
+        'failed-precondition',
+        'Class check-in is not enabled for this school.',
+      );
+    }
     return {
       ownerType: ClassCalendarOwnerType.School,
       ownerId: (school.schoolId || docSnap.id).trim(),
@@ -375,6 +397,12 @@ export async function resolveCalendarOwner(
       throw new HttpsError(
         'failed-precondition',
         'This instructor does not have a class calendar configured.',
+      );
+    }
+    if (instructor.classCheckInEnabled !== true) {
+      throw new HttpsError(
+        'failed-precondition',
+        'Class check-in is not enabled for this instructor.',
       );
     }
     return {

@@ -292,6 +292,12 @@ export class MemberDetailsComponent {
       () => !this.userIsMemberSchoolManagerOrAdmin(),
     );
     disabled(
+      schema.classCheckInEnabled,
+      () =>
+        !this.userIsMemberSchoolManagerOrAdmin() ||
+        !this.hasEditableInstructorClassCalendar(),
+    );
+    disabled(
       schema.publicEmail,
       () => !this.userIsMemberSchoolManagerOrAdmin(),
     );
@@ -739,6 +745,16 @@ export class MemberDetailsComponent {
     );
   });
 
+  /** True when the current form value has a valid Google Class Calendar link. */
+  hasEditableInstructorClassCalendar = computed(() =>
+    Boolean(extractGoogleCalendarId(this.editableMember().publicClassGoogleCalendarId || '')),
+  );
+
+  /** True when the saved instructor has both a linked Class Calendar and Class Check-In opted in. */
+  hasInstructorCheckInEnabled = computed(
+    () => this.hasInstructorClassCalendar() && this.member()?.classCheckInEnabled === true,
+  );
+
   private instructorCalendarRouteId = computed(() => {
     const m = this.member();
     return (m?.instructorId || '').trim();
@@ -747,7 +763,7 @@ export class MemberDetailsComponent {
   private canManageInstructorCheckIn = computed(
     () =>
       (this.userIsAdmin() || this.isOwnProfile()) &&
-      this.featureFlags.classCheckInEnabled(),
+      this.featureFlags.classCheckInAvailable(),
   );
 
   /** Public class schedule calendar for this instructor (when configured). */
@@ -762,8 +778,8 @@ export class MemberDetailsComponent {
     const instructorId = this.instructorCalendarRouteId();
     if (
       !instructorId ||
-      !this.hasInstructorClassCalendar() ||
-      !this.featureFlags.classCheckInEnabled()
+      !this.hasInstructorCheckInEnabled() ||
+      !this.featureFlags.classCheckInAvailable()
     ) {
       return '';
     }
@@ -777,7 +793,7 @@ export class MemberDetailsComponent {
     const instructorId = this.instructorCalendarRouteId();
     if (
       !instructorId ||
-      !this.hasInstructorClassCalendar() ||
+      !this.hasInstructorCheckInEnabled() ||
       !this.canManageInstructorCheckIn()
     ) {
       return '';
@@ -794,7 +810,7 @@ export class MemberDetailsComponent {
     const instructorId = this.instructorCalendarRouteId();
     if (
       !instructorId ||
-      !this.hasInstructorClassCalendar() ||
+      !this.hasInstructorCheckInEnabled() ||
       !this.canManageInstructorCheckIn()
     ) {
       return '';
@@ -811,7 +827,7 @@ export class MemberDetailsComponent {
     const instructorId = this.instructorCalendarRouteId();
     if (
       !instructorId ||
-      !this.hasInstructorClassCalendar() ||
+      !this.hasInstructorCheckInEnabled() ||
       !this.canManageInstructorCheckIn()
     ) {
       return '';
@@ -828,7 +844,7 @@ export class MemberDetailsComponent {
     const instructorId = this.instructorCalendarRouteId();
     if (
       !instructorId ||
-      !this.hasInstructorClassCalendar() ||
+      !this.hasInstructorCheckInEnabled() ||
       !this.canManageInstructorCheckIn()
     ) {
       return '';
@@ -1629,12 +1645,17 @@ export class MemberDetailsComponent {
         this.form.publicClassGoogleCalendarId().value(),
       );
       this.form.publicClassGoogleCalendarId().value.set(normalizedCalendarId);
+      const checkInEnabled = Boolean(
+        normalizedCalendarId && this.form.classCheckInEnabled().value(),
+      );
+      this.form.classCheckInEnabled().value.set(checkInEnabled);
 
       // Ensure we have a separate copy, and explicitly sync the array
       // fields which don't use conventional two-way bindings.
       const member = {
         ...this.editableMember(),
         publicClassGoogleCalendarId: normalizedCalendarId,
+        classCheckInEnabled: checkInEnabled,
         // Emails are always stored normalised (trimmed, lower-cased, de-duplicated).
         emails: normalizeEmails(this.form.emails().value()),
         tags: this.form

@@ -95,6 +95,7 @@ export interface CalendarOwnerMetadata {
   ownerDocId: string;
   ownerName: string;
   calendarId: string;
+  classCheckInEnabled?: boolean;
   defaultLocation: string;
   city: string;
   country: string;

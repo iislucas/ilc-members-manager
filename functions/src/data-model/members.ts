@@ -9,6 +9,7 @@ import {
   normalizeMasterLevels,
 } from './curriculum';
 import { MemberNotificationSettings } from './notifications';
+import { extractGoogleCalendarId } from '../calendar.types';
 
 export * from './member-status';
 import { MembershipType } from './member-status';
@@ -124,6 +125,7 @@ export type Member = {
   publicCountyOrState: string; // publicly listed county or state
   instructorWebsite: string; // Optional website URL
   publicClassGoogleCalendarId: string; // Optional Google Calendar ID for public class schedule
+  classCheckInEnabled: boolean; // Opt-in toggle for Class Check-In & Attendance (requires publicClassGoogleCalendarId)
 
   // Public instructor profile media (shown on the instructor's public page).
   // URLs point to Firebase Storage under instructors/{docId}/images/.
@@ -213,6 +215,7 @@ export function initMember(): Member {
     publicCountyOrState: '',
     instructorWebsite: '',
     publicClassGoogleCalendarId: '',
+    classCheckInEnabled: false,
     publicProfileImageUrl: '',
     publicProfileImageThumbUrl: '',
     publicProfileImageOriginalUrl: '',
@@ -263,6 +266,7 @@ export function firestoreDocToMember(doc: GenericFsDoc): Member {
   return {
     ...initMember(),
     ...docData,
+    classCheckInEnabled: Boolean(docData.classCheckInEnabled),
     emails: Array.isArray(docData.emails) ? docData.emails : [],
     // Older/imported records may spell levels as 'Student 2', 'Level 2', …
     studentLevel: toStudentLevel(docData.studentLevel),
@@ -340,6 +344,20 @@ export function isValidPrimaryInstructorId(id: string): boolean {
   return trimmed === '' || isValidInstructorId(trimmed);
 }
 
+/**
+ * True when an instructor has opted into Class Check-In & Attendance and has
+ * a valid Google Class Calendar configured.
+ */
+export function isInstructorClassCheckInEnabled(
+  instructor:
+    | Partial<Pick<Member, 'publicClassGoogleCalendarId' | 'classCheckInEnabled'>>
+    | null
+    | undefined,
+): boolean {
+  if (!instructor || instructor.classCheckInEnabled !== true) return false;
+  return Boolean(extractGoogleCalendarId(instructor.publicClassGoogleCalendarId || ''));
+}
+
 // Public information about instructors; mirrored from the member data into
 // firestore path /instructors/{instructorId}
 export type InstructorPublicData = {
@@ -348,6 +366,7 @@ export type InstructorPublicData = {
   memberId: string; // ILC Member Id: UNIQUE
   instructorWebsite: string; // Optional website URL
   publicClassGoogleCalendarId: string; // Optional Google Calendar ID for public class schedule
+  classCheckInEnabled: boolean; // Opt-in toggle for Class Check-In & Attendance (requires publicClassGoogleCalendarId)
   publicProfileImageUrl: string; // Square profile picture (large).
   publicProfileImageThumbUrl: string; // Square profile thumbnail, used in cards.
   publicCoverImageUrl: string; // Cover/banner image (e.g. 1200x450).
@@ -380,6 +399,7 @@ export function initInstructor(): InstructorPublicData {
     memberId: '',
     instructorWebsite: '',
     publicClassGoogleCalendarId: '',
+    classCheckInEnabled: false,
     publicProfileImageUrl: '',
     publicProfileImageThumbUrl: '',
     publicCoverImageUrl: '',
@@ -408,6 +428,7 @@ export function firestoreDocToInstructorPublicData(
   return {
     ...initInstructor(),
     ...docData,
+    classCheckInEnabled: Boolean(docData.classCheckInEnabled),
     studentLevel: toStudentLevel(docData.studentLevel),
     applicationLevel: toApplicationLevel(docData.applicationLevel),
     mastersLevels: normalizeMasterLevels(docData.mastersLevels),
@@ -445,6 +466,7 @@ export function memberToInstructorPublicData(member: Member): InstructorPublicDa
     publicPhone: member.publicPhone || '',
     instructorWebsite: member.instructorWebsite || '',
     publicClassGoogleCalendarId: member.publicClassGoogleCalendarId || '',
+    classCheckInEnabled: Boolean(member.classCheckInEnabled),
     publicProfileImageUrl: member.publicProfileImageUrl || '',
     publicProfileImageThumbUrl: member.publicProfileImageThumbUrl || '',
     publicCoverImageUrl: member.publicCoverImageUrl || '',

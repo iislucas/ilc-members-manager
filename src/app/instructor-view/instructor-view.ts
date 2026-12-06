@@ -113,11 +113,18 @@ export class InstructorViewComponent implements OnInit {
     return null;
   });
 
-  // Attendance & QR management route for this instructor or admins when ClassCheckIn is enabled.
+  // Attendance & QR management route for this instructor or admins when check-in is opted in.
   instructorAttendanceHref = computed<string | null>(() => {
     const user = this.firebaseState.user();
     const i = this.instructor();
-    if (!user || !i || !i.instructorId || !this.featureFlags.classCheckInEnabled()) {
+    if (
+      !user ||
+      !i ||
+      !i.instructorId ||
+      i.classCheckInEnabled !== true ||
+      !extractGoogleCalendarId(i.publicClassGoogleCalendarId || '') ||
+      !this.featureFlags.classCheckInAvailable()
+    ) {
       return null;
     }
     const isOwnInstructorProfile =
@@ -129,7 +136,7 @@ export class InstructorViewComponent implements OnInit {
     });
   });
 
-  // Check-in settings route for this instructor or admins when a class calendar is configured.
+  // Check-in settings route for this instructor or admins when check-in is opted in.
   instructorCheckInSettingsHref = computed<string | null>(() => {
     const user = this.firebaseState.user();
     const i = this.instructor();
@@ -137,8 +144,9 @@ export class InstructorViewComponent implements OnInit {
       !user ||
       !i ||
       !i.instructorId ||
+      i.classCheckInEnabled !== true ||
       !extractGoogleCalendarId(i.publicClassGoogleCalendarId || '') ||
-      !this.featureFlags.classCheckInEnabled()
+      !this.featureFlags.classCheckInAvailable()
     ) {
       return null;
     }
@@ -153,11 +161,12 @@ export class InstructorViewComponent implements OnInit {
     );
   });
 
-  // Link to the instructor's class check-in page when a calendar is configured (and feature is not Off).
+  // Link to the instructor's class check-in page when check-in is opted in and a calendar is configured.
   classCheckInHref = computed(() => {
     const i = this.instructor();
     if (
       !i ||
+      i.classCheckInEnabled !== true ||
       !extractGoogleCalendarId(i.publicClassGoogleCalendarId || '') ||
       !i.instructorId ||
       !this.featureFlags.classCheckInAvailable()

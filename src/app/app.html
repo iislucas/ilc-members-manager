@@ -88,6 +88,7 @@
               [calendarLoading]="findInstructorsService.instructors.loading()"
               [ownerType]="ClassCalendarOwnerType.Instructor"
               [ownerId]="routingService.signals[Views.ClassCalendarView].pathVars.instructorId()"
+              [checkInEnabled]="instructorCalendarCheckInEnabled()"
             ></app-class-calendar>
           } @loading (minimum 150ms) {
             <app-spinner class="view-loading">Loading calendar...</app-spinner>
@@ -103,6 +104,7 @@
               [calendarLoading]="dataService.schools.loading()"
               [ownerType]="ClassCalendarOwnerType.School"
               [ownerId]="routingService.signals[Views.SchoolCalendarView].pathVars.schoolId()"
+              [checkInEnabled]="schoolCalendarCheckInEnabled()"
             ></app-class-calendar>
           } @loading (minimum 150ms) {
             <app-spinner class="view-loading">Loading calendar...</app-spinner>

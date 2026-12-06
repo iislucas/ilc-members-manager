@@ -39,6 +39,10 @@ export class InstructorCardComponent {
     Boolean(extractGoogleCalendarId(this.instructor().publicClassGoogleCalendarId || '')),
   );
 
+  isCheckInEnabled = computed(
+    () => this.instructor().classCheckInEnabled === true && this.hasClassCalendar(),
+  );
+
   classCheckInAvailable = computed(() =>
     this.featureFlags ? this.featureFlags.classCheckInAvailable() : true,
   );

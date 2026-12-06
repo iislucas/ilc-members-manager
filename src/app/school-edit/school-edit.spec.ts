@@ -435,11 +435,41 @@ describe('SchoolEditComponent', () => {
       expect(fixture.nativeElement.textContent).not.toContain('Renew License');
     });
 
-    it('DOM: renders Class Calendar, Check-In Settings, and attendance subpage links when a calendar is linked', async () => {
+    it('DOM: requires classCheckInEnabled opt-in alongside calendar link before showing check-in links', async () => {
+      // Without a calendar link, the checkbox is disabled
+      const checkboxBefore: HTMLInputElement | null = fixture.nativeElement.querySelector(
+        '#schoolClassCheckInEnabled',
+      );
+      expect(checkboxBefore?.disabled).toBe(true);
+
+      // Calendar link WITHOUT opt-in: shows Class Calendar, omits Check-In links, enables checkbox
       dataManagerServiceMock.schools!.setEntries([
         {
           ...mockSchool,
           schoolClassGoogleCalendarId: 'school-s001@group.calendar.google.com',
+          classCheckInEnabled: false,
+        },
+      ]);
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      const checkboxWithCal: HTMLInputElement | null = fixture.nativeElement.querySelector(
+        '#schoolClassCheckInEnabled',
+      );
+      expect(checkboxWithCal?.disabled).toBe(false);
+
+      const calOnlyLinks: HTMLAnchorElement[] = Array.from(
+        fixture.nativeElement.querySelectorAll('.school-links a.subtle-button'),
+      );
+      expect(calOnlyLinks.find((a) => a.textContent?.includes('Class Calendar'))).toBeTruthy();
+      expect(calOnlyLinks.find((a) => a.textContent?.includes('Check-In Settings'))).toBeUndefined();
+
+      // Calendar link WITH opt-in: renders all Check-In & Attendance subpage links
+      dataManagerServiceMock.schools!.setEntries([
+        {
+          ...mockSchool,
+          schoolClassGoogleCalendarId: 'school-s001@group.calendar.google.com',
+          classCheckInEnabled: true,
         },
       ]);
       await fixture.whenStable();

@@ -55,6 +55,10 @@ export class FindSchoolComponent {
     return Boolean(extractGoogleCalendarId(school.schoolClassGoogleCalendarId || ''));
   }
 
+  isCheckInEnabledForSchool(school: School): boolean {
+    return school.classCheckInEnabled === true && this.hasClassCalendar(school);
+  }
+
   ensureHttps(url: string): string {
     return url.match(/^https?:\/\//) ? url : `https://${url}`;
   }

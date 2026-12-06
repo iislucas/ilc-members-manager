@@ -120,10 +120,17 @@ export class SchoolViewComponent implements OnInit {
     });
   });
 
-  // Attendance & QR route for school owners/managers when ClassCheckIn feature is enabled.
+  // Attendance & QR route for school owners/managers when check-in is opted in for this school.
   schoolAttendanceHref = computed<string | null>(() => {
     const s = this.school();
-    if (!s || !s.schoolId || !this.canManageSchool() || !this.featureFlags.classCheckInEnabled()) {
+    if (
+      !s ||
+      !s.schoolId ||
+      s.classCheckInEnabled !== true ||
+      !extractGoogleCalendarId(s.schoolClassGoogleCalendarId || '') ||
+      !this.canManageSchool() ||
+      !this.featureFlags.classCheckInAvailable()
+    ) {
       return null;
     }
     return this.routingService.hrefForView(Views.SchoolAttendance, {
@@ -131,15 +138,16 @@ export class SchoolViewComponent implements OnInit {
     });
   });
 
-  // Check-in settings route for school owners/managers when a class calendar is configured.
+  // Check-in settings route for school owners/managers when check-in is opted in for this school.
   schoolCheckInSettingsHref = computed<string | null>(() => {
     const s = this.school();
     if (
       !s ||
       !s.schoolId ||
+      s.classCheckInEnabled !== true ||
       !extractGoogleCalendarId(s.schoolClassGoogleCalendarId || '') ||
       !this.canManageSchool() ||
-      !this.featureFlags.classCheckInEnabled()
+      !this.featureFlags.classCheckInAvailable()
     ) {
       return null;
     }
@@ -170,11 +178,12 @@ export class SchoolViewComponent implements OnInit {
     return `/calendar/school/${encodeURIComponent(s.schoolId)}`;
   });
 
-  // Link to the school's class check-in page when a calendar is configured (and feature is not Off).
+  // Link to the school's class check-in page when check-in is opted in and a calendar is configured.
   classCheckInHref = computed(() => {
     const s = this.school();
     if (
       !s ||
+      s.classCheckInEnabled !== true ||
       !extractGoogleCalendarId(s.schoolClassGoogleCalendarId || '') ||
       !s.schoolId ||
       !this.featureFlags.classCheckInAvailable()

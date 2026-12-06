@@ -107,7 +107,7 @@ service cloud.firestore {
       allow create, update: if hasValidEditUpdate() && isAdmin();
       allow update: if hasValidEditUpdate() && isManagerOfMemberSchool() &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(
-          ['lastUpdated', 'name', 'instructorWebsite', 'publicClassGoogleCalendarId', 'publicRegionOrCity', 'publicCountyOrState',
+          ['lastUpdated', 'name', 'instructorWebsite', 'publicClassGoogleCalendarId', 'classCheckInEnabled', 'publicRegionOrCity', 'publicCountyOrState',
            'publicEmail', 'publicPhone', 'address', 'city', 'countyOrState', 'zipCode', 'country', 'phone',
            'emails', 'gender', 'dateOfBirth', 'primaryInstructorId', 'primarySchoolId', 'primarySchoolDocId',
            'notificationSettings', 'publicProfileImageUrl', 'publicProfileImageThumbUrl', 'publicProfileImageOriginalUrl', 'publicCoverImageUrl', 'publicCoverImageOriginalUrl', 'publicBioMarkdown',
@@ -118,7 +118,7 @@ service cloud.firestore {
       allow update: if hasValidEditUpdate() && isOwner() && 
          (!('emails' in request.resource.data.diff(resource.data).affectedKeys()) || isAuthEmailIn(request.resource.data.emails)) &&
          request.resource.data.diff(resource.data).affectedKeys().hasOnly(
-          ['lastUpdated', 'name', 'instructorWebsite', 'publicClassGoogleCalendarId', 'publicRegionOrCity', 'publicCountyOrState',
+          ['lastUpdated', 'name', 'instructorWebsite', 'publicClassGoogleCalendarId', 'classCheckInEnabled', 'publicRegionOrCity', 'publicCountyOrState',
            'publicEmail', 'publicPhone', 'address', 'city', 'countyOrState', 'zipCode', 'country', 'phone',
            'emails', 'gender', 'dateOfBirth', 'primaryInstructorId', 'primarySchoolId', 'primarySchoolDocId',
            'notificationSettings', 'publicProfileImageUrl', 'publicProfileImageThumbUrl', 'publicProfileImageOriginalUrl', 'publicCoverImageUrl', 'publicCoverImageOriginalUrl', 'publicBioMarkdown']);
@@ -288,7 +288,7 @@ service cloud.firestore {
       allow delete: if isAdmin();
       allow update: if hasValidEditUpdate() && isSchoolManager() && 
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(
-            ['lastUpdated', 'schoolName', 'schoolAddress', 'schoolCity', 'schoolZipCode', 'schoolCountyOrState', 'schoolCountry', 'schoolWebsite', 'schoolClassGoogleCalendarId', 'managerInstructorIds', 'publicProfileImageUrl', 'publicProfileImageThumbUrl', 'publicProfileImageOriginalUrl', 'publicCoverImageUrl', 'publicCoverImageOriginalUrl', 'publicBioMarkdown']);
+            ['lastUpdated', 'schoolName', 'schoolAddress', 'schoolCity', 'schoolZipCode', 'schoolCountyOrState', 'schoolCountry', 'schoolWebsite', 'schoolClassGoogleCalendarId', 'classCheckInEnabled', 'managerInstructorIds', 'publicProfileImageUrl', 'publicProfileImageThumbUrl', 'publicProfileImageOriginalUrl', 'publicCoverImageUrl', 'publicCoverImageOriginalUrl', 'publicBioMarkdown']);
     
       match /members/{memberDocId} {
         allow read: if isAdmin() || isSchoolManager();

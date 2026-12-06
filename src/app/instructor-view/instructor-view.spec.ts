@@ -145,14 +145,25 @@ describe('InstructorViewComponent', () => {
     expect(el.querySelector('.contact-row')).toBeNull();
   });
 
-  it('renders a Check In button when publicClassGoogleCalendarId is configured', async () => {
+  it('renders a Check In button only when both publicClassGoogleCalendarId and classCheckInEnabled are set', async () => {
     mockFindInstructorsService.instructors.setEntries([
       {
         ...instructor,
         publicClassGoogleCalendarId: 'inst-101@group.calendar.google.com',
+        classCheckInEnabled: false,
       },
     ]);
     await (component as unknown as { loadInstructor: () => Promise<void> }).loadInstructor();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('a.checkin-button')).toBeNull();
+
+    mockFindInstructorsService.instructors.setEntries([
+      {
+        ...instructor,
+        publicClassGoogleCalendarId: 'inst-101@group.calendar.google.com',
+        classCheckInEnabled: true,
+      },
+    ]);
     fixture.detectChanges();
 
     const checkInBtn: HTMLAnchorElement | null =

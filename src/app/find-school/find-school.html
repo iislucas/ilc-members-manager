@@ -42,7 +42,7 @@
         <div class="detail-row">
           <app-icon name="calendar_today"></app-icon>
           <a class="subtle-button" [href]="'/calendar/school/' + school.schoolId">Class Calendar</a>
-          @if (classCheckInAvailable() && school.schoolId) {
+          @if (classCheckInAvailable() && isCheckInEnabledForSchool(school) && school.schoolId) {
             <a class="subtle-button" [href]="'/check-in/school/' + school.schoolId">
               <app-icon name="how_to_reg"></app-icon>
               Check In

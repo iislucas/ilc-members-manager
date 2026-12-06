@@ -92,11 +92,23 @@ describe('InstructorCardComponent', () => {
     expect(el.querySelector('.tag-chip')?.textContent?.trim()).toBe('grandmaster');
   });
 
-  it('renders Class Calendar and Check In buttons when a Google Calendar is linked', () => {
-    setInstructor({ publicClassGoogleCalendarId: '' });
+  it('renders Check In button only when both a Google Calendar and classCheckInEnabled are set', () => {
+    setInstructor({ publicClassGoogleCalendarId: '', classCheckInEnabled: false });
     expect(fixture.nativeElement.textContent).not.toContain('Check In');
 
-    setInstructor({ publicClassGoogleCalendarId: 'inst-101@group.calendar.google.com' });
+    // Calendar without opt-in: shows Class Calendar only
+    setInstructor({
+      publicClassGoogleCalendarId: 'inst-101@group.calendar.google.com',
+      classCheckInEnabled: false,
+    });
+    expect(fixture.nativeElement.textContent).toContain('Class Calendar');
+    expect(fixture.nativeElement.textContent).not.toContain('Check In');
+
+    // Calendar with opt-in: shows both Class Calendar and Check In
+    setInstructor({
+      publicClassGoogleCalendarId: 'inst-101@group.calendar.google.com',
+      classCheckInEnabled: true,
+    });
     const links: HTMLAnchorElement[] = Array.from(
       fixture.nativeElement.querySelectorAll('a.subtle-button'),
     );

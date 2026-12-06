@@ -901,6 +901,25 @@
             </span>
           </div>
 
+          <label for="instructorClassCheckInEnabled">Class Check-In</label>
+          <div class="rhs">
+            <label class="checkbox-label" for="instructorClassCheckInEnabled">
+              <input
+                type="checkbox"
+                id="instructorClassCheckInEnabled"
+                [formField]="form.classCheckInEnabled"
+              />
+              Enable Class Check-In &amp; Attendance
+            </label>
+            <span class="note">
+              @if (!hasEditableInstructorClassCalendar()) {
+                Requires a Class Calendar link above to enable.
+              } @else {
+                Shows a Check In button on your instructor page and enables attendance tracking &amp; QR codes for your classes.
+              }
+            </span>
+          </div>
+
           <label for="publicEmail">Public Email</label>
           <div class="rhs">
             <input

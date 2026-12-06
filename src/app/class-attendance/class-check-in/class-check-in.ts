@@ -183,7 +183,7 @@ export class ClassCheckInComponent implements OnInit, OnDestroy {
     return keys;
   });
 
-  // Suggested primary school / primary instructor that have calendars configured and aren't favorited yet.
+  // Suggested primary school / primary instructor that have check-in enabled and aren't favorited yet.
   protected readonly suggestedPrimarySchool = computed<School | null>(() => {
     const primarySchoolId = this.user()?.member?.primarySchoolId;
     if (!primarySchoolId) return null;
@@ -192,7 +192,12 @@ export class ClassCheckInComponent implements OnInit, OnDestroy {
     }
     const school = this.dataService.schools
       .entries()
-      .find((s) => s.schoolId === primarySchoolId && Boolean(s.schoolClassGoogleCalendarId));
+      .find(
+        (s) =>
+          s.schoolId === primarySchoolId &&
+          s.classCheckInEnabled === true &&
+          Boolean(extractGoogleCalendarId(s.schoolClassGoogleCalendarId || '')),
+      );
     return school ?? null;
   });
 
@@ -204,7 +209,12 @@ export class ClassCheckInComponent implements OnInit, OnDestroy {
     }
     const inst = this.findInstructorsService.instructors
       .entries()
-      .find((i) => i.instructorId === primaryInstId && Boolean(i.publicClassGoogleCalendarId));
+      .find(
+        (i) =>
+          i.instructorId === primaryInstId &&
+          i.classCheckInEnabled === true &&
+          Boolean(extractGoogleCalendarId(i.publicClassGoogleCalendarId || '')),
+      );
     return inst ?? null;
   });
 
@@ -289,18 +299,26 @@ export class ClassCheckInComponent implements OnInit, OnDestroy {
   });
 
   constructor() {
-    // Keep autocomplete sets synced with loaded schools and instructors that have class calendars.
+    // Keep autocomplete sets synced with loaded schools and instructors that have check-in enabled.
     effect(() => {
       const schools = this.dataService.schools
         .entries()
-        .filter((s) => Boolean(extractGoogleCalendarId(s.schoolClassGoogleCalendarId || '')));
+        .filter(
+          (s) =>
+            s.classCheckInEnabled === true &&
+            Boolean(extractGoogleCalendarId(s.schoolClassGoogleCalendarId || '')),
+        );
       this.schoolsWithCalendarSet.setEntries(schools);
     });
 
     effect(() => {
       const instructors = this.findInstructorsService.instructors
         .entries()
-        .filter((i) => Boolean(extractGoogleCalendarId(i.publicClassGoogleCalendarId || '')));
+        .filter(
+          (i) =>
+            i.classCheckInEnabled === true &&
+            Boolean(extractGoogleCalendarId(i.publicClassGoogleCalendarId || '')),
+        );
       this.instructorsWithCalendarSet.setEntries(instructors);
     });
 

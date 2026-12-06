@@ -45,6 +45,7 @@ describe('ClassSpecificCheckInComponent', () => {
       schoolId: 'SCH-PARIS',
       schoolName: 'ILC Paris',
       schoolClassGoogleCalendarId: 'paris@group.calendar.google.com',
+      classCheckInEnabled: true,
     };
     const occurrence = {
       ...initClassIndexEntry(),

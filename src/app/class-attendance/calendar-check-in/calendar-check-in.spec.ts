@@ -45,6 +45,7 @@ describe('CalendarCheckInComponent', () => {
       schoolCity: 'Paris',
       schoolCountry: 'France',
       schoolClassGoogleCalendarId: 'paris@group.calendar.google.com',
+      classCheckInEnabled: true,
     };
 
     const sampleClasses: ClassIndexEntry[] = [

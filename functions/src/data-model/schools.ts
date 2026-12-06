@@ -1,4 +1,5 @@
 import { FsTimestamp, GenericFsDoc, normalizeLastUpdated } from './base';
+import { extractGoogleCalendarId } from '../calendar.types';
 
 // Firestore path: /school/{doc-id}
 export type School = {
@@ -14,6 +15,7 @@ export type School = {
   schoolCountry: string; // Country the School is in
   schoolWebsite: string; // Optional website URL
   schoolClassGoogleCalendarId: string; // Optional Google Calendar ID for public class schedule
+  classCheckInEnabled: boolean; // Opt-in toggle for Class Check-In & Attendance (requires schoolClassGoogleCalendarId)
 
   // Public profile page fields. Shown on the school's dedicated public profile
   // page (mirrors the instructor profile page).
@@ -62,6 +64,7 @@ export function initSchool(): School {
     schoolCountry: '',
     schoolWebsite: '',
     schoolClassGoogleCalendarId: '',
+    classCheckInEnabled: false,
     publicProfileImageUrl: '',
     publicProfileImageThumbUrl: '',
     publicProfileImageOriginalUrl: '',
@@ -78,8 +81,19 @@ export function initSchool(): School {
   };
 }
 
+/**
+ * True when a school has opted into Class Check-In & Attendance and has a
+ * valid Google Class Calendar configured.
+ */
+export function isSchoolClassCheckInEnabled(
+  school: Partial<Pick<School, 'schoolClassGoogleCalendarId' | 'classCheckInEnabled'>> | null | undefined,
+): boolean {
+  if (!school || school.classCheckInEnabled !== true) return false;
+  return Boolean(extractGoogleCalendarId(school.schoolClassGoogleCalendarId || ''));
+}
+
 export function firestoreDocToSchool(doc: GenericFsDoc): School {
-  const docData = doc.data() as SchoolFsDoc & {
+  const docData = doc.data() as Partial<SchoolFsDoc> & {
     owner?: string;
     managers?: string[];
     ownerEmail?: string;
@@ -92,5 +106,15 @@ export function firestoreDocToSchool(doc: GenericFsDoc): School {
   // TODO: legacy: remove once full migration to ownerEmails is complete
   const ownerEmails = docData.ownerEmails && docData.ownerEmails.length > 0 ? docData.ownerEmails : (docData.ownerEmail ? [docData.ownerEmail] : []);
 
-  return { ...initSchool(), ...docData, ownerInstructorId, ownerMemberDocId, managerInstructorIds, ownerEmails, lastUpdated, docId: doc.id };
+  return {
+    ...initSchool(),
+    ...docData,
+    classCheckInEnabled: Boolean(docData.classCheckInEnabled),
+    ownerInstructorId,
+    ownerMemberDocId,
+    managerInstructorIds,
+    ownerEmails,
+    lastUpdated,
+    docId: doc.id,
+  };
 }

@@ -246,6 +246,7 @@ export async function listIndexableCalendarOwners(
 
     for (const docSnap of schoolsSnap.docs) {
       const school = docSnap.data() as Partial<School>;
+      if (school.classCheckInEnabled !== true) continue;
       const calendarId = extractGoogleCalendarId(school.schoolClassGoogleCalendarId || '');
       const ownerId = (school.schoolId || docSnap.id).trim();
       if (!calendarId || !ownerId) continue;
@@ -272,6 +273,7 @@ export async function listIndexableCalendarOwners(
 
     for (const docSnap of instructorsSnap.docs) {
       const instructor = docSnap.data() as Partial<InstructorPublicData>;
+      if (instructor.classCheckInEnabled !== true) continue;
       const calendarId = extractGoogleCalendarId(instructor.publicClassGoogleCalendarId || '');
       const ownerId = (instructor.instructorId || docSnap.id).trim();
       if (!calendarId || !ownerId) continue;

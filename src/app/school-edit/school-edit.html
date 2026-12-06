@@ -220,6 +220,25 @@
           </span>
         </div>
 
+        <label for="schoolClassCheckInEnabled">Class Check-In</label>
+        <div class="rhs">
+          <label class="checkbox-label" for="schoolClassCheckInEnabled">
+            <input
+              type="checkbox"
+              id="schoolClassCheckInEnabled"
+              [formField]="form.classCheckInEnabled"
+            />
+            Enable Class Check-In &amp; Attendance
+          </label>
+          <span class="note">
+            @if (!hasEditableClassCalendar()) {
+              Requires a Class Calendar link above to enable.
+            } @else {
+              Shows a Check In button on this school's pages and enables attendance tracking &amp; QR codes for school classes.
+            }
+          </span>
+        </div>
+
         <h3>License</h3>
         <label for="schoolLicenseRenewalDate">License Renewal</label>
         <div class="rhs">
