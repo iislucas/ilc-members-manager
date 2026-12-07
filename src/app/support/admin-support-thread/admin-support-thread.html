@@ -418,116 +418,69 @@
         }
       </div>
 
-      <!-- Dual-mode Composer aligned and bordered like "us" messages above -->
-      <div class="support-composer" [class.is-note]="composerMode() === 'note'">
-        <div class="pill-tabs" role="tablist" aria-label="Composer mode">
-          <button
-            type="button"
-            role="tab"
-            class="pill-tab"
-            [class.active]="composerMode() === 'reply'"
-            [attr.aria-selected]="composerMode() === 'reply'"
-            (click)="composerMode.set('reply')"
-          >
-            Reply to {{ t.requesterName }}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            class="pill-tab"
-            [class.active]="composerMode() === 'note'"
-            [attr.aria-selected]="composerMode() === 'note'"
-            (click)="composerMode.set('note')"
-          >
-            Internal Note (Admins Only)
-          </button>
-        </div>
-
-        @if (composerMode() === 'note') {
-          <p class="composer-note-hint">
-            <app-icon name="lock" width="15px" height="15px"></app-icon>
-            <span>Private admin note — visible only to administrators and never emailed to the member.</span>
-          </p>
-        }
-
-        <div class="markdown-editor-slot">
-          @for (k of [draftResetKey()]; track k) {
-            <app-markdown-editor
-              [initialValue]="''"
-              [enabledFeatures]="editorFeatures"
-              [bordered]="true"
-              [autoHeight]="true"
-              (changed)="draftText.set($event)"
-            ></app-markdown-editor>
-          }
-        </div>
-
-        @if (composerMode() === 'reply' && pendingAttachments().length > 0) {
-          <div class="active-tag-filter">
-            @for (att of pendingAttachments(); track att.id) {
-              <span class="active-tag-chip">
-                {{ att.fileName }}
-                <button
-                  type="button"
-                  class="tag-clear-btn"
-                  (click)="removePendingAttachment(att.id)"
-                  aria-label="Remove attachment"
-                >
-                  <app-icon name="close"></app-icon>
-                </button>
-              </span>
-            }
+      <!-- Pinned bottom dual-mode composer -->
+      <app-chat-composer
+        [resetKey]="draftResetKey()"
+        [enabledFeatures]="editorFeatures"
+        [placeholder]="composerMode() === 'note' ? 'Write a private admin note...' : 'Reply to ' + t.requesterName + '...'"
+        [sendLabel]="composerMode() === 'note' ? (isSavingNote() ? 'Saving...' : 'Add Note') : 'Send Reply'"
+        [sendButtonClass]="composerMode() === 'note' ? 'admin-button' : 'primary-button'"
+        [sendDisabled]="(composerMode() === 'note' && isSavingNote()) || !draftText().trim()"
+        [isWorking]="isComposerWorking()"
+        [workingLabel]="composerMode() === 'note' ? 'Saving internal note...' : 'Sending reply...'"
+        [isUploading]="isUploading()"
+        [showAttachments]="composerMode() === 'reply'"
+        attachmentAccept="image/png,image/jpeg,image/webp,image/gif,application/pdf"
+        attachmentTitle="Attach image or PDF"
+        [attachments]="composerMode() === 'reply' ? pendingAttachments() : []"
+        [accentVariant]="composerMode() === 'note' ? 'note' : 'default'"
+        (draftChange)="draftText.set($event)"
+        (filesSelected)="onFilesSelected($event)"
+        (removeAttachment)="removePendingAttachment($event)"
+        (sendSubmit)="submitComposer()"
+      >
+        <div composer-top class="admin-composer-mode-bar">
+          <div class="pill-tabs" role="tablist" aria-label="Composer mode">
+            <button
+              type="button"
+              role="tab"
+              class="pill-tab"
+              [class.active]="composerMode() === 'reply'"
+              [attr.aria-selected]="composerMode() === 'reply'"
+              (click)="composerMode.set('reply')"
+            >
+              Reply to {{ t.requesterName }}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              class="pill-tab"
+              [class.active]="composerMode() === 'note'"
+              [attr.aria-selected]="composerMode() === 'note'"
+              (click)="composerMode.set('note')"
+            >
+              Internal Note
+            </button>
           </div>
-        }
-
-        <div class="form-actions">
-          @if (composerMode() === 'reply') {
-            <div class="composer-options">
-              <label
-                class="button outlined-button file-upload-trigger"
-                [class.disabled]="isUploading()"
-              >
-                <app-icon name="upload_file" width="18px" height="18px"></app-icon>
-                <span>{{ isUploading() ? 'Uploading...' : 'Attach Image/PDF' }}</span>
-                <input
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp,image/gif,application/pdf"
-                  multiple
-                  [disabled]="isUploading()"
-                  (change)="onFileSelected($event)"
-                />
-              </label>
-              <label class="email-toggle">
-                <input
-                  type="checkbox"
-                  [ngModel]="sendEmailCopy()"
-                  (ngModelChange)="sendEmailCopy.set($event)"
-                />
-                <span>Also email {{ t.requesterEmail }}</span>
-              </label>
-            </div>
-          } @else {
-            <div></div>
+          @if (composerMode() === 'note') {
+            <p class="composer-note-hint">
+              <app-icon name="lock" width="14px" height="14px"></app-icon>
+              <span>Admins only — never emailed to the member.</span>
+            </p>
           }
-
-          <button
-            type="button"
-            [class]="composerMode() === 'note' ? 'admin-button' : 'primary-button'"
-            [disabled]="isUploading() || (composerMode() === 'note' && isSavingNote()) || !draftText().trim()"
-            (click)="submitComposer()"
-          >
-            @if (composerMode() === 'note') {
-              {{ isSavingNote() ? 'Saving note...' : 'Add Internal Note' }}
-            } @else {
-              Send Reply
-            }
-          </button>
         </div>
-        <app-activity-bar
-          [active]="isComposerWorking()"
-          [label]="composerMode() === 'note' ? 'Saving internal note...' : 'Sending reply...'"
-        ></app-activity-bar>
-      </div>
+
+        @if (composerMode() === 'reply') {
+          <label composer-extra-options class="email-toggle">
+            <input
+              type="checkbox"
+              [ngModel]="sendEmailCopy()"
+              (ngModelChange)="sendEmailCopy.set($event)"
+            />
+            <span>Also email {{ t.requesterEmail }}</span>
+          </label>
+        }
+      </app-chat-composer>
     </div>
   }
 </div>

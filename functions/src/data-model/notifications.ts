@@ -571,6 +571,8 @@ export interface NotificationSchoolChatData {
   channelId: string;
   channelName: string;
   channelKind: 'channel' | 'student_dm';
+  threadId?: string;
+  threadTitle?: string;
   lastMessageId: string;
   lastAuthorName: string;
   unreadCount: number;

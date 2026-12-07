@@ -264,6 +264,22 @@ export class App {
     return this.actionQueue.isDialogOpen() || this.currentView() === Views.OfflineActionQueue;
   });
 
+  /**
+   * Chat conversation views lock the outer shell to `100dvh` with no page footer
+   * or extra mobile bottom padding so the message timeline scrolls cleanly inside
+   * the viewport and the composer stays pinned flush to the bottom.
+   */
+  public isChatViewportView = computed(() => {
+    const view = this.currentView();
+    return (
+      view === Views.SchoolChat ||
+      view === Views.SchoolChatChannel ||
+      view === Views.SchoolChatThread ||
+      view === Views.MySupportThread ||
+      view === Views.AdminSupportThread
+    );
+  });
+
   onEventTitleLoaded(title: string) {
     this.navTree.loadedEventTitle.set(title);
   }

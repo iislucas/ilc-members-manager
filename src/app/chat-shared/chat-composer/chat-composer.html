@@ -1,0 +1,102 @@
+<div class="chat-composer" [class.is-note]="accentVariant() === 'note'">
+  <div class="composer-top-slot">
+    <ng-content select="[composer-top]"></ng-content>
+  </div>
+
+  @if (replyTo(); as rep) {
+    <div class="composer-reply-banner" role="status">
+      <div class="reply-banner-content">
+        <span class="reply-banner-label">
+          <app-icon name="reply" width="14px" height="14px"></app-icon>
+          Replying to <strong>{{ rep.authorName }}</strong>
+        </span>
+        <span class="reply-banner-quote">
+          @if (rep.quotedText) {
+            “{{ rep.quotedText }}”
+          } @else {
+            {{ rep.snippet }}
+          }
+        </span>
+      </div>
+      <button
+        type="button"
+        class="icon-only-button reply-banner-close"
+        aria-label="Cancel reply"
+        title="Cancel reply"
+        (click)="clearReplyTo.emit()"
+      >
+        <app-icon name="close" width="14px" height="14px"></app-icon>
+      </button>
+    </div>
+  }
+
+  @if (attachments().length > 0) {
+    <div class="active-tag-filter composer-attachments">
+      @for (att of attachments(); track att.id) {
+        <span class="active-tag-chip">
+          {{ att.fileName }}
+          <button
+            type="button"
+            class="tag-clear-btn"
+            (click)="removeAttachment.emit(att.id)"
+            aria-label="Remove attachment"
+          >
+            <app-icon name="close"></app-icon>
+          </button>
+        </span>
+      }
+    </div>
+  }
+
+  <div class="chat-composer-row">
+    @if (showAttachments()) {
+      <label
+        class="composer-attach-btn"
+        [class.disabled]="isUploading()"
+        [title]="isUploading() ? 'Uploading...' : attachmentTitle()"
+        [attr.aria-label]="attachmentTitle()"
+      >
+        <app-icon name="upload_file" width="18px" height="18px"></app-icon>
+        <input
+          type="file"
+          [accept]="attachmentAccept()"
+          multiple
+          [disabled]="isUploading()"
+          (change)="onFileInputChange($event)"
+        />
+      </label>
+    }
+
+    <div class="composer-editor-slot">
+      @for (k of [resetKey()]; track k) {
+        <app-markdown-editor
+          [initialValue]="initialValue()"
+          [enabledFeatures]="enabledFeatures()"
+          [bordered]="true"
+          [compactChat]="true"
+          [placeholder]="placeholder()"
+          (changed)="draftChange.emit($event)"
+        ></app-markdown-editor>
+      }
+    </div>
+
+    <button
+      type="button"
+      class="composer-send-btn"
+      [class]="sendButtonClass() + ' composer-send-btn'"
+      [disabled]="sendDisabled() || isUploading()"
+      [title]="sendLabel()"
+      [attr.aria-label]="sendLabel()"
+      (click)="sendSubmit.emit()"
+    >
+      <app-icon name="send" width="16px" height="16px"></app-icon>
+      <span class="send-btn-label">{{ sendLabel() }}</span>
+    </button>
+  </div>
+
+  <div class="composer-extra-options-slot">
+    <ng-content select="[composer-extra-options]"></ng-content>
+  </div>
+
+  <app-activity-bar [active]="isWorking()" [label]="workingLabel()"></app-activity-bar>
+</div>

@@ -1,63 +1,96 @@
 @let msg = message();
-
 <article
-  class="chat-msg"
-  [class.own-message]="isOwnMessage()"
-  [class.is-deleted]="msg.deleted"
+  class="chat-message"
+  [class.from-us]="isOwnMessage()"
+  [class.from-them]="!isOwnMessage()"
   [class.is-pending]="isPending()"
+  [class.is-deleted]="msg.deleted"
+  [class.is-highlighted]="highlighted()"
+  [attr.data-message-id]="msg.docId"
 >
-  <div
-    class="msg-avatar"
-    [class.role-manager]="msg.authorRole === SchoolChatAuthorRole.Manager"
-    [class.role-admin]="msg.authorRole === SchoolChatAuthorRole.Admin"
-    aria-hidden="true"
-  >
-    {{ authorInitials() }}
-  </div>
-
-  <div class="msg-main">
-    <header class="msg-header">
-      <span class="msg-author">{{ msg.authorName }}</span>
+  <header class="chat-msg-header">
+    <div class="chat-msg-author-group">
+      <strong class="chat-msg-author">{{ msg.authorName || 'Member' }}</strong>
       @if (roleBadgeLabel(); as badge) {
-        <span class="role-badge" [class.admin-badge]="msg.authorRole === SchoolChatAuthorRole.Admin">
+        <span
+          class="role-badge"
+          [class.admin-chip]="msg.authorRole === SchoolChatAuthorRole.Admin"
+          [class.tag-chip]="msg.authorRole === SchoolChatAuthorRole.Manager"
+        >
           {{ badge }}
         </span>
       }
-      <time class="msg-time" [attr.datetime]="msg.createdAt">{{ formattedTime() }}</time>
       @if (msg.editedAt && !msg.deleted) {
-        <span class="msg-edited" [title]="'Edited ' + (msg.editedAt | date:'short')">(edited)</span>
+        <span class="chat-msg-edited" [title]="'Edited ' + (msg.editedAt | date: 'short')">(edited)</span>
       }
-      @if (isPending()) {
-        <span class="msg-pending-tag">Sending…</span>
-      }
+    </div>
 
-      @if (!msg.deleted && !isPending() && !isEditing()) {
-        <div class="msg-actions">
-          <div class="reaction-picker-anchor">
+    <div class="chat-msg-meta-right">
+      <time class="chat-msg-time" [attr.datetime]="msg.createdAt" [title]="msg.createdAt | date: 'medium'">
+        {{ isPending() ? 'Sending...' : formattedTime() }}
+      </time>
+
+      @if (!isPending() && !msg.deleted && !isEditing()) {
+        <div class="chat-msg-actions">
+          @if (canReply()) {
+            <button
+              type="button"
+              class="msg-action-btn"
+              title="Reply to message"
+              aria-label="Reply to message"
+              (click)="onReplyClick()"
+            >
+              <app-icon name="reply" width="15px" height="15px"></app-icon>
+            </button>
+          }
+
+          <div class="emoji-picker-anchor">
             <button
               type="button"
               class="msg-action-btn"
               title="Add reaction"
               aria-label="Add reaction"
+              [attr.aria-expanded]="pickerOpen()"
               (click)="togglePicker()"
             >
-              <app-icon name="add_reaction" width="16px" height="16px" />
+              <app-icon name="add_reaction" width="15px" height="15px"></app-icon>
             </button>
 
             @if (pickerOpen()) {
               <div class="picker-backdrop" (click)="closePicker()"></div>
-              <div class="emoji-popover" role="menu" aria-label="Emoji reactions">
-                @for (emoji of quickEmojis; track emoji) {
+              <div class="emoji-picker-popover" role="dialog" aria-label="Choose emoji reaction">
+                <div class="emoji-grid">
+                  @for (emoji of quickEmojis; track emoji) {
+                    <button
+                      type="button"
+                      class="emoji-choice-btn"
+                      [class.selected]="myReactedEmojis().has(emoji)"
+                      [attr.aria-pressed]="myReactedEmojis().has(emoji)"
+                      (click)="onToggleEmoji(emoji)"
+                    >
+                      {{ emoji }}
+                    </button>
+                  }
+                </div>
+                <form class="custom-emoji-row" (submit)="submitCustomEmoji($event)">
+                  <input
+                    type="text"
+                    class="custom-emoji-input"
+                    maxlength="16"
+                    placeholder="Type any emoji…"
+                    aria-label="Custom Unicode emoji reaction"
+                    [value]="customEmoji()"
+                    (input)="customEmoji.set($any($event.target).value)"
+                  />
                   <button
-                    type="button"
-                    class="emoji-choice-btn"
-                    [class.selected]="myReactedEmojis().has(emoji)"
-                    (click)="onToggleEmoji(emoji)"
-                    [attr.aria-label]="'React with ' + emoji"
+                    type="submit"
+                    class="custom-emoji-add-btn"
+                    [disabled]="!customEmoji().trim()"
+                    title="Add custom reaction"
                   >
-                    {{ emoji }}
+                    Add
                   </button>
-                }
+                </form>
               </div>
             }
           </div>
@@ -70,143 +103,165 @@
               aria-label="Edit message"
               (click)="startEdit()"
             >
-              <app-icon name="edit" width="16px" height="16px" />
+              <app-icon name="edit" width="14px" height="14px"></app-icon>
             </button>
           }
 
           @if (canDelete()) {
             <button
               type="button"
-              class="msg-action-btn danger-action"
+              class="msg-action-btn danger"
               title="Delete message"
               aria-label="Delete message"
+              [disabled]="isDeleting()"
               (click)="requestDelete()"
             >
-              <app-icon name="delete" width="16px" height="16px" />
+              <app-icon name="delete" width="14px" height="14px"></app-icon>
             </button>
           }
         </div>
       }
-    </header>
+    </div>
+  </header>
 
-    @if (confirmingDelete()) {
-      <div class="delete-confirm-bar">
-        <span>Delete this message?</span>
-        <div class="delete-confirm-actions">
-          <button
-            type="button"
-            class="danger-button compact-btn"
-            [disabled]="isDeleting()"
-            (click)="confirmDelete()"
-          >
-            Delete
-          </button>
-          <button
-            type="button"
-            class="secondary-button compact-btn"
-            [disabled]="isDeleting()"
-            (click)="cancelDelete()"
-          >
-            Cancel
-          </button>
-        </div>
-      </div>
-    }
-
-    @if (msg.deleted) {
-      <p class="deleted-placeholder">
-        @if (msg.deletedByRole === SchoolChatAuthorRole.Manager || msg.deletedByRole === SchoolChatAuthorRole.Admin) {
-          Message removed by {{ msg.deletedByName || 'an instructor' }}
+  @if (msg.replyTo; as rep) {
+    <button
+      type="button"
+      class="reply-backlink"
+      title="Jump to referenced message"
+      (click)="onJumpToReply()"
+    >
+      <span class="reply-backlink-author">
+        <app-icon name="reply" width="13px" height="13px"></app-icon>
+        {{ rep.authorName }}
+      </span>
+      <span class="reply-backlink-text">
+        @if (rep.quotedText) {
+          “{{ rep.quotedText }}”
         } @else {
-          Message deleted
+          {{ rep.snippet }}
         }
-      </p>
-    } @else if (isEditing()) {
-      <div class="inline-edit-box">
-        @for (k of [editSessionKey()]; track k) {
-          <app-markdown-editor
-            [initialValue]="editDraft()"
-            [enabledFeatures]="editorFeatures"
-            [bordered]="true"
-            (changed)="editDraft.set($event)"
-          ></app-markdown-editor>
-        }
-        <div class="inline-edit-actions">
-          <button
-            type="button"
-            class="primary-button compact-btn"
-            [disabled]="!canSaveEdit()"
-            (click)="submitEdit()"
-          >
-            Save
-          </button>
-          <button
-            type="button"
-            class="secondary-button compact-btn"
-            [disabled]="isSavingEdit()"
-            (click)="cancelEdit()"
-          >
-            Cancel
-          </button>
-        </div>
-        <app-activity-bar [active]="isSavingEdit()" label="Saving changes…" />
+      </span>
+    </button>
+  }
+
+  @if (msg.deleted) {
+    <p class="chat-msg-deleted-text">
+      <em>Message deleted@if (msg.deletedByName) { by {{ msg.deletedByName }} }.</em>
+    </p>
+  } @else if (isEditing()) {
+    <div class="chat-edit-box">
+      @for (k of [editSessionKey()]; track k) {
+        <app-markdown-editor
+          [initialValue]="editDraft()"
+          [enabledFeatures]="editorFeatures"
+          [bordered]="true"
+          [compactChat]="true"
+          (changed)="editDraft.set($event)"
+        ></app-markdown-editor>
+      }
+      <div class="chat-edit-actions">
+        <button type="button" class="subtle-button" [disabled]="isSavingEdit()" (click)="cancelEdit()">
+          Cancel
+        </button>
+        <button
+          type="button"
+          class="primary-button"
+          [disabled]="!canSaveEdit()"
+          (click)="submitEdit()"
+        >
+          {{ isSavingEdit() ? 'Saving...' : 'Save' }}
+        </button>
       </div>
-    } @else {
-      @if (msg.bodyText) {
-        <div class="msg-body">
-          <app-markdown-viewer [markdown]="msg.bodyText" />
-        </div>
-      }
-
-      @if (msg.attachments.length > 0) {
-        <div class="msg-attachments">
-          @for (att of msg.attachments; track att.id) {
-            @if (getAttachmentUrl(att); as url) {
-              <button
-                type="button"
-                class="attachment-thumb-btn"
-                (click)="onImageClick(att)"
-                [title]="'View ' + att.fileName"
-              >
-                <img [src]="url" [alt]="att.fileName" loading="lazy" />
-              </button>
-            } @else {
-              <div class="attachment-loading-tile">
-                <app-icon name="image" width="20px" height="20px" />
-                <span>{{ att.fileName }}</span>
-              </div>
-            }
-          }
-        </div>
-      }
-
-      @if (reactionPills().length > 0) {
-        <div class="reactions-bar">
-          @for (pill of reactionPills(); track pill.emoji) {
-            <button
-              type="button"
-              class="reaction-pill"
-              [class.reacted]="pill.reactedByMe"
-              [title]="pill.tooltip"
-              (click)="onToggleEmoji(pill.emoji)"
-            >
-              <span class="reaction-emoji">{{ pill.emoji }}</span>
-              <span class="reaction-count">{{ pill.count }}</span>
-            </button>
-          }
-          @if (!isPending()) {
-            <button
-              type="button"
-              class="reaction-pill add-more-pill"
-              title="Add another reaction"
-              aria-label="Add another reaction"
-              (click)="togglePicker()"
-            >
-              <app-icon name="add_reaction" width="14px" height="14px" />
-            </button>
-          }
-        </div>
-      }
+      <app-activity-bar [active]="isSavingEdit()" label="Saving edit..."></app-activity-bar>
+    </div>
+  } @else {
+    @if (msg.bodyText) {
+      <div
+        class="chat-msg-body"
+        #messageBodyEl
+        (mouseup)="onBodySelectionChange()"
+        (touchend)="onBodySelectionChange()"
+        (keyup)="onBodySelectionChange()"
+      >
+        <app-markdown-viewer [markdown]="msg.bodyText"></app-markdown-viewer>
+      </div>
     }
-  </div>
+
+    @if (selectedQuote()) {
+      <div class="quote-selection-bar">
+        <button
+          type="button"
+          class="quote-selection-btn"
+          (mousedown)="$event.preventDefault()"
+          (click)="onQuoteSelectionClick()"
+        >
+          <app-icon name="format_quote" width="14px" height="14px"></app-icon>
+          <span>Quote &amp; Reply</span>
+        </button>
+      </div>
+    }
+
+    @if (msg.attachments.length > 0) {
+      <div class="chat-msg-attachments">
+        @for (att of msg.attachments; track att.id) {
+          @if (getAttachmentUrl(att); as url) {
+            <button
+              type="button"
+              class="chat-attachment-thumb"
+              [title]="'View ' + att.fileName"
+              (click)="onImageClick(att)"
+            >
+              <img [src]="url" [alt]="att.fileName" loading="lazy" />
+            </button>
+          } @else {
+            <span class="chat-attachment-loading">Loading {{ att.fileName }}...</span>
+          }
+        }
+      </div>
+    }
+  }
+
+  @if (confirmingDelete()) {
+    <div class="delete-confirm-bar" role="alertdialog" aria-label="Confirm delete message">
+      <span>Delete this message?</span>
+      <div class="delete-confirm-actions">
+        <button type="button" class="subtle-button" (click)="cancelDelete()">Cancel</button>
+        <button type="button" class="delete-button" (click)="confirmDelete()">Delete</button>
+      </div>
+    </div>
+  }
+
+  @if (!msg.deleted && reactionPills().length > 0) {
+    <div class="chat-reactions-bar" role="group" aria-label="Message reactions">
+      @for (pill of reactionPills(); track pill.emoji) {
+        <button
+          type="button"
+          class="reaction-pill"
+          [class.reacted-by-me]="pill.reactedByMe"
+          [attr.aria-pressed]="pill.reactedByMe"
+          [title]="pill.tooltip"
+          (click)="onToggleEmoji(pill.emoji)"
+        >
+          <span class="reaction-emoji">{{ pill.emoji }}</span>
+          <span class="reaction-count">{{ pill.count }}</span>
+        </button>
+      }
+      @if (!isPending()) {
+        <button
+          type="button"
+          class="reaction-pill reaction-add-pill"
+          title="Add another reaction"
+          aria-label="Add another reaction"
+          (click)="togglePicker()"
+        >
+          +
+        </button>
+      }
+    </div>
+  }
+
+  @if (isPending()) {
+    <app-activity-bar [active]="true" label="Sending message..."></app-activity-bar>
+  }
 </article>

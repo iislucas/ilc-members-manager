@@ -170,13 +170,16 @@ export function generateBackendNotificationDocId(
     }
   }
 
-  // 6b. School Chat notifications — one live notification per channel/DM per
-  // recipient, clearly labelled with school & channel name.
+  // 6b. School Chat notifications — one live notification per thread per
+  // recipient, clearly labelled with school, channel, and thread title.
   if (kind === NotificationKind.SchoolChatMessage) {
     const schoolDocId = data['schoolDocId'] as string | undefined;
     const channelId = data['channelId'] as string | undefined;
+    const threadId = data['threadId'] as string | undefined;
     if (schoolDocId && channelId) {
-      return `${schoolDocId}_${channelId}_school_chat`;
+      return threadId
+        ? `${schoolDocId}_${channelId}_${threadId}_school_chat`
+        : `${schoolDocId}_${channelId}_school_chat`;
     }
   }
 

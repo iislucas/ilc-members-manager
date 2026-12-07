@@ -100,7 +100,11 @@ export class NavigationTreeService {
       if (view !== Views.MySupportThread && view !== Views.AdminSupportThread) {
         this.loadedSupportTitle.set(null);
       }
-      if (view !== Views.SchoolChat && view !== Views.SchoolChatChannel) {
+      if (
+        view !== Views.SchoolChat &&
+        view !== Views.SchoolChatChannel &&
+        view !== Views.SchoolChatThread
+      ) {
         this.loadedChatTitle.set(null);
       }
       if (
@@ -334,7 +338,10 @@ export class NavigationTreeService {
       view === Views.Notifications ||
       view === Views.UserNotificationSettings ||
       view === Views.MySupport ||
-      view === Views.MySupportThread
+      view === Views.MySupportThread ||
+      view === Views.SchoolChat ||
+      view === Views.SchoolChatChannel ||
+      view === Views.SchoolChatThread
     ) {
       return 'me';
     }
@@ -584,6 +591,7 @@ export class NavigationTreeService {
         ];
       }
       case Views.SchoolChatChannel:
+      case Views.SchoolChatThread:
         return [this.node(Views.SchoolChat, 'School Chat')];
       case Views.SchoolCalendarCheckIn:
       case Views.InstructorCalendarCheckIn: {
@@ -1208,8 +1216,8 @@ export class NavigationTreeService {
       case Views.AdminSupportThread:
         return this.loadedSupportTitle() || 'Support Conversation';
       case Views.SchoolChat:
-        return this.loadedChatTitle() || 'School Chat';
       case Views.SchoolChatChannel:
+      case Views.SchoolChatThread:
         return this.loadedChatTitle() || 'School Chat';
       case Views.ClassCheckIn:
         return 'Class Check-In';

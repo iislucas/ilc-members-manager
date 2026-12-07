@@ -21,8 +21,9 @@ import { IconComponent } from '../../icons/icon.component';
 import { SpinnerComponent } from '../../spinner/spinner.component';
 import { ActivityBarComponent } from '../../activity-bar/activity-bar.component';
 import { MemberSelectorComponent } from '../../member-selector/member-selector';
-import { MarkdownEditor, MarkdownFeature } from '../../markdown-editor/markdown-editor';
+import { MarkdownFeature } from '../../markdown-editor/markdown-editor';
 import { MarkdownViewer } from '../../markdown-editor/markdown-viewer';
+import { ChatComposerComponent } from '../../chat-shared/chat-composer/chat-composer';
 import {
   SupportMessageCardComponent,
   SupportMessageEditSubmit,
@@ -70,8 +71,8 @@ export type SupportTimelineItem =
     SpinnerComponent,
     ActivityBarComponent,
     MemberSelectorComponent,
-    MarkdownEditor,
     MarkdownViewer,
+    ChatComposerComponent,
     SupportMessageCardComponent,
   ],
   templateUrl: './admin-support-thread.html',
@@ -444,6 +445,14 @@ export class AdminSupportThreadComponent {
     const inputEl = event.target as HTMLInputElement;
     const files = Array.from(inputEl.files || []);
     inputEl.value = '';
+    await this.uploadFiles(files);
+  }
+
+  async onFilesSelected(fileList: FileList): Promise<void> {
+    await this.uploadFiles(Array.from(fileList));
+  }
+
+  private async uploadFiles(files: File[]): Promise<void> {
     const t = this.thread();
     if (!t || files.length === 0) return;
 

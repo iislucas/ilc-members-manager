@@ -21,6 +21,7 @@ import { IconComponent } from '../../icons/icon.component';
 import { SpinnerComponent } from '../../spinner/spinner.component';
 import { ActivityBarComponent } from '../../activity-bar/activity-bar.component';
 import { MarkdownEditor, MarkdownFeature } from '../../markdown-editor/markdown-editor';
+import { ChatComposerComponent } from '../../chat-shared/chat-composer/chat-composer';
 import { PasswordSetupComponent } from '../../inline-auth/password-setup.component';
 import {
   SupportMessageCardComponent,
@@ -59,12 +60,16 @@ export type MemberSupportTab = 'new' | 'past';
     SpinnerComponent,
     ActivityBarComponent,
     MarkdownEditor,
+    ChatComposerComponent,
     PasswordSetupComponent,
     SupportMessageCardComponent,
   ],
   templateUrl: './member-support.html',
   styleUrl: './member-support.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: {
+    '[class.is-thread-view]': '!!threadId()',
+  },
 })
 export class MemberSupportComponent {
   private supportService = inject(SupportService);
@@ -440,6 +445,14 @@ export class MemberSupportComponent {
     const inputEl = event.target as HTMLInputElement;
     const files = Array.from(inputEl.files || []);
     inputEl.value = '';
+    await this.uploadReplyFiles(files);
+  }
+
+  async onReplyFilesSelected(fileList: FileList): Promise<void> {
+    await this.uploadReplyFiles(Array.from(fileList));
+  }
+
+  private async uploadReplyFiles(files: File[]): Promise<void> {
     const id = this.activeThread()?.docId;
     if (!id || files.length === 0) return;
 

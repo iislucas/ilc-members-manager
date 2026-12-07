@@ -1,11 +1,15 @@
 /* school-chat.service.ts
  *
- * Signal-first Angular service wrapping Firestore real-time listeners,
- * Firebase Storage image attachment uploads, and Callable Cloud Functions
- * for School Chat (shared channels + private student-to-managers DMs).
+ * Signal-first Angular service wrapping Firestore real-time listeners (with
+ * race-free IndexedDB caching of channels, threads, and the latest 1000 messages
+ * per thread via IncrementalSyncService), Firebase Storage image uploads, and
+ * Callable Cloud Functions for 3-level School Chat:
+ *   Level 1: Channel (`/schools/{schoolDocId}/chat_channels/{channelId}`)
+ *   Level 2: Thread  (`.../chat_channels/{channelId}/threads/{threadId}`)
+ *   Level 3: Message (`.../threads/{threadId}/messages/{messageId}`)
  */
 
-import { computed, inject, Injectable } from '@angular/core';
+import { computed, inject, Injectable, Injector } from '@angular/core';
 import {
   collection,
   doc,
@@ -23,11 +27,17 @@ import { getDownloadURL, getStorage, ref, uploadBytes } from 'firebase/storage';
 import { FirebaseStateService } from '../firebase-state.service';
 import { DataManagerService } from '../data-manager.service';
 import { NotificationService } from '../notification.service';
+import {
+  CHAT_MESSAGE_CACHE_LIMIT,
+  IncrementalSyncService,
+} from '../incremental-sync.service';
 import { FirestoreCollection, FirestoreSubcollection } from '../../../functions/src/data-model/collections';
 import { NotificationKind } from '../../../functions/src/data-model/notifications';
 import { School } from '../../../functions/src/data-model/schools';
 import { Member, firestoreDocToMember } from '../../../functions/src/data-model/members';
 import {
+  CreateSchoolChatThreadRequest,
+  CreateSchoolChatThreadResponse,
   DeleteSchoolChatMessageRequest,
   DeleteSchoolChatMessageResponse,
   EditSchoolChatMessageRequest,
@@ -43,6 +53,7 @@ import {
   SchoolChatChannelKind,
   SchoolChatMemberState,
   SchoolChatMessage,
+  SchoolChatThread,
   SendSchoolChatMessageRequest,
   SendSchoolChatMessageResponse,
   SetSchoolChatEnabledRequest,
@@ -51,10 +62,13 @@ import {
   ToggleSchoolChatReactionResponse,
   UpdateSchoolChatSubscriptionRequest,
   UpdateSchoolChatSubscriptionResponse,
+  UpdateSchoolChatThreadTitleRequest,
+  UpdateSchoolChatThreadTitleResponse,
   buildStudentDmChannelId,
   firestoreDocToSchoolChatChannel,
   firestoreDocToSchoolChatMemberState,
   firestoreDocToSchoolChatMessage,
+  firestoreDocToSchoolChatThread,
 } from '../../../functions/src/data-model/school-chat';
 
 export interface SchoolChatAccessEntry {
@@ -73,11 +87,21 @@ export class SchoolChatService {
   private firebaseState = inject(FirebaseStateService);
   private dataManager = inject(DataManagerService, { optional: true });
   private notificationService = inject(NotificationService, { optional: true });
+  private injector = inject(Injector);
 
   private db = this.firebaseState.app ? getFirestore(this.firebaseState.app) : null;
   private functions = this.firebaseState.app ? getFunctions(this.firebaseState.app) : null;
   private storage = this.firebaseState.app ? getStorage(this.firebaseState.app) : null;
   private urlCache = new Map<string, string>();
+
+  private get syncService(): IncrementalSyncService | null {
+    if (!this.firebaseState.app) return null;
+    try {
+      return this.injector.get(IncrementalSyncService, null);
+    } catch {
+      return null;
+    }
+  }
 
   /**
    * Opted-in schools that the signed-in user belongs to (as a student) or
@@ -147,8 +171,8 @@ export class SchoolChatService {
   }
 
   /**
-   * Real-time listener for a school's chat channels & DMs.
-   * - Managers & Admins listen to the full `chat_channels` collection (shared channels + all student DMs).
+   * Real-time listener for a school's chat channels & DMs (backed by IndexedDB cache).
+   * - Managers & Admins listen to the full `chat_channels` collection.
    * - Students listen to shared channels (`kind == 'channel'`) + their own deterministic DM doc(s).
    */
   watchSchoolChannels(
@@ -175,7 +199,6 @@ export class SchoolChatService {
           if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
           return a.name.localeCompare(b.name);
         }
-        // DMs sorted by most recent message first, then student name
         const aTime = a.lastMessageAt || '';
         const bTime = b.lastMessageAt || '';
         if (aTime !== bTime) return bTime.localeCompare(aTime);
@@ -183,7 +206,21 @@ export class SchoolChatService {
       });
     };
 
+    const cacheKey = isManagerOrAdmin
+      ? `chat_channels_${schoolDocId}_mgr`
+      : `chat_channels_${schoolDocId}_${myMemberDocIds.join('_') || 'student'}`;
+
     if (isManagerOrAdmin) {
+      if (this.syncService) {
+        return this.syncService.watchCachedRealtime<SchoolChatChannel>({
+          cacheKey,
+          firestoreQuery: query(channelsCol),
+          docConverter: firestoreDocToSchoolChatChannel,
+          transform: sortChannels,
+          onData: (channels) => onData(channels),
+          onError,
+        });
+      }
       return onSnapshot(
         channelsCol,
         (snap) => {
@@ -193,14 +230,35 @@ export class SchoolChatService {
       );
     }
 
-    // Student listener: shared channels + own deterministic DM doc(s)
+    // Student listener: shared channels + own deterministic DM doc(s), hydrated from IDB
     const sharedById = new Map<string, SchoolChatChannel>();
     const dmById = new Map<string, SchoolChatChannel>();
-    const emit = () => {
+    let disposed = false;
+    let hasAuthoritativeEmission = false;
+    let hydratedCount = 0;
+
+    if (this.syncService) {
+      void this.syncService.readValidCachedEntries<SchoolChatChannel>(cacheKey).then((cached) => {
+        if (disposed || hasAuthoritativeEmission || !cached) return;
+        hydratedCount = cached.length;
+        onData(sortChannels(cached));
+      });
+    }
+
+    const emit = (fromCache: boolean) => {
+      if (disposed) return;
       const merged = new Map<string, SchoolChatChannel>();
       for (const [k, v] of sharedById) merged.set(k, v);
       for (const [k, v] of dmById) merged.set(k, v);
-      onData(sortChannels(Array.from(merged.values())));
+      const list = sortChannels(Array.from(merged.values()));
+      if (fromCache && list.length === 0 && hydratedCount > 0) return;
+      if (!fromCache || list.length > 0) {
+        hasAuthoritativeEmission = true;
+      }
+      onData(list);
+      if (this.syncService && (!fromCache || list.length > 0)) {
+        void this.syncService.saveCachedBundle(cacheKey, list);
+      }
     };
 
     const unsubs: Unsubscribe[] = [];
@@ -213,7 +271,7 @@ export class SchoolChatService {
           for (const d of snap.docs) {
             sharedById.set(d.id, firestoreDocToSchoolChatChannel(d));
           }
-          emit();
+          emit(Boolean(snap.metadata?.fromCache));
         },
         (err) => onError?.(err),
       ),
@@ -232,7 +290,7 @@ export class SchoolChatService {
             } else {
               dmById.delete(dmId);
             }
-            emit();
+            emit(Boolean(snap.metadata?.fromCache));
           },
           () => {
             // Permission error on a non-existent DM doc before first creation is expected; ignore quietly
@@ -242,6 +300,7 @@ export class SchoolChatService {
     }
 
     return () => {
+      disposed = true;
       for (const u of unsubs) u();
     };
   }
@@ -274,13 +333,62 @@ export class SchoolChatService {
     );
   }
 
-  /** Real-time listener for messages in a channel (newest `maxCount`, returned oldest -> newest). */
-  watchChannelMessages(
+  /**
+   * Real-time listener for Level 2 threads/topics in a channel (newest activity first),
+   * synchronized into IndexedDB via `IncrementalSyncService.watchCachedRealtime`.
+   */
+  watchChannelThreads(
     schoolDocId: string,
     channelId: string,
+    onData: (threads: SchoolChatThread[]) => void,
+    onError?: (err: Error) => void,
+    maxCount = 200,
+  ): Unsubscribe {
+    const db = this.requireDb();
+    const threadsQuery = query(
+      collection(
+        db,
+        FirestoreCollection.Schools,
+        schoolDocId,
+        FirestoreSubcollection.ChatChannels,
+        channelId,
+        FirestoreSubcollection.Threads,
+      ),
+      orderBy('lastMessageAt', 'desc'),
+      limit(maxCount),
+    );
+    const cacheKey = `chat_threads_${schoolDocId}_${channelId}`;
+    if (this.syncService) {
+      return this.syncService.watchCachedRealtime<SchoolChatThread>({
+        cacheKey,
+        firestoreQuery: threadsQuery,
+        docConverter: firestoreDocToSchoolChatThread,
+        maxCachedEntries: maxCount,
+        keepTail: false,
+        onData: (threads) => onData(threads),
+        onError,
+      });
+    }
+    return onSnapshot(
+      threadsQuery,
+      (snap) => {
+        onData(snap.docs.map((d) => firestoreDocToSchoolChatThread(d)));
+      },
+      (err) => onError?.(err),
+    );
+  }
+
+  /**
+   * Real-time listener for Level 3 messages in a thread (up to the latest 1000 messages,
+   * returned oldest -> newest), synchronized into IndexedDB via `IncrementalSyncService`.
+   */
+  watchThreadMessages(
+    schoolDocId: string,
+    channelId: string,
+    threadId: string,
     onData: (messages: SchoolChatMessage[]) => void,
     onError?: (err: Error) => void,
-    maxCount = 150,
+    maxCount = CHAT_MESSAGE_CACHE_LIMIT,
   ): Unsubscribe {
     const db = this.requireDb();
     const msgsQuery = query(
@@ -290,11 +398,26 @@ export class SchoolChatService {
         schoolDocId,
         FirestoreSubcollection.ChatChannels,
         channelId,
+        FirestoreSubcollection.Threads,
+        threadId,
         FirestoreSubcollection.Messages,
       ),
       orderBy('createdAt', 'desc'),
       limit(maxCount),
     );
+    const cacheKey = `chat_messages_${schoolDocId}_${channelId}_${threadId}`;
+    if (this.syncService) {
+      return this.syncService.watchCachedRealtime<SchoolChatMessage>({
+        cacheKey,
+        firestoreQuery: msgsQuery,
+        docConverter: firestoreDocToSchoolChatMessage,
+        transform: (items) => [...items].reverse(),
+        maxCachedEntries: maxCount,
+        keepTail: true,
+        onData: (messages) => onData(messages),
+        onError,
+      });
+    }
     return onSnapshot(
       msgsQuery,
       (snap) => {
@@ -389,6 +512,28 @@ export class SchoolChatService {
       this.requireFunctions(),
       'ensureSchoolStudentDm',
     );
+    const res = await fn(req);
+    return res.data;
+  }
+
+  async createThread(
+    req: CreateSchoolChatThreadRequest,
+  ): Promise<CreateSchoolChatThreadResponse> {
+    const fn = httpsCallable<CreateSchoolChatThreadRequest, CreateSchoolChatThreadResponse>(
+      this.requireFunctions(),
+      'createSchoolChatThread',
+    );
+    const res = await fn(req);
+    return res.data;
+  }
+
+  async updateThreadTitle(
+    req: UpdateSchoolChatThreadTitleRequest,
+  ): Promise<UpdateSchoolChatThreadTitleResponse> {
+    const fn = httpsCallable<
+      UpdateSchoolChatThreadTitleRequest,
+      UpdateSchoolChatThreadTitleResponse
+    >(this.requireFunctions(), 'updateSchoolChatThreadTitle');
     const res = await fn(req);
     return res.data;
   }

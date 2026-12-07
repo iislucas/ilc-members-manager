@@ -1,23 +1,22 @@
 /* school-chat.ts
  *
  * Shared domain models, pure helpers, and Callable Cloud Function contracts for
- * School Chat (shared channels + private student-to-managers DMs).
+ * School Chat with a clean 3-level hierarchy:
  *
- * Firestore layout:
- *   - `/schools/{schoolDocId}`:
- *       `chatEnabled: boolean` — per-school opt-in toggle.
- *   - `/schools/{schoolDocId}/chat_channels/{channelId}`:
- *       Channel or private student-to-managers DM room (`kind`: 'channel' | 'student_dm').
- *   - `/schools/{schoolDocId}/chat_channels/{channelId}/messages/{messageId}`:
- *       Messages with Markdown text, image attachments, multi-emoji reactions,
- *       retrospective editing (`editedAt`), and soft-deletion (`deleted`).
- *   - `/schools/{schoolDocId}/chat_member_states/{memberDocId}`:
- *       Per-member channel notification subscriptions and read cursors.
+ *   Level 1 — Channel (`/schools/{schoolDocId}/chat_channels/{channelId}`):
+ *     Shared school channels (`#class-updates`, `#general`, custom channels)
+ *     or private 1-to-managers student DM spaces (`student_dm`).
  *
- * Designed so the same room/message primitives (`SchoolChatChannel`,
- * `SchoolChatMessage`, `SchoolChatAttachment`, `SchoolChatReactionUser`) can
- * later power direct 1:1 Instructor <-> Student chat rooms without rewriting
- * the UI or reaction/notification logic.
+ *   Level 2 — Thread / Topic (`.../chat_channels/{channelId}/threads/{threadId}`):
+ *     Started by a first message with an explicit or auto-derived topic title.
+ *
+ *   Level 3 — Message (`.../threads/{threadId}/messages/{messageId}`):
+ *     Markdown body, image attachments, multi-emoji reactions per person,
+ *     retrospective editing, soft-deletion, and optional `replyTo` reference
+ *     (including partial `quotedText`) linking back to an earlier message.
+ *
+ *   Member State (`/schools/{schoolDocId}/chat_member_states/{memberDocId}`):
+ *     Per-channel notification subscriptions and per-thread read cursors.
  */
 
 import { GenericFsDoc } from './base';
@@ -25,14 +24,14 @@ import { GenericFsDoc } from './base';
 export enum SchoolChatChannelKind {
   /** Shared channel visible to all students and managers of the school. */
   Channel = 'channel',
-  /** Private 1-to-managers conversation between one student and school instructors/managers. */
+  /** Private 1-to-managers conversation space between one student and school instructors/managers. */
   StudentDm = 'student_dm',
 }
 
 export enum SchoolChatPostingPolicy {
-  /** All students, school managers/instructors, and admins can post messages. */
+  /** All students, school managers/instructors, and admins can start threads & post messages. */
   Everyone = 'everyone',
-  /** Only school owner, managers, and HQ admins can post; students can read & react. */
+  /** Only school owner, managers, and HQ admins can start threads & post; students can read & react. */
   ManagersOnly = 'managers_only',
 }
 
@@ -56,6 +55,16 @@ export interface SchoolChatReactionUser {
   name: string;
 }
 
+/** Reference to an earlier message in the same thread, optionally quoting a specific excerpt. */
+export interface SchoolChatReplyRef {
+  messageId: string;
+  authorName: string;
+  /** Short fallback preview of the referenced message. */
+  snippet: string;
+  /** Optional exact substring quoted from the referenced message (highlighted on backlink click). */
+  quotedText?: string;
+}
+
 export interface SchoolChatChannel {
   docId: string;
   schoolDocId: string;
@@ -75,6 +84,9 @@ export interface SchoolChatChannel {
   studentMemberName?: string;
   studentMemberId?: string;
   // Summary metadata for sidebar preview & unread indicators
+  threadCount: number;
+  lastThreadId?: string;
+  lastThreadTitle?: string;
   lastMessageId?: string;
   lastMessageAt?: string; // ISO string
   lastMessagePreview?: string;
@@ -86,10 +98,32 @@ export interface SchoolChatChannel {
   lastUpdated?: unknown;
 }
 
+export interface SchoolChatThread {
+  docId: string;
+  schoolDocId: string;
+  channelId: string;
+  /** Topic title (provided by starter or auto-derived from the opening message). */
+  title: string;
+  starterMemberDocId: string;
+  starterName: string;
+  starterRole: SchoolChatAuthorRole;
+  firstMessagePreview: string;
+  lastMessageId?: string;
+  lastMessageAt: string; // ISO string
+  lastMessagePreview: string;
+  lastMessageAuthorName: string;
+  lastMessageAuthorMemberDocId: string;
+  messageCount: number;
+  archived: boolean;
+  createdAt: string; // ISO string
+  lastUpdated?: unknown;
+}
+
 export interface SchoolChatMessage {
   docId: string;
   schoolDocId: string;
   channelId: string;
+  threadId: string;
   /** Optional client-generated UUID for optimistic reconciliation & idempotency. */
   clientMessageId?: string;
   authorMemberDocId: string;
@@ -98,6 +132,8 @@ export interface SchoolChatMessage {
   /** Markdown message text. Cleared when `deleted` is true. */
   bodyText: string;
   attachments: SchoolChatAttachment[];
+  /** Optional reference/quote pointing back to an earlier message in this thread. */
+  replyTo?: SchoolChatReplyRef;
   /** Multi-emoji reactions per person: emoji -> ordered list of reactors. */
   reactions: Record<string, SchoolChatReactionUser[]>;
   createdAt: string; // ISO string
@@ -117,7 +153,9 @@ export interface SchoolChatMemberState {
   schoolDocId: string;
   /** Explicit per-channel notification subscription overrides (channelId -> boolean). */
   channelSubscriptions: Record<string, boolean>;
-  /** Per-channel last-read ISO timestamps (channelId -> ISO string). */
+  /** Per-thread last-read ISO timestamps (`${channelId}/${threadId}` -> ISO string). */
+  lastReadAtByThread: Record<string, string>;
+  /** Per-channel last-read ISO timestamps (fallback for quick channel-level unread indicator). */
   lastReadAtByChannel: Record<string, string>;
   updatedAt: string;
 }
@@ -185,14 +223,40 @@ export function slugifyChannelName(raw: string): string {
     .slice(0, 50);
 }
 
-/** Deterministic channel document ID for a student's private 1-to-managers DM room. */
+/** Deterministic channel document ID for a student's private 1-to-managers DM space. */
 export function buildStudentDmChannelId(studentMemberDocId: string): string {
   return `dm_${(studentMemberDocId || '').trim()}`;
 }
 
-/** Deterministic notification docId for a school chat channel/DM (one live notification per channel). */
-export function buildSchoolChatNotificationDocId(schoolDocId: string, channelId: string): string {
-  return `${schoolDocId}_${channelId}_school_chat`;
+/** Map key for `lastReadAtByThread` in `SchoolChatMemberState`. */
+export function buildThreadReadKey(channelId: string, threadId: string): string {
+  return `${channelId}/${threadId}`;
+}
+
+/** Deterministic notification docId for a school chat thread (one live notification per thread). */
+export function buildSchoolChatNotificationDocId(
+  schoolDocId: string,
+  channelId: string,
+  threadId?: string,
+): string {
+  return threadId
+    ? `${schoolDocId}_${channelId}_${threadId}_school_chat`
+    : `${schoolDocId}_${channelId}_school_chat`;
+}
+
+/** Auto-derives a concise topic title from the opening message when the author leaves title blank. */
+export function deriveThreadTitleFromBody(bodyText: string, attachmentCount = 0): string {
+  const firstLine = (bodyText || '')
+    .split(/\r?\n/)
+    .map((l) => makeChatPreview(l, 0, 80))
+    .find((l) => l.length > 0);
+  if (firstLine) {
+    return firstLine.length <= 72 ? firstLine : `${firstLine.slice(0, 71).trimEnd()}…`;
+  }
+  if (attachmentCount > 0) {
+    return attachmentCount === 1 ? 'Shared photo' : `Shared ${attachmentCount} photos`;
+  }
+  return 'New topic';
 }
 
 /** Evaluates whether a member is subscribed to notifications for a channel. */
@@ -207,11 +271,32 @@ export function isChannelSubscribed(
   return channel.defaultSubscribed !== false;
 }
 
-/** Evaluates whether a channel has unread messages for a given member. */
-export function isChannelUnread(
-  channel: Pick<SchoolChatChannel, 'docId' | 'lastMessageAt' | 'lastMessageAuthorMemberDocId'>,
+/** Evaluates whether a specific thread has unread messages for a given member. */
+export function isThreadUnread(
+  thread: Pick<SchoolChatThread, 'channelId' | 'docId' | 'lastMessageAt' | 'lastMessageAuthorMemberDocId'>,
   memberDocIds: readonly string[],
-  memberState?: Pick<SchoolChatMemberState, 'lastReadAtByChannel'> | null,
+  memberState?: Pick<SchoolChatMemberState, 'lastReadAtByThread' | 'lastReadAtByChannel'> | null,
+): boolean {
+  if (!thread.lastMessageAt) return false;
+  if (
+    thread.lastMessageAuthorMemberDocId &&
+    memberDocIds.includes(thread.lastMessageAuthorMemberDocId)
+  ) {
+    return false;
+  }
+  const threadKey = buildThreadReadKey(thread.channelId, thread.docId);
+  const lastReadAt =
+    memberState?.lastReadAtByThread?.[threadKey] ||
+    memberState?.lastReadAtByChannel?.[thread.channelId];
+  if (!lastReadAt) return true;
+  return thread.lastMessageAt > lastReadAt;
+}
+
+/** Evaluates whether a channel has unread activity for a given member. */
+export function isChannelUnread(
+  channel: Pick<SchoolChatChannel, 'docId' | 'lastThreadId' | 'lastMessageAt' | 'lastMessageAuthorMemberDocId'>,
+  memberDocIds: readonly string[],
+  memberState?: Pick<SchoolChatMemberState, 'lastReadAtByThread' | 'lastReadAtByChannel'> | null,
 ): boolean {
   if (!channel.lastMessageAt) return false;
   if (
@@ -220,12 +305,22 @@ export function isChannelUnread(
   ) {
     return false;
   }
-  const lastReadAt = memberState?.lastReadAtByChannel?.[channel.docId];
-  if (!lastReadAt) return true;
-  return channel.lastMessageAt > lastReadAt;
+  const threadKey = channel.lastThreadId
+    ? buildThreadReadKey(channel.docId, channel.lastThreadId)
+    : '';
+  const threadRead = threadKey ? memberState?.lastReadAtByThread?.[threadKey] : undefined;
+  const channelRead = memberState?.lastReadAtByChannel?.[channel.docId];
+  const latestRead =
+    threadRead && channelRead
+      ? threadRead > channelRead
+        ? threadRead
+        : channelRead
+      : threadRead || channelRead;
+  if (!latestRead) return true;
+  return channel.lastMessageAt > latestRead;
 }
 
-/** Produces a clean single-line preview snippet for sidebar and notification banners. */
+/** Produces a clean single-line preview snippet for sidebars, reply quotes, and notification banners. */
 export function makeChatPreview(bodyText: string, attachmentCount = 0, maxLen = 140): string {
   const cleaned = (bodyText || '')
     .replace(/!\[[^\]]*\]\([^)]*\)/g, '[image]')
@@ -259,28 +354,33 @@ export function formatSchoolChatPushTitle(params: {
   return `${school} · #${params.channelName}`;
 }
 
-/** Formats the in-app notification Markdown clearly identifying school, channel, author, and link. */
+/** Formats the in-app notification Markdown clearly identifying school, channel, topic, author, and deep link. */
 export function formatSchoolChatNotificationMarkdown(params: {
   schoolDocId: string;
   schoolName: string;
   channelId: string;
   channelName: string;
   channelKind: SchoolChatChannelKind;
+  threadId?: string;
+  threadTitle?: string;
   authorName: string;
   preview: string;
   unreadCount: number;
   isRecipientStudent?: boolean;
 }): string {
-  const href = `/chat/${encodeURIComponent(params.schoolDocId)}/${encodeURIComponent(params.channelId)}`;
+  const href = params.threadId
+    ? `/chat/${encodeURIComponent(params.schoolDocId)}/${encodeURIComponent(params.channelId)}/${encodeURIComponent(params.threadId)}`
+    : `/chat/${encodeURIComponent(params.schoolDocId)}/${encodeURIComponent(params.channelId)}`;
   const channelLabel =
     params.channelKind === SchoolChatChannelKind.StudentDm
       ? params.isRecipientStudent
         ? 'Message Instructors'
         : `Direct Message (${params.channelName})`
       : `#${params.channelName}`;
+  const topicPart = params.threadTitle ? ` · ${params.threadTitle}` : '';
   const extra = params.unreadCount > 1 ? ` (${params.unreadCount} new messages)` : '';
   const snippet = params.preview ? `: "${params.preview}"` : '';
-  return `**${params.schoolName} · ${channelLabel}**${extra} — **${params.authorName}**${snippet} ([Open ${channelLabel}](${href}))`;
+  return `**${params.schoolName} · ${channelLabel}${topicPart}**${extra} — **${params.authorName}**${snippet} ([Open ${channelLabel}](${href}))`;
 }
 
 /**
@@ -344,6 +444,9 @@ export function firestoreDocToSchoolChatChannel(doc: GenericFsDoc): SchoolChatCh
     studentMemberDocId: data.studentMemberDocId,
     studentMemberName: data.studentMemberName,
     studentMemberId: data.studentMemberId,
+    threadCount: typeof data.threadCount === 'number' ? data.threadCount : 0,
+    lastThreadId: data.lastThreadId,
+    lastThreadTitle: data.lastThreadTitle,
     lastMessageId: data.lastMessageId,
     lastMessageAt: data.lastMessageAt,
     lastMessagePreview: data.lastMessagePreview,
@@ -352,6 +455,35 @@ export function firestoreDocToSchoolChatChannel(doc: GenericFsDoc): SchoolChatCh
     messageCount: typeof data.messageCount === 'number' ? data.messageCount : 0,
     createdAt: data.createdAt || '',
     createdByMemberDocId: data.createdByMemberDocId,
+    lastUpdated: data.lastUpdated,
+  };
+}
+
+export function firestoreDocToSchoolChatThread(doc: GenericFsDoc): SchoolChatThread {
+  const data = (doc.data() || {}) as Partial<SchoolChatThread>;
+  return {
+    docId: doc.id,
+    schoolDocId: data.schoolDocId || '',
+    channelId: data.channelId || '',
+    title: data.title || 'Untitled topic',
+    starterMemberDocId: data.starterMemberDocId || '',
+    starterName: data.starterName || '',
+    starterRole:
+      data.starterRole === SchoolChatAuthorRole.Admin
+        ? SchoolChatAuthorRole.Admin
+        : data.starterRole === SchoolChatAuthorRole.Manager
+          ? SchoolChatAuthorRole.Manager
+          : SchoolChatAuthorRole.Student,
+    firstMessagePreview: data.firstMessagePreview || '',
+    lastMessageId: data.lastMessageId,
+    lastMessageAt: data.lastMessageAt || data.createdAt || '',
+    lastMessagePreview: data.lastMessagePreview || '',
+    lastMessageAuthorName: data.lastMessageAuthorName || data.starterName || '',
+    lastMessageAuthorMemberDocId:
+      data.lastMessageAuthorMemberDocId || data.starterMemberDocId || '',
+    messageCount: typeof data.messageCount === 'number' ? data.messageCount : 0,
+    archived: data.archived === true,
+    createdAt: data.createdAt || '',
     lastUpdated: data.lastUpdated,
   };
 }
@@ -367,10 +499,22 @@ export function firestoreDocToSchoolChatMessage(doc: GenericFsDoc): SchoolChatMe
         .map((u) => ({ memberDocId: u.memberDocId, name: u.name || '' }));
     }
   }
+  const rawReply = data.replyTo;
+  const replyTo: SchoolChatReplyRef | undefined =
+    !data.deleted && rawReply && typeof rawReply.messageId === 'string' && rawReply.messageId.trim()
+      ? {
+          messageId: rawReply.messageId.trim(),
+          authorName: rawReply.authorName || '',
+          snippet: rawReply.snippet || '',
+          ...(rawReply.quotedText ? { quotedText: rawReply.quotedText } : {}),
+        }
+      : undefined;
+
   return {
     docId: doc.id,
     schoolDocId: data.schoolDocId || '',
     channelId: data.channelId || '',
+    threadId: data.threadId || '',
     clientMessageId: data.clientMessageId,
     authorMemberDocId: data.authorMemberDocId || '',
     authorName: data.authorName || '',
@@ -382,6 +526,7 @@ export function firestoreDocToSchoolChatMessage(doc: GenericFsDoc): SchoolChatMe
           : SchoolChatAuthorRole.Student,
     bodyText: data.deleted ? '' : data.bodyText || '',
     attachments: data.deleted ? [] : Array.isArray(data.attachments) ? data.attachments : [],
+    ...(replyTo ? { replyTo } : {}),
     reactions,
     createdAt: data.createdAt || '',
     editedAt: data.editedAt,
@@ -402,6 +547,10 @@ export function firestoreDocToSchoolChatMemberState(doc: GenericFsDoc): SchoolCh
     channelSubscriptions:
       data.channelSubscriptions && typeof data.channelSubscriptions === 'object'
         ? { ...data.channelSubscriptions }
+        : {},
+    lastReadAtByThread:
+      data.lastReadAtByThread && typeof data.lastReadAtByThread === 'object'
+        ? { ...data.lastReadAtByThread }
         : {},
     lastReadAtByChannel:
       data.lastReadAtByChannel && typeof data.lastReadAtByChannel === 'object'
@@ -454,13 +603,49 @@ export interface EnsureSchoolStudentDmResponse {
   channel: SchoolChatChannel;
 }
 
-export interface SendSchoolChatMessageRequest {
+export interface CreateSchoolChatThreadRequest {
   schoolDocId: string;
   channelId: string;
+  /** Optional topic title; auto-derived from bodyText if blank. */
+  title?: string;
   bodyText: string;
   attachments?: SchoolChatAttachment[];
   clientMessageId?: string;
-  /** Optional explicit memberDocId for multi-profile accounts. */
+  memberDocId?: string;
+}
+
+export interface CreateSchoolChatThreadResponse {
+  success: boolean;
+  thread: SchoolChatThread;
+  messageId: string;
+  notifiedCount: number;
+}
+
+export interface UpdateSchoolChatThreadTitleRequest {
+  schoolDocId: string;
+  channelId: string;
+  threadId: string;
+  title: string;
+}
+
+export interface UpdateSchoolChatThreadTitleResponse {
+  success: boolean;
+  threadId: string;
+  title: string;
+}
+
+export interface SendSchoolChatMessageRequest {
+  schoolDocId: string;
+  channelId: string;
+  threadId: string;
+  bodyText: string;
+  attachments?: SchoolChatAttachment[];
+  /** Optional reference to an earlier message in this thread (with optional partial quote). */
+  replyTo?: {
+    messageId: string;
+    quotedText?: string;
+  };
+  clientMessageId?: string;
   memberDocId?: string;
 }
 
@@ -474,6 +659,7 @@ export interface SendSchoolChatMessageResponse {
 export interface EditSchoolChatMessageRequest {
   schoolDocId: string;
   channelId: string;
+  threadId: string;
   messageId: string;
   bodyText: string;
 }
@@ -487,6 +673,7 @@ export interface EditSchoolChatMessageResponse {
 export interface DeleteSchoolChatMessageRequest {
   schoolDocId: string;
   channelId: string;
+  threadId: string;
   messageId: string;
 }
 
@@ -499,6 +686,7 @@ export interface DeleteSchoolChatMessageResponse {
 export interface ToggleSchoolChatReactionRequest {
   schoolDocId: string;
   channelId: string;
+  threadId: string;
   messageId: string;
   emoji: string;
   memberDocId?: string;
@@ -528,11 +716,13 @@ export interface UpdateSchoolChatSubscriptionResponse {
 export interface MarkSchoolChatReadRequest {
   schoolDocId: string;
   channelId: string;
+  threadId: string;
   memberDocId?: string;
 }
 
 export interface MarkSchoolChatReadResponse {
   success: boolean;
   channelId: string;
+  threadId: string;
   lastReadAt: string;
 }

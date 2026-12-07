@@ -37,6 +37,24 @@ main {
   }
 }
 
+.app-container.chat-viewport-mode {
+  height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
+
+  main {
+    flex: 1 1 0;
+    min-height: 0;
+    overflow: hidden;
+    padding: 0 1em;
+    gap: 0;
+
+    @media (max-width: 768px), (orientation: landscape) and (max-height: 500px) {
+      padding: 0;
+    }
+  }
+}
+
 .login-page-top-section {
   display: flex;
   flex-direction: row;

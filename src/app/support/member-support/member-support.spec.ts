@@ -344,7 +344,7 @@ describe('MemberSupportComponent', () => {
 
     const el = fixture.nativeElement as HTMLElement;
     expect(el.textContent).toContain('Loading messages...');
-    expect(el.querySelector('.composer-label')?.textContent?.trim()).toBe('Add another remark');
+    expect(el.querySelector('app-chat-composer')).toBeTruthy();
     expect(el.querySelector('.thread-subject-title')?.textContent?.trim()).toBe('Thread under load');
     expect(el.textContent).toContain('Support team title: Internal VOD Case #9');
 

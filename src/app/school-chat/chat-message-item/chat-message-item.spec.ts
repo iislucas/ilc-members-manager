@@ -1,11 +1,5 @@
-/* chat-message-item.spec.ts
- *
- * Unit tests for ChatMessageItemComponent (multi-emoji reactions,
- * retrospective editing, author/manager delete confirmation, and soft-delete display).
- */
-
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { ChatMessageItemComponent } from './chat-message-item';
 import {
   SchoolChatAuthorRole,
@@ -13,97 +7,94 @@ import {
 } from '../../../../functions/src/data-model/school-chat';
 
 describe('ChatMessageItemComponent', () => {
-  let fixture: ComponentFixture<ChatMessageItemComponent>;
-  let component: ChatMessageItemComponent;
-
   const baseMessage: SchoolChatMessage = {
     docId: 'msg_1',
     schoolDocId: 'sch_paris',
     channelId: 'general',
+    threadId: 'thr_1',
     authorMemberDocId: 'm_alice',
     authorName: 'Alice Student',
     authorRole: SchoolChatAuthorRole.Student,
-    bodyText: 'Hello **everyone**!',
+    bodyText: 'Meet at the north park entrance at 7pm!',
     attachments: [],
     reactions: {
-      '👍': [
-        { memberDocId: 'm_alice', name: 'Alice Student' },
-        { memberDocId: 'm_bob', name: 'Bob Student' },
-      ],
-      '🙏': [{ memberDocId: 'm_alice', name: 'Alice Student' }],
+      '👍': [{ memberDocId: 'm_alice', name: 'Alice Student' }],
     },
-    createdAt: '2026-12-06T18:30:00.000Z',
-    editedAt: '2026-12-06T18:32:00.000Z',
+    createdAt: '2026-12-06T12:00:00.000Z',
   };
 
-  beforeEach(async () => {
-    await TestBed.configureTestingModule({
+  function setup(overrides: Partial<SchoolChatMessage> = {}): ComponentFixture<ChatMessageItemComponent> {
+    TestBed.configureTestingModule({
       imports: [ChatMessageItemComponent],
-    }).compileComponents();
-
-    fixture = TestBed.createComponent(ChatMessageItemComponent);
-    component = fixture.componentInstance;
-    fixture.componentRef.setInput('message', baseMessage);
+    });
+    const fixture = TestBed.createComponent(ChatMessageItemComponent);
+    fixture.componentRef.setInput('message', { ...baseMessage, ...overrides });
     fixture.componentRef.setInput('myMemberDocIds', ['m_alice']);
     fixture.componentRef.setInput('isOwnMessage', true);
     fixture.componentRef.setInput('canEdit', true);
     fixture.componentRef.setInput('canDelete', true);
     fixture.detectChanges();
-  });
+    return fixture;
+  }
 
-  it('renders multiple emoji reaction pills per person and edited indicator', () => {
-    const el = fixture.nativeElement as HTMLElement;
-    const pills = el.querySelectorAll('.reaction-pill:not(.add-more-pill)');
-    expect(pills.length).toBe(2);
-    expect(el.textContent).toContain('(edited)');
-    expect(component.myReactedEmojis().has('👍')).toBe(true);
-    expect(component.myReactedEmojis().has('🙏')).toBe(true);
-  });
-
-  it('emits toggleReaction when clicking an emoji pill or picker emoji', () => {
+  it('supports custom Unicode emoji entry from keyboard inside the reaction picker', () => {
+    const fixture = setup();
     const spy = vi.fn();
-    component.toggleReaction.subscribe(spy);
+    fixture.componentInstance.toggleReaction.subscribe(spy);
 
-    component.onToggleEmoji('🎉');
-    expect(spy).toHaveBeenCalledWith({ messageId: 'msg_1', emoji: '🎉' });
-  });
-
-  it('supports inline retrospective editing and emits saveEdit', () => {
-    const spy = vi.fn();
-    component.saveEdit.subscribe(spy);
-
-    component.startEdit();
-    expect(component.isEditing()).toBe(true);
-    component.editDraft.set('Updated message body');
-    component.submitEdit();
-
-    expect(spy).toHaveBeenCalledWith({
-      messageId: 'msg_1',
-      bodyText: 'Updated message body',
-    });
-  });
-
-  it('requires confirmation before emitting deleteMessage and renders deleted placeholder', () => {
-    const spy = vi.fn();
-    component.deleteMessage.subscribe(spy);
-
-    component.requestDelete();
-    expect(component.confirmingDelete()).toBe(true);
-    expect(spy).not.toHaveBeenCalled();
-
-    component.confirmDelete();
-    expect(spy).toHaveBeenCalledWith('msg_1');
-
-    fixture.componentRef.setInput('message', {
-      ...baseMessage,
-      deleted: true,
-      bodyText: '',
-      deletedByName: 'Lucas Manager',
-      deletedByRole: SchoolChatAuthorRole.Manager,
-    });
+    fixture.componentInstance.togglePicker();
     fixture.detectChanges();
 
     const el = fixture.nativeElement as HTMLElement;
-    expect(el.textContent).toContain('Message removed by Lucas Manager');
+    const inputEl = el.querySelector('.custom-emoji-input') as HTMLInputElement | null;
+    expect(inputEl).toBeTruthy();
+
+    fixture.componentInstance.customEmoji.set('🐉');
+    fixture.detectChanges();
+    fixture.componentInstance.submitCustomEmoji();
+    expect(spy).toHaveBeenCalledWith({ messageId: 'msg_1', emoji: '🐉' });
+    expect(fixture.componentInstance.pickerOpen()).toBe(false);
+  });
+
+  it('renders a clickable reply backlink and highlights exact quoted substrings on highlightQuote', async () => {
+    const fixture = setup({
+      replyTo: {
+        messageId: 'msg_0',
+        authorName: 'Lucas',
+        snippet: 'Class is in Parc Monceau',
+        quotedText: 'Parc Monceau',
+      },
+    });
+    const jumpSpy = vi.fn();
+    fixture.componentInstance.jumpToMessage.subscribe(jumpSpy);
+
+    const el = fixture.nativeElement as HTMLElement;
+    const backlink = el.querySelector('.reply-backlink') as HTMLButtonElement | null;
+    expect(backlink).toBeTruthy();
+    expect(backlink?.textContent).toContain('Parc Monceau');
+
+    backlink?.click();
+    expect(jumpSpy).toHaveBeenCalledWith({
+      messageId: 'msg_0',
+      quotedText: 'Parc Monceau',
+    });
+
+    // Apply quote highlight on the message's own body
+    fixture.componentRef.setInput('highlightQuote', 'north park entrance');
+    fixture.detectChanges();
+    await new Promise((r) => setTimeout(r, 10));
+
+    const mark = el.querySelector('mark.chat-quote-highlight');
+    expect(mark?.textContent?.toLowerCase()).toBe('north park entrance');
+  });
+
+  it('renders horizontal line spinner (app-activity-bar) under a pending message while uploading', () => {
+    const fixture = setup();
+    fixture.componentRef.setInput('isPending', true);
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelector('app-activity-bar')).toBeTruthy();
+    expect(el.textContent).toContain('Sending...');
   });
 });

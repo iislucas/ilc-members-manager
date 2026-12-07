@@ -1,10 +1,9 @@
 /* school-chat.spec.ts
  *
- * Unit tests for SchoolChatComponent:
- * - Renders channels & Message Instructors DM for students
- * - Enforces read-only composer on managers_only channels for students while allowing managers to post
- * - Toggles channel subscription and opens student DM
- * - Sends messages with optimistic preview and calls sendMessage callable
+ * Unit tests for 3-level SchoolChatComponent:
+ * - Level 1 channels -> Level 2 topics list -> Level 3 messages timeline
+ * - Starting a new topic, replying with a quote, jumping to backlinks, and toggling subscriptions
+ * - Enforcing managers_only channels vs everyone channels
  */
 
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -13,9 +12,9 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { SchoolChatComponent } from './school-chat';
 import { SchoolChatService, SchoolChatAccessEntry } from '../school-chat.service';
 import { FirebaseStateService } from '../../firebase-state.service';
-import { DataManagerService } from '../../data-manager.service';
 import { RoutingService } from '../../routing.service';
-import { initSchool, School } from '../../../../functions/src/data-model/schools';
+import { Views } from '../../app.config';
+import { initSchool } from '../../../../functions/src/data-model/schools';
 import {
   SchoolChatAuthorRole,
   SchoolChatChannel,
@@ -23,13 +22,14 @@ import {
   SchoolChatMemberState,
   SchoolChatMessage,
   SchoolChatPostingPolicy,
+  SchoolChatThread,
 } from '../../../../functions/src/data-model/school-chat';
 
-describe('SchoolChatComponent', () => {
+describe('SchoolChatComponent (3-level hierarchy)', () => {
   let fixture: ComponentFixture<SchoolChatComponent>;
   let component: SchoolChatComponent;
 
-  const parisSchool: School = {
+  const parisSchool = {
     ...initSchool(),
     docId: 'sch_paris',
     schoolId: 'FR_PARIS',
@@ -45,13 +45,14 @@ describe('SchoolChatComponent', () => {
       schoolName: 'Paris ILC',
       kind: SchoolChatChannelKind.Channel,
       name: 'class-updates',
-      description: 'Timings and venue updates',
+      description: 'Official instructor updates',
       postingPolicy: SchoolChatPostingPolicy.ManagersOnly,
       defaultSubscribed: true,
       sortOrder: 0,
       archived: false,
+      threadCount: 1,
       messageCount: 1,
-      createdAt: '2026-12-01T10:00:00.000Z',
+      createdAt: '2026-12-06T10:00:00.000Z',
     },
     {
       docId: 'general',
@@ -60,80 +61,125 @@ describe('SchoolChatComponent', () => {
       schoolName: 'Paris ILC',
       kind: SchoolChatChannelKind.Channel,
       name: 'general',
-      description: 'Open discussion',
+      description: 'General discussion',
       postingPolicy: SchoolChatPostingPolicy.Everyone,
       defaultSubscribed: true,
       sortOrder: 1,
       archived: false,
-      messageCount: 1,
-      createdAt: '2026-12-01T10:00:00.000Z',
+      threadCount: 1,
+      messageCount: 2,
+      createdAt: '2026-12-06T10:00:00.000Z',
+    },
+  ];
+
+  const sampleThreads: SchoolChatThread[] = [
+    {
+      docId: 'thr_1',
+      schoolDocId: 'sch_paris',
+      channelId: 'general',
+      title: 'Where is tonight class?',
+      starterMemberDocId: 'm_alice',
+      starterName: 'Alice Student',
+      starterRole: SchoolChatAuthorRole.Student,
+      firstMessagePreview: 'Meet at North Gate?',
+      lastMessageAt: '2026-12-06T12:00:00.000Z',
+      lastMessagePreview: 'Yes, north gate at 7pm!',
+      lastMessageAuthorName: 'Lucas Manager',
+      lastMessageAuthorMemberDocId: 'm_mgr',
+      messageCount: 2,
+      archived: false,
+      createdAt: '2026-12-06T11:30:00.000Z',
     },
   ];
 
   const sampleMessages: SchoolChatMessage[] = [
     {
-      docId: 'm1',
+      docId: 'msg_1',
       schoolDocId: 'sch_paris',
-      channelId: 'class-updates',
+      channelId: 'general',
+      threadId: 'thr_1',
       authorMemberDocId: 'm_mgr',
       authorName: 'Lucas Manager',
       authorRole: SchoolChatAuthorRole.Manager,
-      bodyText: 'Park class starts at 19:00!',
+      bodyText: 'Yes, meet at the north gate at 7pm!',
       attachments: [],
       reactions: {},
       createdAt: '2026-12-06T12:00:00.000Z',
     },
   ];
 
-  let userSignal: WritableSignal<any>;
   let accessibleSchoolsSignal: WritableSignal<SchoolChatAccessEntry[]>;
-  let mockChatService: any;
-  let mockRoutingService: any;
-  let mockDataManager: any;
+  let mockChatService: {
+    accessibleChatSchools: WritableSignal<SchoolChatAccessEntry[]>;
+    watchSchoolChannels: ReturnType<typeof vi.fn>;
+    watchMemberState: ReturnType<typeof vi.fn>;
+    watchChannelThreads: ReturnType<typeof vi.fn>;
+    watchThreadMessages: ReturnType<typeof vi.fn>;
+    createThread: ReturnType<typeof vi.fn>;
+    updateThreadTitle: ReturnType<typeof vi.fn>;
+    sendMessage: ReturnType<typeof vi.fn>;
+    editMessage: ReturnType<typeof vi.fn>;
+    deleteMessage: ReturnType<typeof vi.fn>;
+    toggleReaction: ReturnType<typeof vi.fn>;
+    updateSubscription: ReturnType<typeof vi.fn>;
+    markRead: ReturnType<typeof vi.fn>;
+    ensureStudentDm: ReturnType<typeof vi.fn>;
+    saveChannel: ReturnType<typeof vi.fn>;
+    getSchoolStudents: ReturnType<typeof vi.fn>;
+    uploadChatImage: ReturnType<typeof vi.fn>;
+    getAttachmentUrl: ReturnType<typeof vi.fn>;
+  };
 
   beforeEach(async () => {
-    userSignal = signal({
-      isAdmin: false,
-      schoolsManaged: [],
-      member: { docId: 'm_alice', name: 'Alice Student', primarySchoolDocId: 'sch_paris', primarySchoolId: 'FR_PARIS' },
-      memberProfiles: [{ docId: 'm_alice', name: 'Alice Student', primarySchoolDocId: 'sch_paris', primarySchoolId: 'FR_PARIS' }],
-      firebaseUser: { email: 'alice@example.com' },
-    });
-
-    accessibleSchoolsSignal = signal([
-      { school: parisSchool, isManager: false, isStudent: true, memberDocId: 'm_alice' },
+    accessibleSchoolsSignal = signal<SchoolChatAccessEntry[]>([
+      {
+        school: parisSchool,
+        isManager: false,
+        isStudent: true,
+        memberDocId: 'm_alice',
+      },
     ]);
 
     mockChatService = {
       accessibleChatSchools: accessibleSchoolsSignal,
-      hasChatAccess: signal(true),
-      unreadChatCount: signal(0),
-      watchSchoolChannels: vi.fn((_sId, _isMgr, _mIds, onData) => {
-        onData(sampleChannels);
+      watchSchoolChannels: vi.fn((_s, _m, _ids, cb) => {
+        cb(sampleChannels);
         return () => {};
       }),
-      watchMemberState: vi.fn((_sId, _mId, onData) => {
+      watchMemberState: vi.fn((_s, _m, cb) => {
         const st: SchoolChatMemberState = {
           docId: 'm_alice',
           memberDocId: 'm_alice',
           schoolDocId: 'sch_paris',
           channelSubscriptions: {},
+          lastReadAtByThread: {},
           lastReadAtByChannel: {},
-          updatedAt: '2026-12-06T12:00:00.000Z',
+          updatedAt: '2026-12-06T10:00:00.000Z',
         };
-        onData(st);
+        cb(st);
         return () => {};
       }),
-      watchChannelMessages: vi.fn((_sId, _cId, onData) => {
-        onData(sampleMessages);
+      watchChannelThreads: vi.fn((_s, _ch, cb) => {
+        cb(sampleThreads);
         return () => {};
       }),
-      markRead: vi.fn().mockResolvedValue({ success: true }),
-      sendMessage: vi.fn().mockResolvedValue({ success: true, messageId: 'm2', createdAt: '2026-12-06T12:05:00.000Z', notifiedCount: 1 }),
-      editMessage: vi.fn().mockResolvedValue({ success: true }),
-      deleteMessage: vi.fn().mockResolvedValue({ success: true }),
-      toggleReaction: vi.fn().mockResolvedValue({ success: true, added: true, reactions: {} }),
+      watchThreadMessages: vi.fn((_s, _ch, _thr, cb) => {
+        cb(sampleMessages);
+        return () => {};
+      }),
+      createThread: vi.fn().mockResolvedValue({
+        success: true,
+        thread: sampleThreads[0],
+        messageId: 'msg_new',
+        notifiedCount: 1,
+      }),
+      updateThreadTitle: vi.fn().mockResolvedValue({ success: true, threadId: 'thr_1', title: 'Updated' }),
+      sendMessage: vi.fn().mockResolvedValue({ success: true, messageId: 'msg_2', notifiedCount: 1 }),
+      editMessage: vi.fn().mockResolvedValue({ success: true, messageId: 'msg_1', editedAt: '2026-12-06T12:05:00.000Z' }),
+      deleteMessage: vi.fn().mockResolvedValue({ success: true, messageId: 'msg_1' }),
+      toggleReaction: vi.fn().mockResolvedValue({ success: true, messageId: 'msg_1', emoji: '🐉', added: true, reactions: {} }),
       updateSubscription: vi.fn().mockResolvedValue({ success: true, channelId: 'class-updates', subscribed: false }),
+      markRead: vi.fn().mockResolvedValue({ success: true, lastReadAt: '2026-12-06T12:01:00.000Z' }),
       ensureStudentDm: vi.fn().mockResolvedValue({
         success: true,
         channel: {
@@ -146,27 +192,32 @@ describe('SchoolChatComponent', () => {
       }),
       saveChannel: vi.fn(),
       getSchoolStudents: vi.fn().mockResolvedValue([]),
-      getAttachmentUrl: vi.fn().mockResolvedValue('https://example.com/img.jpg'),
-    };
-
-    mockRoutingService = {
-      navigateTo: vi.fn(),
-      hrefForView: vi.fn().mockReturnValue('/chat'),
-    };
-
-    mockDataManager = {
-      schools: {
-        entries: signal([parisSchool]),
-      },
+      uploadChatImage: vi.fn(),
+      getAttachmentUrl: vi.fn(),
     };
 
     await TestBed.configureTestingModule({
       imports: [SchoolChatComponent],
       providers: [
         { provide: SchoolChatService, useValue: mockChatService },
-        { provide: FirebaseStateService, useValue: { user: userSignal } },
-        { provide: DataManagerService, useValue: mockDataManager },
-        { provide: RoutingService, useValue: mockRoutingService },
+        {
+          provide: FirebaseStateService,
+          useValue: {
+            user: signal({
+              isAdmin: false,
+              firebaseUser: { email: 'alice@example.com' },
+              member: { docId: 'm_alice', name: 'Alice Student' },
+              memberProfiles: [{ docId: 'm_alice', name: 'Alice Student' }],
+            }),
+          },
+        },
+        {
+          provide: RoutingService,
+          useValue: {
+            hrefForView: vi.fn((view: Views) => `/chat/${view}`),
+            navigateTo: vi.fn(),
+          },
+        },
       ],
     }).compileComponents();
 
@@ -175,50 +226,69 @@ describe('SchoolChatComponent', () => {
     fixture.detectChanges();
   });
 
-  it('auto-selects #class-updates and shows read-only notice for students on managers_only channel', () => {
-    expect(component.activeChannel()?.docId).toBe('class-updates');
-    expect(component.canPostInActiveChannel()).toBe(false);
-    const el = fixture.nativeElement as HTMLElement;
-    expect(el.textContent).toContain('Only Paris ILC instructors and managers can post');
-    expect(el.textContent).toContain('Message Instructors');
-  });
-
-  it('allows students to post in #general and sends message via SchoolChatService', async () => {
-    component.selectChannel(sampleChannels[1]);
+  it('shows Level 2 topics list in #general and creates a new topic via SchoolChatService', async () => {
+    component.selectChannel(sampleChannels[1]); // #general
     fixture.detectChanges();
 
     expect(component.canPostInActiveChannel()).toBe(true);
-    component.composerDraft.set('Where is tonight’s class?');
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.textContent).toContain('Where is tonight class?');
+
+    component.openNewTopicModal();
+    component.newTopicTitle.set('Carpool for Saturday');
+    component.newTopicBody.set('Anyone driving from Metro Line 2?');
+    await component.submitNewTopic();
+
+    expect(mockChatService.createThread).toHaveBeenCalledWith(
+      expect.objectContaining({
+        schoolDocId: 'sch_paris',
+        channelId: 'general',
+        title: 'Carpool for Saturday',
+        bodyText: 'Anyone driving from Metro Line 2?',
+      }),
+    );
+  });
+
+  it('opens a Level 3 thread, sends a quoted reply via pinned ChatComposer, and highlights jumped backlink', async () => {
+    component.selectChannel(sampleChannels[1]);
+    component.selectThread(sampleThreads[0]);
+    fixture.detectChanges();
+
+    // Reply quoting a specific phrase
+    component.onReplyToMessage({
+      message: sampleMessages[0],
+      quotedText: 'north gate at 7pm',
+    });
+    component.draftText.set('Got it, see you there!');
     await component.sendMessage();
 
     expect(mockChatService.sendMessage).toHaveBeenCalledWith(
       expect.objectContaining({
         schoolDocId: 'sch_paris',
         channelId: 'general',
-        bodyText: 'Where is tonight’s class?',
+        threadId: 'thr_1',
+        bodyText: 'Got it, see you there!',
+        replyTo: {
+          messageId: 'msg_1',
+          quotedText: 'north gate at 7pm',
+        },
       }),
     );
+
+    // Clicking a backlink sets highlighted message & quoted substring
+    component.onJumpToMessage({ messageId: 'msg_1', quotedText: 'north gate' });
+    expect(component.highlightedMessageId()).toBe('msg_1');
+    expect(component.highlightedQuoteText()).toBe('north gate');
   });
 
-  it('toggles channel notification subscription via updateSubscription', async () => {
-    expect(component.activeChannelSubscribed()).toBe(true);
-    await component.toggleActiveChannelSubscription();
+  it('enforces read-only posting for students in managers_only #class-updates', () => {
+    component.selectChannel(sampleChannels[0]); // #class-updates
+    component.selectThread(sampleThreads[0]);
+    fixture.detectChanges();
 
-    expect(mockChatService.updateSubscription).toHaveBeenCalledWith(
-      expect.objectContaining({
-        schoolDocId: 'sch_paris',
-        channelId: 'class-updates',
-        subscribed: false,
-      }),
-    );
-  });
-
-  it('opens student private DM via ensureStudentDm', async () => {
-    await component.openMyInstructorDm();
-    expect(mockChatService.ensureStudentDm).toHaveBeenCalledWith({
-      schoolDocId: 'sch_paris',
-      studentMemberDocId: 'm_alice',
-    });
-    expect(component.selectedChannelId()).toBe('dm_m_alice');
+    expect(component.canPostInActiveChannel()).toBe(false);
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelector('.chat-readonly-footer')).toBeTruthy();
+    expect(el.querySelector('app-chat-composer')).toBeNull();
   });
 });

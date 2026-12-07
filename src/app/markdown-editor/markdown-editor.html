@@ -1,4 +1,4 @@
-<div class="markdown-editor-container" [class.fullscreen]="isFullscreen()" [class.bordered]="bordered()" [class.auto-height]="autoHeight()" [class.show-break-marks]="showBreaks()" [class.raw-mode]="isRawMode()" #editorContainer>
+<div class="markdown-editor-container" [class.fullscreen]="isFullscreen()" [class.bordered]="bordered()" [class.auto-height]="autoHeight()" [class.compact-chat]="compactChat()" [class.show-break-marks]="showBreaks()" [class.raw-mode]="isRawMode()" #editorContainer>
   <!-- Floating/Sticky Editor Header with Toolbar and Controls -->
   <div class="editor-header-sticky" [class.toolbar-open]="menuOpen() && !isRawMode()" [class.raw-mode-header]="isRawMode()">
     <!-- Formatting Toolbar at the Top of the Editor -->
@@ -153,19 +153,22 @@
       @if (isRawMode()) {
         <span class="raw-mode-badge">Markdown</span>
       }
-      <button type="button"
-              (click)="toggleRawMode(); $event.stopPropagation()"
-              class="raw-toggle-btn"
-              [class.active]="isRawMode()"
-              [title]="isRawMode() ? 'Switch to Rich Text Editor' : 'Switch to Raw Markdown'">
-        {{ isRawMode() ? 'Rich' : 'Raw' }}
-      </button>
+      @if (!compactChat() || menuOpen() || isRawMode()) {
+        <button type="button"
+                (click)="toggleRawMode(); $event.stopPropagation()"
+                class="raw-toggle-btn"
+                [class.active]="isRawMode()"
+                [title]="isRawMode() ? 'Switch to Rich Text Editor' : 'Switch to Raw Markdown'">
+          {{ isRawMode() ? 'Rich' : 'Raw' }}
+        </button>
+      }
       @if (!isRawMode()) {
         <button type="button" 
                 (click)="toggleMenu(); $event.stopPropagation()" 
                 class="icon-only-button format-btn" 
                 [class.active]="menuOpen()" 
-                title="Formatting Options">
+                [attr.aria-expanded]="menuOpen()"
+                [title]="menuOpen() ? 'Hide formatting options' : 'Show formatting options'">
           <app-icon name="format" width="1em" height="1em"></app-icon>
         </button>
       }
@@ -187,13 +190,16 @@
         class="raw-markdown-textarea"
         [value]="rawContent()"
         (input)="onRawInput($any($event.target).value)"
-        placeholder="Type raw Markdown here..."
+        [placeholder]="placeholder() || 'Type raw Markdown here...'"
         spellcheck="false"
       ></textarea>
     </div>
   }
 
   <div class="editor-content-wrapper" #contentWrapper [style.display]="isRawMode() ? 'none' : 'flex'">
+    @if (placeholder() && isEmpty() && !isRawMode()) {
+      <div class="editor-placeholder" aria-hidden="true">{{ placeholder() }}</div>
+    }
     <div class="editor-content" #editorRef [style.padding]="resolvedTextPadding()"></div>
   </div>
 
