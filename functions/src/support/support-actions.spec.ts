@@ -4,6 +4,7 @@ import {
   addSupportInternalNoteCore,
   claimSupportThreadCore,
   createSupportThreadCore,
+  deleteSupportAttachmentCore,
   editSupportMessageCore,
   handoffSupportThreadCore,
   linkSupportThreadMemberCore,
@@ -959,5 +960,115 @@ describe('support-actions', () => {
     const replyMsg = mem.getDoc(`support_threads/${created.threadId}/messages/${reply.messageId}`);
     const replyAtts = replyMsg?.attachments as Array<{ id: string }>;
     expect(replyAtts.map((a) => a.id)).toEqual(['ok_thread']);
+  });
+
+  it('persists deterministic Message-IDs across admin replies, escapes email HTML, and forwards attachments to /mail', async () => {
+    const created = await createSupportThreadCore(db, memberNik, {
+      subject: 'Offering Hands <video> access',
+      bodyText: 'Need help with my purchase.',
+    });
+
+    const firstReply = await replyToSupportThreadCore(db, adminLucas, {
+      threadId: created.threadId,
+      bodyText: 'Hi <me@nik-orlov.com>, price \\$49.99 is fixed & **ready**! <script>alert(1)</script>',
+      asRole: 'admin',
+      sendEmail: true,
+      attachments: [
+        {
+          id: 'att_pdf_1',
+          fileName: 'guide.pdf',
+          contentType: 'application/pdf',
+          sizeBytes: 2048,
+          storagePath: `support/${created.threadId}/attachments/att_pdf_1_guide.pdf`,
+        },
+      ],
+    });
+
+    const threadAfterFirst = mem.getDoc(`support_threads/${created.threadId}`);
+    const firstMsgIdHeader = threadAfterFirst?.lastEmailMessageId as string;
+    expect(firstMsgIdHeader).toMatch(new RegExp(`^<support\\.${created.threadId}\\.${firstReply.messageId}@`));
+    expect(threadAfterFirst?.emailReferences).toEqual([firstMsgIdHeader]);
+
+    const firstMsg = mem.getDoc(`support_threads/${created.threadId}/messages/${firstReply.messageId}`);
+    expect(firstMsg?.externalMessageId).toBe(firstMsgIdHeader);
+
+    const firstMail = mem.getDoc(`mail/${firstReply.mailQueueDocId}`);
+    const firstHeaders = firstMail?.headers as Record<string, string>;
+    expect(firstHeaders['Message-ID']).toBe(firstMsgIdHeader);
+    expect(firstMail?.attachments).toEqual([
+      {
+        fileName: 'guide.pdf',
+        contentType: 'application/pdf',
+        storagePath: `support/${created.threadId}/attachments/att_pdf_1_guide.pdf`,
+        sizeBytes: 2048,
+      },
+    ]);
+    const firstMessagePayload = firstMail?.message as { html: string; text: string };
+    expect(firstMessagePayload.html).toContain('&lt;me@nik-orlov.com&gt;');
+    expect(firstMessagePayload.html).toContain('price $49.99 is fixed &amp; <strong>ready</strong>!');
+    expect(firstMessagePayload.html).not.toContain('<script>');
+    expect(firstMessagePayload.html).toContain('guide.pdf');
+    expect(firstMessagePayload.text).toContain('price $49.99');
+
+    // Second admin reply chains onto the first reply's Message-ID via In-Reply-To & References
+    const secondReply = await replyToSupportThreadCore(db, adminLucas, {
+      threadId: created.threadId,
+      bodyText: 'Following up to confirm.',
+      asRole: 'admin',
+      sendEmail: true,
+    });
+    const secondMail = mem.getDoc(`mail/${secondReply.mailQueueDocId}`);
+    const secondHeaders = secondMail?.headers as Record<string, string>;
+    expect(secondHeaders['In-Reply-To']).toBe(firstMsgIdHeader);
+    expect(secondHeaders['References']).toBe(firstMsgIdHeader);
+
+    const threadAfterSecond = mem.getDoc(`support_threads/${created.threadId}`);
+    expect(threadAfterSecond?.emailReferences).toEqual([
+      firstMsgIdHeader,
+      secondHeaders['Message-ID'],
+    ]);
+  });
+
+  it('allows admins to delete an attachment, removes Storage object, and recalculates thread hasAttachments', async () => {
+    const created = await createSupportThreadCore(db, memberNik, {
+      subject: 'Remove wrong screenshot',
+      bodyText: 'Oops attached wrong image',
+      attachments: [
+        {
+          id: 'att_wrong',
+          fileName: 'wrong.png',
+          contentType: 'image/png',
+          sizeBytes: 500,
+          storagePath: 'support/pending/me@nik-orlov.com/123_wrong.png',
+        },
+      ],
+    });
+
+    expect(mem.getDoc(`support_threads/${created.threadId}`)?.hasAttachments).toBe(true);
+
+    const deletedPaths: string[] = [];
+    const res = await deleteSupportAttachmentCore(
+      db,
+      adminLucas,
+      {
+        threadId: created.threadId,
+        messageId: created.messageId,
+        attachmentId: 'att_wrong',
+      },
+      async (p) => {
+        deletedPaths.push(p);
+      },
+    );
+
+    expect(res.success).toBe(true);
+    expect(res.hasAttachments).toBe(false);
+    expect(deletedPaths).toEqual(['support/pending/me@nik-orlov.com/123_wrong.png']);
+    expect(mem.getDoc(`support_threads/${created.threadId}`)?.hasAttachments).toBe(false);
+    expect(
+      mem.getDoc(`support_threads/${created.threadId}/messages/${created.messageId}`)?.attachments,
+    ).toEqual([]);
+
+    const notes = mem.listCollection(`support_threads/${created.threadId}/internal_notes`);
+    expect(notes.some((n) => String(n.data.bodyText).includes('removed attachment "wrong.png"'))).toBe(true);
   });
 });

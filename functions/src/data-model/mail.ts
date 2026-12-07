@@ -74,6 +74,13 @@ export enum TransactionalEmailKey {
   SupportThreadReceived = 'supportThreadReceived',
 }
 
+export interface MailAttachment {
+  fileName: string;
+  contentType: string;
+  storagePath: string;
+  sizeBytes?: number;
+}
+
 export interface MailQueueDoc {
   docId?: string;
   to: string | string[];
@@ -84,6 +91,7 @@ export interface MailQueueDoc {
   text?: string;
   html?: string;
   headers?: Record<string, string>;
+  attachments?: MailAttachment[];
   message?: MailMessage;
   status?: MailDeliveryState;
   delivery?: MailDeliveryInfo;

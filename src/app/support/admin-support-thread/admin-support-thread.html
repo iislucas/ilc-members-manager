@@ -407,11 +407,16 @@
                 [showChannel]="true"
                 [requesterEmail]="t.requesterEmail"
                 [attachmentUrls]="attachmentUrls()"
+                [attachmentLoadErrors]="attachmentLoadErrors()"
+                [canDeleteAttachments]="true"
+                [deletingAttachmentId]="deletingAttachmentId()"
                 [isSavingEdit]="savingEditMessageId() === msg.docId"
                 (saveEdit)="onSaveMessageEdit($event)"
                 (viewedForThreshold)="onMessageViewed($event)"
                 (retrySend)="retryPendingMessage($event)"
                 (discardFailed)="discardPendingMessage($event)"
+                (previewAttachment)="openAttachmentPreview($event)"
+                (deleteAttachment)="onDeleteAttachment($event)"
               ></app-support-message-card>
             }
           }
@@ -432,11 +437,12 @@
         [showAttachments]="composerMode() === 'reply'"
         attachmentAccept="image/png,image/jpeg,image/webp,image/gif,application/pdf"
         attachmentTitle="Attach image or PDF"
-        [attachments]="composerMode() === 'reply' ? pendingAttachments() : []"
+        [attachments]="composerMode() === 'reply' ? composerAttachmentChips() : []"
         [accentVariant]="composerMode() === 'note' ? 'note' : 'default'"
         (draftChange)="draftText.set($event)"
         (filesSelected)="onFilesSelected($event)"
         (removeAttachment)="removePendingAttachment($event)"
+        (previewAttachment)="openPendingAttachmentPreview($event)"
         (sendSubmit)="submitComposer()"
       >
         <div composer-top class="admin-composer-mode-bar">
@@ -482,5 +488,14 @@
         }
       </app-chat-composer>
     </div>
+
+    <app-support-attachment-preview
+      [attachment]="previewedAttachment()?.attachment ?? null"
+      [url]="previewedAttachmentUrl()"
+      [canDelete]="true"
+      [isDeleting]="deletingAttachmentId() !== null && deletingAttachmentId() === previewedAttachment()?.attachment?.id"
+      (closed)="closeAttachmentPreview()"
+      (deleteRequested)="onPreviewDeleteRequested($event)"
+    ></app-support-attachment-preview>
   }
 </div>

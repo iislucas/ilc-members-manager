@@ -160,6 +160,18 @@
   line-height: 1.5;
 }
 
+.plain-email-body {
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: inherit;
+
+  a {
+    color: v.$heading-accent-color;
+    text-decoration: underline;
+    word-break: break-all;
+  }
+}
+
 .inline-edit-box {
   display: flex;
   flex-direction: column;
@@ -253,22 +265,151 @@
   margin-top: 0.35rem;
 }
 
-.attachment-image-link {
+.attachment-card {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  max-width: 100%;
+
+  &.is-image {
+    flex-direction: column;
+    align-items: stretch;
+    max-width: 196px;
+  }
+}
+
+.attachment-preview-trigger {
+  border: 1px solid v.$border-color-light;
+  border-radius: 6px;
+  background-color: v.$theme-bg-color;
+  color: v.$text-primary;
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+
+  &:hover {
+    border-color: v.$heading-accent-color;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+  }
+}
+
+.attachment-image-btn {
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
-  max-width: 180px;
+  gap: 0.3rem;
   padding: 0.35rem;
-  border: 1px solid v.$border-color-light;
-  border-radius: 4px;
   font-size: 0.8rem;
 
   img {
-    max-width: 100%;
-    max-height: 130px;
+    width: 100%;
+    max-height: 140px;
     object-fit: cover;
-    border-radius: 2px;
+    border-radius: 4px;
   }
+}
+
+.attachment-caption {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.attachment-file-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.attachment-pdf-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.4rem 0.65rem;
+  font-size: 0.84rem;
+}
+
+.pdf-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.1rem 0.32rem;
+  border-radius: 3px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  background-color: v.$brand-red;
+  color: #ffffff;
+  flex-shrink: 0;
+}
+
+.attachment-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 180px;
+}
+
+.attachment-size {
+  font-size: 0.74rem;
+  color: v.$text-muted;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.attachment-status-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.38rem 0.65rem;
+  border: 1px dashed v.$border-color-light;
+  border-radius: 6px;
+  font-size: 0.82rem;
+  color: v.$text-muted;
+
+  &.unavailable {
+    border-color: v.$theme-error-border-color;
+    color: v.$theme-error-text-color;
+  }
+}
+
+.attachment-admin-bar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.3rem;
+}
+
+.attachment-delete-trigger {
+  padding: 0.2rem;
+  color: v.$text-muted;
+
+  &:hover {
+    color: v.$danger-color;
+  }
+}
+
+.inline-confirm-delete {
+  font-size: 0.74rem;
+  padding: 0.15rem 0.45rem;
+  border-radius: 4px;
+  border: 1px solid v.$danger-color;
+  background-color: v.$danger-color;
+  color: #ffffff;
+  cursor: pointer;
+}
+
+.inline-cancel-delete {
+  font-size: 0.74rem;
+  padding: 0.15rem 0.45rem;
+  border-radius: 4px;
+  border: 1px solid v.$border-color-light;
+  background: transparent;
+  color: v.$text-secondary;
+  cursor: pointer;
 }
 
 .failed-bar {

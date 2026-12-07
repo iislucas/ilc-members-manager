@@ -1,14 +1,19 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import * as admin from 'firebase-admin';
 import {
+  decodeHtmlEntities,
+  htmlToPlainText,
   ingestInboundEmailMessage,
   parseAddressHeader,
   ParsedInboundEmail,
+  resolveAttachmentContentType,
   resolveInboundSender,
   runInboundEmailSync,
   sanitizeInboundHtml,
 } from './inbound-email-sync';
 import {
+  buildSupportReplyMessageId,
+  extractSupportThreadIdFromMessageIds,
   extractSupportThreadRef,
   isAutoReplyOrBounce,
   stripQuotedEmailReply,
@@ -104,6 +109,9 @@ class SimpleMemDb {
             const v = item.data[f.field];
             if (f.op === '==') return v === f.value;
             if (f.op === 'array-contains') return Array.isArray(v) && v.includes(f.value);
+            if (f.op === 'array-contains-any') {
+              return Array.isArray(v) && Array.isArray(f.value) && f.value.some((cand) => v.includes(cand));
+            }
             return true;
           });
         }
@@ -334,5 +342,141 @@ describe('ingestInboundEmailMessage', () => {
     expect(res.success).toBe(true);
     expect(res.configured).toBe(false);
     expect(res.processedCount).toBe(0);
+  });
+
+  it('strips 2-line wrapped Gmail quote headers and decodes HTML-only emails safely', () => {
+    const wrapped = [
+      'Thank you, it works now!',
+      '',
+      'On Mon, Dec 7, 2026 at 12:43 AM I Liq Chuan Association <',
+      'support@iliqchuan.com> wrote:',
+      '> Previous admin reply',
+    ].join('\n');
+    expect(stripQuotedEmailReply(wrapped)).toBe('Thank you, it works now!');
+
+    const plain = htmlToPlainText(
+      '<head><title>Hidden</title></head><style>body{color:red}</style><script>alert(1)</script><p>Hi&nbsp;&lt;alex@gmail.com&gt; &amp; team&#39;s &#x2713;</p><p>Second line</p>',
+    );
+    expect(plain).toBe("Hi <alex@gmail.com> & team's ✓\nSecond line");
+    expect(decodeHtmlEntities('A &amp; B &lt;C&gt;')).toBe('A & B <C>');
+    expect(resolveAttachmentContentType('image/jpg', 'photo.JPG')).toBe('image/jpeg');
+    expect(resolveAttachmentContentType('application/octet-stream', 'receipt.pdf')).toBe(
+      'application/pdf',
+    );
+    expect(resolveAttachmentContentType('application/octet-stream', 'malware.exe')).toBe(
+      'application/octet-stream',
+    );
+  });
+
+  it('matches email reply via deterministic portal Message-ID even when subject is changed and [Ref] is stripped', async () => {
+    mem.seed('support_threads/thr_inapp_99', {
+      requesterSpecifiedSubject: 'Offering Hands video',
+      status: SupportThreadStatus.WaitingOnMember,
+      channel: SupportChannel.InApp,
+      category: SupportCategory.Videos,
+      requesterEmail: 'alex@googlemail.com',
+      requesterName: 'Alexander S',
+      memberDocId: 'mem_alex',
+      messageCount: 2,
+      internalNoteCount: 0,
+      hasAttachments: false,
+      unreadByAdmin: false,
+      unreadByMember: true,
+    });
+
+    const portalMsgId = buildSupportReplyMessageId('thr_inapp_99', 'msg_admin_1', 'support@iliqchuan.com');
+    expect(extractSupportThreadIdFromMessageIds([portalMsgId])).toBe('thr_inapp_99');
+
+    const res = await ingestInboundEmailMessage(
+      db,
+      mockWriter,
+      baseEmail({
+        gmailThreadId: 'brand_new_gmail_thread',
+        messageIdHeader: '<member-reply-1@googlemail.com>',
+        inReplyToHeader: portalMsgId,
+        referencesHeader: portalMsgId,
+        subject: 'Completely Different Subject Line',
+        bodyText: 'Got it, thanks!',
+      }),
+    );
+
+    expect(res.action).toBe('appended');
+    expect(res.threadId).toBe('thr_inapp_99');
+
+    const updated = mem.getDoc('support_threads/thr_inapp_99');
+    expect(updated?.emailThreadIds).toContain('brand_new_gmail_thread');
+    expect(updated?.emailReferences).toContain('<member-reply-1@googlemail.com>');
+  });
+
+  it('matches replies across >5 References entries, HTML-only [Ref], and multiple Gmail thread IDs', async () => {
+    mem.seed('support_threads/thr_long_chain', {
+      requesterSpecifiedSubject: 'Long thread',
+      status: SupportThreadStatus.WaitingOnMember,
+      channel: SupportChannel.Email,
+      category: SupportCategory.Other,
+      requesterEmail: 'alex@googlemail.com',
+      requesterName: 'Alexander S',
+      emailThreadId: 'gt_orig',
+      emailThreadIds: ['gt_orig'],
+      emailReferences: ['<root-msg@example.com>'],
+      messageCount: 1,
+      internalNoteCount: 0,
+      hasAttachments: false,
+      unreadByAdmin: false,
+      unreadByMember: true,
+    });
+
+    // 8 intermediate Message-IDs after the root — old `.slice(-5)` logic would miss <root-msg@example.com>!
+    const longRefs = [
+      '<root-msg@example.com>',
+      '<mid-1@x.com>',
+      '<mid-2@x.com>',
+      '<mid-3@x.com>',
+      '<mid-4@x.com>',
+      '<mid-5@x.com>',
+      '<mid-6@x.com>',
+      '<mid-7@x.com>',
+      '<mid-8@x.com>',
+    ].join(' ');
+
+    const res1 = await ingestInboundEmailMessage(
+      db,
+      mockWriter,
+      baseEmail({
+        gmailMessageId: 'gm_long_1',
+        gmailThreadId: 'gt_split_branch',
+        messageIdHeader: '<reply-after-8@example.com>',
+        referencesHeader: longRefs,
+        subject: 'Edited subject without ref',
+        bodyText: 'Follow-up after long chain',
+      }),
+    );
+    expect(res1.action).toBe('appended');
+    expect(res1.threadId).toBe('thr_long_chain');
+
+    // Subsequent email in that secondary Gmail thread also matches via emailThreadIds array
+    const res2 = await ingestInboundEmailMessage(
+      db,
+      mockWriter,
+      baseEmail({
+        gmailMessageId: 'gm_long_2',
+        gmailThreadId: 'gt_split_branch',
+        messageIdHeader: '<reply-on-branch@example.com>',
+        subject: 'Another reply',
+        bodyText: 'Second message on branch',
+        attachments: [
+          {
+            fileName: 'receipt.pdf',
+            contentType: 'application/octet-stream',
+            sizeBytes: 10,
+            data: Buffer.from('%PDF-1.4\n'),
+          },
+        ],
+      }),
+    );
+    expect(res2.action).toBe('appended');
+    expect(res2.threadId).toBe('thr_long_chain');
+    expect(uploaded.length).toBe(1);
+    expect(uploaded[0].contentType).toBe('application/pdf');
   });
 });

@@ -90,6 +90,52 @@
   gap: 0.35rem;
 }
 
+.composer-attachment-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  max-width: 260px;
+}
+
+.attachment-chip-preview-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  min-width: 0;
+
+  &:hover .composer-attachment-name {
+    text-decoration: underline;
+  }
+}
+
+.composer-attachment-thumb {
+  width: 24px;
+  height: 24px;
+  border-radius: 3px;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+.composer-attachment-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 150px;
+}
+
+.composer-attachment-size {
+  font-size: 0.72rem;
+  color: v.$text-muted;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
 .chat-composer-row {
   display: flex;
   align-items: flex-end;

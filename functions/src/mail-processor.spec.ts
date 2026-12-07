@@ -132,6 +132,47 @@ describe('mail-processor', () => {
     );
   });
 
+  it('escapes quotes/newlines in headers, maps Message-ID natively, and forwards attachments', async () => {
+    const mockSendMail = vi.fn().mockResolvedValue({ messageId: '<support.thr1.msg1@iliqchuan.com>' });
+    const mockTransporter = {
+      sendMail: mockSendMail,
+    } as unknown as Transporter;
+
+    const doc: MailQueueDoc = {
+      to: 'member@example.com',
+      from: 'support@iliqchuan.com',
+      fromName: 'Lucas "Admin"\r\nDixon — ILC Support',
+      subject: 'Re: Video Help\r\nInjected: yes',
+      headers: {
+        'Message-ID': '<support.thr1.msg1@iliqchuan.com>',
+        'In-Reply-To': '<prev@example.com>',
+        'X-ILC-Support-Thread-Id': 'thr1',
+      },
+    };
+    const attachments = [
+      {
+        filename: 'receipt.pdf',
+        content: Buffer.from('%PDF-1.4'),
+        contentType: 'application/pdf',
+      },
+    ];
+
+    await sendSmtpEmail(mockTransporter, doc, 'I Liq Chuan Association', attachments);
+
+    expect(mockSendMail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        from: '"Lucas \\"Admin\\" Dixon — ILC Support" <support@iliqchuan.com>',
+        subject: 'Re: Video Help Injected: yes',
+        messageId: '<support.thr1.msg1@iliqchuan.com>',
+        headers: {
+          'In-Reply-To': '<prev@example.com>',
+          'X-ILC-Support-Thread-Id': 'thr1',
+        },
+        attachments,
+      }),
+    );
+  });
+
   it('propagates transporter errors properly', async () => {
     const mockSendMail = vi.fn().mockRejectedValue(new Error('SMTP connection timed out'));
     const mockTransporter = {

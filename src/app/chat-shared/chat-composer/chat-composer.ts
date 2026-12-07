@@ -12,6 +12,9 @@ import { MarkdownEditor, MarkdownFeature } from '../../markdown-editor/markdown-
 export interface ChatComposerAttachmentChip {
   id: string;
   fileName: string;
+  contentType?: string;
+  sizeBytes?: number;
+  previewUrl?: string;
 }
 
 export interface ChatComposerReplyPreview {
@@ -57,12 +60,24 @@ export class ChatComposerComponent {
   readonly sendSubmit = output<void>();
   readonly filesSelected = output<FileList>();
   readonly removeAttachment = output<string>();
+  readonly previewAttachment = output<ChatComposerAttachmentChip>();
   readonly clearReplyTo = output<void>();
 
   @ViewChild(MarkdownEditor) editorRef?: MarkdownEditor;
 
   focus() {
     this.editorRef?.focus();
+  }
+
+  isImageChip(att: ChatComposerAttachmentChip): boolean {
+    return (att.contentType || '').toLowerCase().startsWith('image/');
+  }
+
+  formatSize(bytes?: number): string {
+    if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes <= 0) return '';
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1).replace(/\.0$/, '')} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1).replace(/\.0$/, '')} MB`;
   }
 
   onFileInputChange(event: Event) {

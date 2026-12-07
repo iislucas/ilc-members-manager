@@ -21,15 +21,21 @@ import { IconComponent } from '../../icons/icon.component';
 import { SpinnerComponent } from '../../spinner/spinner.component';
 import { ActivityBarComponent } from '../../activity-bar/activity-bar.component';
 import { MarkdownEditor, MarkdownFeature } from '../../markdown-editor/markdown-editor';
-import { ChatComposerComponent } from '../../chat-shared/chat-composer/chat-composer';
+import {
+  ChatComposerAttachmentChip,
+  ChatComposerComponent,
+} from '../../chat-shared/chat-composer/chat-composer';
 import { PasswordSetupComponent } from '../../inline-auth/password-setup.component';
 import {
+  SupportMessageAttachmentEvent,
   SupportMessageCardComponent,
   SupportMessageEditSubmit,
 } from '../support-message-card/support-message-card';
+import { SupportAttachmentPreviewComponent } from '../support-attachment-preview/support-attachment-preview';
 import {
   createClientMessageId,
   DisplayedSupportMessage,
+  formatAttachmentSize,
   mergeDisplayedMessages,
   PendingSupportMessage,
 } from '../support-message-utils';
@@ -63,6 +69,7 @@ export type MemberSupportTab = 'new' | 'past';
     ChatComposerComponent,
     PasswordSetupComponent,
     SupportMessageCardComponent,
+    SupportAttachmentPreviewComponent,
   ],
   templateUrl: './member-support.html',
   styleUrl: './member-support.scss',
@@ -87,6 +94,7 @@ export class MemberSupportComponent {
   readonly SupportMessageAuthorRole = SupportMessageAuthorRole;
   readonly memberDisplaySubject = getMemberDisplaySubject;
   readonly memberReferenceSubject = getMemberReferenceSubject;
+  readonly formatSize = formatAttachmentSize;
 
   // Standard rich-text subset for support messages (file attachments use the
   // dedicated Storage uploader below the editor).
@@ -120,6 +128,8 @@ export class MemberSupportComponent {
   readonly isLoadingMessages = signal(false);
   readonly savingEditMessageId = signal<string | null>(null);
   readonly attachmentUrls = signal<Record<string, string>>({});
+  readonly attachmentLoadErrors = signal<Record<string, boolean>>({});
+  readonly previewedAttachment = signal<SupportAttachment | null>(null);
 
   // Member subject editing state
   readonly isEditingSubject = signal(false);
@@ -145,6 +155,23 @@ export class MemberSupportComponent {
   readonly replyText = signal('');
   readonly replyResetKey = signal(0);
   readonly replyAttachments = signal<SupportAttachment[]>([]);
+
+  readonly replyAttachmentChips = computed<ChatComposerAttachmentChip[]>(() => {
+    const urls = this.attachmentUrls();
+    return this.replyAttachments().map((a) => ({
+      id: a.id,
+      fileName: a.fileName,
+      contentType: a.contentType,
+      sizeBytes: a.sizeBytes,
+      previewUrl: urls[a.storagePath],
+    }));
+  });
+
+  readonly previewedAttachmentUrl = computed(() => {
+    const att = this.previewedAttachment();
+    if (!att) return '';
+    return this.attachmentUrls()[att.storagePath] || '';
+  });
 
   // UI feedback
   readonly isSubmitting = signal(false);
@@ -272,6 +299,8 @@ export class MemberSupportComponent {
       this.isEditingSubject.set(false);
       this.pendingMessages.set([]);
       this.messageDocMeta.set({});
+      this.attachmentLoadErrors.set({});
+      this.previewedAttachment.set(null);
       this.errorMessage.set('');
 
       this.unsubThread = this.supportService.watchThread(
@@ -329,12 +358,14 @@ export class MemberSupportComponent {
 
   private async resolveAttachmentUrls(msgs: SupportMessage[]): Promise<void> {
     const existing = this.attachmentUrls();
+    const errors = this.attachmentLoadErrors();
     const missing = msgs
       .flatMap((m) => m.attachments || [])
-      .filter((a) => a.storagePath && !existing[a.storagePath]);
+      .filter((a) => a.storagePath && !existing[a.storagePath] && !errors[a.storagePath]);
     if (missing.length === 0) return;
 
     const updates: Record<string, string> = {};
+    const failed: Record<string, boolean> = {};
     await Promise.all(
       missing.map(async (att) => {
         try {
@@ -342,12 +373,15 @@ export class MemberSupportComponent {
             att.storagePath,
           );
         } catch {
-          // Ignore individual download URL errors
+          failed[att.storagePath] = true;
         }
       }),
     );
     if (Object.keys(updates).length > 0) {
       this.attachmentUrls.update((prev) => ({ ...prev, ...updates }));
+    }
+    if (Object.keys(failed).length > 0) {
+      this.attachmentLoadErrors.update((prev) => ({ ...prev, ...failed }));
     }
   }
 
@@ -424,10 +458,17 @@ export class MemberSupportComponent {
     this.errorMessage.set('');
     try {
       const uploaded: SupportAttachment[] = [];
+      const newUrls: Record<string, string> = {};
       for (const file of files) {
-        uploaded.push(
-          await this.supportService.uploadAttachment(file, { pendingOwnerEmail: email }),
-        );
+        const att = await this.supportService.uploadAttachment(file, { pendingOwnerEmail: email });
+        uploaded.push(att);
+        const cached = this.supportService.getCachedAttachmentUrl(att.storagePath);
+        if (cached) {
+          newUrls[att.storagePath] = cached;
+        }
+      }
+      if (Object.keys(newUrls).length > 0) {
+        this.attachmentUrls.update((prev) => ({ ...prev, ...newUrls }));
       }
       this.newAttachments.update((prev) => [...prev, ...uploaded]);
     } catch (err: unknown) {
@@ -438,7 +479,14 @@ export class MemberSupportComponent {
   }
 
   removeNewAttachment(id: string): void {
+    const removed = this.newAttachments().find((a) => a.id === id);
     this.newAttachments.update((prev) => prev.filter((a) => a.id !== id));
+    if (removed) {
+      if (this.previewedAttachment()?.id === removed.id) {
+        this.previewedAttachment.set(null);
+      }
+      void this.supportService.deleteStorageFile(removed.storagePath);
+    }
   }
 
   async onReplyFileSelected(event: Event): Promise<void> {
@@ -456,12 +504,27 @@ export class MemberSupportComponent {
     const id = this.activeThread()?.docId;
     if (!id || files.length === 0) return;
 
+    // Upload member pending reply files to their own pending folder so they can
+    // cleanly delete them from Storage if removed before sending (storage.rules allows
+    // pending owner delete, and replyToSupportThreadCore accepts pendingOwnerEmail paths).
+    const email = (this.user()?.firebaseUser.email || '').trim().toLowerCase();
+    const target = email ? { pendingOwnerEmail: email } : { threadId: id };
+
     this.isUploading.set(true);
     this.errorMessage.set('');
     try {
       const uploaded: SupportAttachment[] = [];
+      const newUrls: Record<string, string> = {};
       for (const file of files) {
-        uploaded.push(await this.supportService.uploadAttachment(file, { threadId: id }));
+        const att = await this.supportService.uploadAttachment(file, target);
+        uploaded.push(att);
+        const cached = this.supportService.getCachedAttachmentUrl(att.storagePath);
+        if (cached) {
+          newUrls[att.storagePath] = cached;
+        }
+      }
+      if (Object.keys(newUrls).length > 0) {
+        this.attachmentUrls.update((prev) => ({ ...prev, ...newUrls }));
       }
       this.replyAttachments.update((prev) => [...prev, ...uploaded]);
     } catch (err: unknown) {
@@ -472,7 +535,33 @@ export class MemberSupportComponent {
   }
 
   removeReplyAttachment(id: string): void {
+    const removed = this.replyAttachments().find((a) => a.id === id);
     this.replyAttachments.update((prev) => prev.filter((a) => a.id !== id));
+    if (removed) {
+      if (this.previewedAttachment()?.id === removed.id) {
+        this.previewedAttachment.set(null);
+      }
+      void this.supportService.deleteStorageFile(removed.storagePath);
+    }
+  }
+
+  openAttachmentPreview(ev: SupportMessageAttachmentEvent): void {
+    this.previewedAttachment.set(ev.attachment);
+  }
+
+  openPendingReplyAttachmentPreview(chip: ChatComposerAttachmentChip): void {
+    const att = this.replyAttachments().find((a) => a.id === chip.id);
+    if (att) {
+      this.previewedAttachment.set(att);
+    }
+  }
+
+  openNewAttachmentPreview(att: SupportAttachment): void {
+    this.previewedAttachment.set(att);
+  }
+
+  closeAttachmentPreview(): void {
+    this.previewedAttachment.set(null);
   }
 
   async submitGuestRequest(): Promise<void> {
