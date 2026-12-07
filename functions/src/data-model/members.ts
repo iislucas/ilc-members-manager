@@ -126,6 +126,7 @@ export type Member = {
   instructorWebsite: string; // Optional website URL
   publicClassGoogleCalendarId: string; // Optional Google Calendar ID for public class schedule
   classCheckInEnabled: boolean; // Opt-in toggle for Class Check-In & Attendance (requires publicClassGoogleCalendarId)
+  classCheckInSeparateFromSchool: boolean; // When true, keep instructor calendar/check-in/balances separate even if sharing a calendar with an associated school
 
   // Public instructor profile media (shown on the instructor's public page).
   // URLs point to Firebase Storage under instructors/{docId}/images/.
@@ -216,6 +217,7 @@ export function initMember(): Member {
     instructorWebsite: '',
     publicClassGoogleCalendarId: '',
     classCheckInEnabled: false,
+    classCheckInSeparateFromSchool: false,
     publicProfileImageUrl: '',
     publicProfileImageThumbUrl: '',
     publicProfileImageOriginalUrl: '',
@@ -267,6 +269,7 @@ export function firestoreDocToMember(doc: GenericFsDoc): Member {
     ...initMember(),
     ...docData,
     classCheckInEnabled: Boolean(docData.classCheckInEnabled),
+    classCheckInSeparateFromSchool: Boolean(docData.classCheckInSeparateFromSchool),
     emails: Array.isArray(docData.emails) ? docData.emails : [],
     // Older/imported records may spell levels as 'Student 2', 'Level 2', …
     studentLevel: toStudentLevel(docData.studentLevel),
@@ -367,6 +370,8 @@ export type InstructorPublicData = {
   instructorWebsite: string; // Optional website URL
   publicClassGoogleCalendarId: string; // Optional Google Calendar ID for public class schedule
   classCheckInEnabled: boolean; // Opt-in toggle for Class Check-In & Attendance (requires publicClassGoogleCalendarId)
+  classCheckInSeparateFromSchool?: boolean; // When true, keep instructor calendar/check-in/balances separate from associated school
+  primarySchoolId?: string; // Optional primary school ID (used to detect shared school calendars)
   publicProfileImageUrl: string; // Square profile picture (large).
   publicProfileImageThumbUrl: string; // Square profile thumbnail, used in cards.
   publicCoverImageUrl: string; // Cover/banner image (e.g. 1200x450).
@@ -400,6 +405,8 @@ export function initInstructor(): InstructorPublicData {
     instructorWebsite: '',
     publicClassGoogleCalendarId: '',
     classCheckInEnabled: false,
+    classCheckInSeparateFromSchool: false,
+    primarySchoolId: '',
     publicProfileImageUrl: '',
     publicProfileImageThumbUrl: '',
     publicCoverImageUrl: '',
@@ -429,6 +436,8 @@ export function firestoreDocToInstructorPublicData(
     ...initInstructor(),
     ...docData,
     classCheckInEnabled: Boolean(docData.classCheckInEnabled),
+    classCheckInSeparateFromSchool: Boolean(docData.classCheckInSeparateFromSchool),
+    primarySchoolId: (docData.primarySchoolId || '').trim(),
     studentLevel: toStudentLevel(docData.studentLevel),
     applicationLevel: toApplicationLevel(docData.applicationLevel),
     mastersLevels: normalizeMasterLevels(docData.mastersLevels),
@@ -467,6 +476,8 @@ export function memberToInstructorPublicData(member: Member): InstructorPublicDa
     instructorWebsite: member.instructorWebsite || '',
     publicClassGoogleCalendarId: member.publicClassGoogleCalendarId || '',
     classCheckInEnabled: Boolean(member.classCheckInEnabled),
+    classCheckInSeparateFromSchool: Boolean(member.classCheckInSeparateFromSchool),
+    primarySchoolId: (member.primarySchoolId || '').trim(),
     publicProfileImageUrl: member.publicProfileImageUrl || '',
     publicProfileImageThumbUrl: member.publicProfileImageThumbUrl || '',
     publicCoverImageUrl: member.publicCoverImageUrl || '',

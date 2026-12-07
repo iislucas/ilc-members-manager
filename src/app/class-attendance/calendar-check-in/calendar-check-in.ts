@@ -63,6 +63,7 @@ import {
   ClassCheckInMethod,
   ClassIndexEntry,
   ClassTimeProximity,
+  findLinkedSchoolForInstructorCalendar,
   isTooEarlyForCheckIn,
   rankCalendarClassesByTime,
   RankedClassProposal,
@@ -366,6 +367,51 @@ export class CalendarCheckInComponent implements OnDestroy {
       }
     }
     if (!instructor) return null;
+
+    // Auto-redirect to the associated school when this instructor shares the
+    // exact same class calendar ID (unless they opted to keep them separate).
+    if (instructor.classCheckInSeparateFromSchool !== true && instructor.publicClassGoogleCalendarId) {
+      let schools: School[] = this.dataService.schools?.entries?.() ?? [];
+      if (schools.length === 0) {
+        try {
+          const allSchoolsSnap = await getDocs(collection(this.db, FirestoreCollection.Schools));
+          schools = allSchoolsSnap.docs.map((d) => firestoreDocToSchool(d));
+        } catch {
+          // Non-fatal fallback
+        }
+      }
+      const linkedSchool = findLinkedSchoolForInstructorCalendar(instructor, schools, {
+        requireCheckInEnabled: true,
+      });
+      if (linkedSchool?.schoolId) {
+        if (typeof this.routingService.navigateTo === 'function') {
+          const tabParam =
+            this.routingService.signals[Views.InstructorCalendarCheckIn]?.urlParams?.tab?.() || '';
+          const targetPath = `/check-in/school/${encodeURIComponent(linkedSchool.schoolId)}`;
+          const targetUrl = tabParam ? `${targetPath}?tab=${encodeURIComponent(tabParam)}` : targetPath;
+          this.routingService.navigateTo(targetUrl, { replaceState: true });
+        }
+        return {
+          ownerType: ClassCalendarOwnerType.School,
+          ownerId: linkedSchool.schoolId || linkedSchool.docId,
+          ownerDocId: linkedSchool.docId,
+          ownerName: linkedSchool.schoolName || linkedSchool.schoolId,
+          calendarId: extractGoogleCalendarId(linkedSchool.schoolClassGoogleCalendarId || ''),
+          classCheckInEnabled: linkedSchool.classCheckInEnabled === true,
+          defaultLocation: [
+            linkedSchool.schoolAddress,
+            linkedSchool.schoolCity,
+            linkedSchool.schoolCountyOrState,
+            linkedSchool.schoolCountry,
+          ]
+            .filter(Boolean)
+            .join(', '),
+          city: linkedSchool.schoolCity || '',
+          country: linkedSchool.schoolCountry || '',
+        };
+      }
+    }
+
     return {
       ownerType: ClassCalendarOwnerType.Instructor,
       ownerId: instructor.instructorId || instructor.docId,

@@ -92,7 +92,10 @@ import { CalendarCheckInComponent } from './class-attendance/calendar-check-in/c
 import { ClassSpecificCheckInComponent } from './class-attendance/class-specific-check-in/class-specific-check-in';
 import { ClassAttendanceAdminComponent } from './class-attendance/class-attendance-admin/class-attendance-admin';
 import { StudentCalendarAttendanceComponent } from './class-attendance/student-calendar-attendance/student-calendar-attendance';
-import { ClassCalendarOwnerType } from '../../functions/src/data-model/class-attendance';
+import {
+  ClassCalendarOwnerType,
+  findLinkedSchoolForInstructorCalendar,
+} from '../../functions/src/data-model/class-attendance';
 import { AnalyticsService } from './analytics.service';
 import { environment } from '../environments/environment';
 
@@ -482,6 +485,30 @@ export class App {
         } else if (view === Views.InstructorsArea) {
           this.routingService.navigateToParts(['instructors-area', 'category', 'All']);
         }
+      }
+    });
+
+    // Auto-redirect /calendar/instructor/:id to /calendar/school/:schoolId when
+    // the instructor shares the exact same class calendar with a school they
+    // manage or are associated with (unless they opted to keep them separate).
+    effect(() => {
+      if (this.routingService.matchedPatternId() !== Views.ClassCalendarView) return;
+      const instructorId =
+        this.routingService.signals[Views.ClassCalendarView].pathVars.instructorId();
+      if (!instructorId) return;
+      const instructor =
+        this.findInstructorsService.instructors.get(instructorId) ??
+        this.findInstructorsService.instructors
+          .entries()
+          .find((i) => i.instructorId === instructorId || i.docId === instructorId);
+      if (!instructor) return;
+      const schools = this.dataService.schools?.entries?.() ?? [];
+      const linkedSchool = findLinkedSchoolForInstructorCalendar(instructor, schools);
+      if (linkedSchool?.schoolId) {
+        this.routingService.navigateTo(
+          `/calendar/school/${encodeURIComponent(linkedSchool.schoolId)}`,
+          { replaceState: true },
+        );
       }
     });
 

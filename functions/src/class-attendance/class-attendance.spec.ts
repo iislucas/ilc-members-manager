@@ -22,6 +22,7 @@ import {
 import {
   geocodeLocationCached,
   handleSyncClassCalendarIndex,
+  listIndexableCalendarOwners,
   syncCalendarsToIndex,
 } from './class-index';
 import { buildCheckInManifest } from './checkin-manifest';
@@ -34,6 +35,7 @@ import {
   ClassGrantStatus,
   ClassGrantType,
   ClassPaymentModel,
+  findLinkedSchoolForInstructorCalendar,
 } from '../data-model/class-attendance';
 import {
   FEATURE_FLAGS_ALLOWLISTS_SUBCOLLECTION,
@@ -975,6 +977,183 @@ describe('class-attendance Cloud Functions', () => {
         },
       });
       expect(recomputeRes.summariesUpdated).toBe(1);
+    });
+  });
+
+  describe('shared school/instructor class calendar redirect', () => {
+    it('findLinkedSchoolForInstructorCalendar matches managed or primary school with same calendar ID unless kept separate', () => {
+      const parisSchool = {
+        docId: 'school-paris',
+        schoolId: 'SCH-PARIS',
+        schoolName: 'ILC Paris',
+        schoolClassGoogleCalendarId: 'https://calendar.google.com/calendar/embed?src=shared-cal%40group.calendar.google.com',
+        classCheckInEnabled: true,
+        ownerInstructorId: '42',
+        ownerMemberDocId: 'inst-42',
+        managerInstructorIds: ['77'],
+      };
+
+      const ownerInst = {
+        docId: 'inst-42',
+        instructorId: '42',
+        publicClassGoogleCalendarId: 'shared-cal@group.calendar.google.com',
+        classCheckInSeparateFromSchool: false,
+      };
+
+      // Managed/owned school with same calendar ID matches
+      expect(findLinkedSchoolForInstructorCalendar(ownerInst, [parisSchool])?.schoolId).toBe(
+        'SCH-PARIS',
+      );
+
+      // Manager listed in managerInstructorIds also matches
+      expect(
+        findLinkedSchoolForInstructorCalendar(
+          {
+            docId: 'inst-77',
+            instructorId: '77',
+            publicClassGoogleCalendarId: 'SHARED-CAL@group.calendar.google.com',
+          },
+          [parisSchool],
+        )?.schoolId,
+      ).toBe('SCH-PARIS');
+
+      // Primary school match when instructor is associated via primarySchoolId
+      expect(
+        findLinkedSchoolForInstructorCalendar(
+          {
+            docId: 'inst-88',
+            instructorId: '88',
+            primarySchoolId: 'SCH-PARIS',
+            publicClassGoogleCalendarId: 'shared-cal@group.calendar.google.com',
+          },
+          [parisSchool],
+        )?.schoolId,
+      ).toBe('SCH-PARIS');
+
+      // Unrelated instructor with same calendar does not match
+      expect(
+        findLinkedSchoolForInstructorCalendar(
+          {
+            docId: 'inst-99',
+            instructorId: '99',
+            publicClassGoogleCalendarId: 'shared-cal@group.calendar.google.com',
+          },
+          [parisSchool],
+        ),
+      ).toBeNull();
+
+      // Opt-out checkbox keeps them separate unless ignoreSeparateFlag is passed
+      const separateInst = { ...ownerInst, classCheckInSeparateFromSchool: true };
+      expect(findLinkedSchoolForInstructorCalendar(separateInst, [parisSchool])).toBeNull();
+      expect(
+        findLinkedSchoolForInstructorCalendar(separateInst, [parisSchool], {
+          ignoreSeparateFlag: true,
+        })?.schoolId,
+      ).toBe('SCH-PARIS');
+    });
+
+    it('redirects instructor QR check-ins and balance grants to the shared managed school, and respects classCheckInSeparateFromSchool', async () => {
+      // Point instructor 10 (owner of school-doc-1) to the EXACT same calendar ID as SCH-PARIS
+      db.seed('instructors/inst-doc-10', {
+        instructorId: '10',
+        name: 'Sifu Jean',
+        publicRegionOrCity: 'Paris',
+        country: 'France',
+        publicClassGoogleCalendarId: 'paris-classes@group.calendar.google.com',
+        classCheckInEnabled: true,
+        classCheckInSeparateFromSchool: false,
+      });
+
+      // Grant 5 credits using the School owner
+      await handleGrantClassBalance(db.asFirestore(), {
+        auth: makeAuth('jean@example.com'),
+        data: {
+          ownerType: ClassCalendarOwnerType.School,
+          ownerId: 'SCH-PARIS',
+          memberDocId: 'student-doc-1',
+          grantType: ClassGrantType.ClassCredits,
+          classesGranted: 5,
+        },
+      });
+
+      // Student scans an old Instructor QR code (`ownerType: Instructor, ownerId: '10'`)
+      const checkInRes = await handleCheckInToClass(db.asFirestore(), {
+        auth: makeAuth('alice@example.com'),
+        data: {
+          ownerType: ClassCalendarOwnerType.Instructor,
+          ownerId: '10',
+          calendarEventId: 'evt-shared-1',
+          classSummary: 'Shared Tuesday Class',
+          classStartTime: '2026-12-05T18:00:00Z',
+          classEndTime: '2026-12-05T19:30:00Z',
+          classLocation: '42 Rue de Rivoli, Paris',
+          method: ClassCheckInMethod.CalendarQr,
+        },
+      });
+
+      // Resolved transparently to the School and consumed the School credit balance!
+      expect(checkInRes.checkIn.ownerType).toBe(ClassCalendarOwnerType.School);
+      expect(checkInRes.checkIn.ownerId).toBe('SCH-PARIS');
+      expect(checkInRes.checkIn.ownerDocId).toBe('school-doc-1');
+
+      const schoolSummaryId = buildStudentCalendarSummaryDocId(
+        ClassCalendarOwnerType.School,
+        'SCH-PARIS',
+        'student-doc-1',
+      );
+      const summaryData = db.docs.get(`class_attendance_summaries/${schoolSummaryId}`) as {
+        remainingClassCredits: number;
+        totalClassesAttended: number;
+      };
+      expect(summaryData.totalClassesAttended).toBe(1);
+      expect(summaryData.remainingClassCredits).toBe(4);
+
+      // Full index listing deduplicates instructor 10 while sharing calendar with school-doc-1
+      const ownersShared = await listIndexableCalendarOwners(db.asFirestore());
+      expect(
+        ownersShared.some(
+          (o) => o.ownerType === ClassCalendarOwnerType.School && o.ownerId === 'SCH-PARIS',
+        ),
+      ).toBe(true);
+      expect(
+        ownersShared.some(
+          (o) => o.ownerType === ClassCalendarOwnerType.Instructor && o.ownerId === '10',
+        ),
+      ).toBe(false);
+
+      // When instructor checks "keep separate", check-ins and index stay on Instructor 10
+      db.seed('instructors/inst-doc-10', {
+        instructorId: '10',
+        name: 'Sifu Jean',
+        publicRegionOrCity: 'Paris',
+        country: 'France',
+        publicClassGoogleCalendarId: 'paris-classes@group.calendar.google.com',
+        classCheckInEnabled: true,
+        classCheckInSeparateFromSchool: true,
+      });
+
+      const separateRes = await handleCheckInToClass(db.asFirestore(), {
+        auth: makeAuth('alice@example.com'),
+        data: {
+          ownerType: ClassCalendarOwnerType.Instructor,
+          ownerId: '10',
+          calendarEventId: 'evt-separate-1',
+          classSummary: 'Separate Instructor Class',
+          classStartTime: '2026-12-06T18:00:00Z',
+          classEndTime: '2026-12-06T19:30:00Z',
+          classLocation: '42 Rue de Rivoli, Paris',
+          method: ClassCheckInMethod.CalendarQr,
+        },
+      });
+      expect(separateRes.checkIn.ownerType).toBe(ClassCalendarOwnerType.Instructor);
+      expect(separateRes.checkIn.ownerId).toBe('10');
+
+      const ownersSeparate = await listIndexableCalendarOwners(db.asFirestore());
+      expect(
+        ownersSeparate.some(
+          (o) => o.ownerType === ClassCalendarOwnerType.Instructor && o.ownerId === '10',
+        ),
+      ).toBe(true);
     });
   });
 });

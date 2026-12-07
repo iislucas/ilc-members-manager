@@ -300,9 +300,10 @@ describe('App', () => {
     const loginSiteLinks = compiled.querySelector('.login-site-links');
     expect(loginSiteLinks).toBeTruthy();
     const siteCards = loginSiteLinks?.querySelectorAll<HTMLAnchorElement>('.service-link-card');
-    expect(siteCards?.length).toBe(9);
+    expect(siteCards?.length).toBe(10);
     expect(Array.from(siteCards || []).some((c) => c.textContent?.includes('Articles & Guides'))).toBe(true);
     expect(Array.from(siteCards || []).some((c) => c.textContent?.includes('Video on Demand'))).toBe(true);
+    expect(Array.from(siteCards || []).some((c) => c.textContent?.includes('Support'))).toBe(true);
 
     const booksCard = Array.from(siteCards || []).find((c) =>
       c.querySelector('.service-link-title')?.textContent?.trim() === 'Books'
@@ -758,6 +759,24 @@ describe('App', () => {
       expect(compiled.querySelector('app-header')).toBeNull();
       expect(compiled.querySelector('app-footer')).toBeNull();
       expect(compiled.querySelector('.share-page-link')).toBeNull();
+    });
+
+    it('keeps .share-page-link visible on School Chat views while omitting <app-footer>', async () => {
+      const fixture = TestBed.createComponent(App);
+      const app = fixture.componentInstance;
+
+      app.routingService.matchedPatternId.set(Views.SchoolChat);
+      fixture.detectChanges();
+      await fixture.whenStable();
+
+      const compiled = fixture.nativeElement as HTMLElement;
+      expect(app.isChatViewportView()).toBe(true);
+      expect(compiled.querySelector('app-footer')).toBeNull();
+      expect(compiled.querySelector('.share-page-link')).toBeTruthy();
+
+      app.routingService.matchedPatternId.set(Views.SchoolChatChannel);
+      fixture.detectChanges();
+      expect(compiled.querySelector('.share-page-link')).toBeTruthy();
     });
   });
 });

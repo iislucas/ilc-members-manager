@@ -35,6 +35,7 @@ import { NotificationKind } from '../../../functions/src/data-model/notification
 import { School } from '../../../functions/src/data-model/schools';
 import { normalizeEmails, emailListIncludes } from '../../../functions/src/data-model/email';
 import { extractGoogleCalendarId } from '../../../functions/src/calendar.types';
+import { findLinkedSchoolForInstructorCalendar } from '../../../functions/src/data-model/class-attendance';
 import {
   form,
   FormField,
@@ -259,6 +260,12 @@ export class MemberDetailsComponent {
     );
     disabled(
       schema.classCheckInEnabled,
+      () =>
+        !this.userIsMemberSchoolManagerOrAdmin() ||
+        !this.hasEditableInstructorClassCalendar(),
+    );
+    disabled(
+      schema.classCheckInSeparateFromSchool,
       () =>
         !this.userIsMemberSchoolManagerOrAdmin() ||
         !this.hasEditableInstructorClassCalendar(),
@@ -738,6 +745,43 @@ export class MemberDetailsComponent {
     () => this.hasInstructorClassCalendar() && this.member()?.classCheckInEnabled === true,
   );
 
+  /**
+   * Associated/managed school sharing the same Google Calendar ID as the
+   * currently edited instructor profile (ignoring `classCheckInSeparateFromSchool`
+   * so the "keep separate" checkbox remains visible while toggled on).
+   */
+  editableSharedCalendarSchool = computed<School | null>(() => {
+    const m = this.editableMember();
+    if (!m?.instructorId?.trim()) return null;
+    const schools = this.membersService.schools?.entries?.() ?? [];
+    return findLinkedSchoolForInstructorCalendar(m, schools, {
+      ignoreSeparateFlag: true,
+    });
+  });
+
+  /** True when the currently edited form state redirects calendar/check-in to a shared school. */
+  isEditableRedirectingToSchool = computed(
+    () =>
+      Boolean(this.editableSharedCalendarSchool()) &&
+      this.editableMember().classCheckInSeparateFromSchool !== true,
+  );
+
+  /** Associated/managed school that the saved instructor profile currently redirects to. */
+  savedLinkedSchoolForCalendar = computed<School | null>(() => {
+    const m = this.member();
+    if (!m?.instructorId?.trim()) return null;
+    const schools = this.membersService.schools?.entries?.() ?? [];
+    return findLinkedSchoolForInstructorCalendar(m, schools);
+  });
+
+  /** Link to edit the shared school (e.g., to enable Class Check-In on the school). */
+  editableSharedSchoolEditHref = computed(() => {
+    const school = this.editableSharedCalendarSchool();
+    if (!school?.docId) return '';
+    const view = this.userIsAdmin() ? Views.ManageSchoolEdit : Views.MySchoolEdit;
+    return this.routingService.hrefForView(view, { schoolId: school.docId });
+  });
+
   private instructorCalendarRouteId = computed(() => {
     const m = this.member();
     return (m?.instructorId || '').trim();
@@ -749,21 +793,30 @@ export class MemberDetailsComponent {
       this.featureFlags.classCheckInAvailable(),
   );
 
-  /** Public class schedule calendar for this instructor (when configured). */
+  /** Public class schedule calendar for this instructor (redirected to shared school when linked). */
   instructorClassCalendarHref = computed(() => {
+    const linkedSchool = this.savedLinkedSchoolForCalendar();
+    if (linkedSchool?.schoolId) {
+      return this.routingService.hrefForView(Views.SchoolCalendarView, {
+        schoolId: linkedSchool.schoolId,
+      });
+    }
     const instructorId = this.instructorCalendarRouteId();
     if (!instructorId || !this.hasInstructorClassCalendar()) return '';
     return this.routingService.hrefForView(Views.ClassCalendarView, { instructorId });
   });
 
-  /** Student check-in page for this instructor's class calendar. */
+  /** Student check-in page for this instructor's class calendar (or redirected school). */
   instructorCheckInHref = computed(() => {
+    if (!this.featureFlags.classCheckInAvailable()) return '';
+    const linkedSchool = this.savedLinkedSchoolForCalendar();
+    if (linkedSchool?.schoolId && linkedSchool.classCheckInEnabled === true) {
+      return this.routingService.hrefForView(Views.SchoolCalendarCheckIn, {
+        schoolId: linkedSchool.schoolId,
+      });
+    }
     const instructorId = this.instructorCalendarRouteId();
-    if (
-      !instructorId ||
-      !this.hasInstructorCheckInEnabled() ||
-      !this.featureFlags.classCheckInAvailable()
-    ) {
+    if (!instructorId || !this.hasInstructorCheckInEnabled()) {
       return '';
     }
     return this.routingService.hrefForView(Views.InstructorCalendarCheckIn, {
@@ -771,8 +824,17 @@ export class MemberDetailsComponent {
     });
   });
 
-  /** Check-in & balance defaults settings tab for this instructor's class calendar. */
+  /** Check-in & balance defaults settings tab for this instructor's class calendar (or redirected school). */
   instructorCheckInSettingsHref = computed(() => {
+    const linkedSchool = this.savedLinkedSchoolForCalendar();
+    if (linkedSchool?.schoolId && linkedSchool.classCheckInEnabled === true) {
+      if (!this.canManageInstructorCheckIn()) return '';
+      return this.routingService.hrefForView(
+        Views.SchoolAttendance,
+        { schoolId: linkedSchool.schoolId },
+        { tab: 'settings' },
+      );
+    }
     const instructorId = this.instructorCalendarRouteId();
     if (
       !instructorId ||
@@ -788,8 +850,17 @@ export class MemberDetailsComponent {
     );
   });
 
-  /** QR codes tab for this instructor's class calendar. */
+  /** QR codes tab for this instructor's class calendar (or redirected school). */
   instructorCheckInQrHref = computed(() => {
+    const linkedSchool = this.savedLinkedSchoolForCalendar();
+    if (linkedSchool?.schoolId && linkedSchool.classCheckInEnabled === true) {
+      if (!this.canManageInstructorCheckIn()) return '';
+      return this.routingService.hrefForView(
+        Views.SchoolAttendance,
+        { schoolId: linkedSchool.schoolId },
+        { tab: 'qr' },
+      );
+    }
     const instructorId = this.instructorCalendarRouteId();
     if (
       !instructorId ||
@@ -1289,6 +1360,10 @@ export class MemberDetailsComponent {
         normalizedCalendarId && this.form.classCheckInEnabled().value(),
       );
       this.form.classCheckInEnabled().value.set(checkInEnabled);
+      const keepSeparate = Boolean(
+        normalizedCalendarId && this.form.classCheckInSeparateFromSchool().value(),
+      );
+      this.form.classCheckInSeparateFromSchool().value.set(keepSeparate);
 
       // Ensure we have a separate copy, and explicitly sync the array
       // fields which don't use conventional two-way bindings.
@@ -1296,6 +1371,7 @@ export class MemberDetailsComponent {
         ...this.editableMember(),
         publicClassGoogleCalendarId: normalizedCalendarId,
         classCheckInEnabled: checkInEnabled,
+        classCheckInSeparateFromSchool: keepSeparate,
         // Emails are always stored normalised (trimmed, lower-cased, de-duplicated).
         emails: normalizeEmails(this.form.emails().value()),
         tags: this.form

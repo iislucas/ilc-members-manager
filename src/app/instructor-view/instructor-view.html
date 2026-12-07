@@ -118,8 +118,8 @@
         @if (i.publicPhone) {
           <a class="contact-link" [href]="'tel:' + i.publicPhone">{{ i.publicPhone }}</a>
         }
-        @if (i.publicClassGoogleCalendarId) {
-          <a class="contact-link" [href]="'/calendar/instructor/' + i.instructorId">
+        @if (classCalendarHref(); as calHref) {
+          <a class="contact-link" [href]="calHref">
             <app-icon name="calendar_today" width="16px" height="16px" /> Class Calendar
           </a>
         }

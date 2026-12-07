@@ -107,7 +107,7 @@ service cloud.firestore {
       allow create, update: if hasValidEditUpdate() && isAdmin();
       allow update: if hasValidEditUpdate() && isManagerOfMemberSchool() &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(
-          ['lastUpdated', 'name', 'instructorWebsite', 'publicClassGoogleCalendarId', 'classCheckInEnabled', 'publicRegionOrCity', 'publicCountyOrState',
+          ['lastUpdated', 'name', 'instructorWebsite', 'publicClassGoogleCalendarId', 'classCheckInEnabled', 'classCheckInSeparateFromSchool', 'publicRegionOrCity', 'publicCountyOrState',
            'publicEmail', 'publicPhone', 'address', 'city', 'countyOrState', 'zipCode', 'country', 'phone',
            'emails', 'gender', 'dateOfBirth', 'primaryInstructorId', 'primarySchoolId', 'primarySchoolDocId',
            'notificationSettings', 'publicProfileImageUrl', 'publicProfileImageThumbUrl', 'publicProfileImageOriginalUrl', 'publicCoverImageUrl', 'publicCoverImageOriginalUrl', 'publicBioMarkdown',
@@ -118,7 +118,7 @@ service cloud.firestore {
       allow update: if hasValidEditUpdate() && isOwner() && 
          (!('emails' in request.resource.data.diff(resource.data).affectedKeys()) || isAuthEmailIn(request.resource.data.emails)) &&
          request.resource.data.diff(resource.data).affectedKeys().hasOnly(
-          ['lastUpdated', 'name', 'instructorWebsite', 'publicClassGoogleCalendarId', 'classCheckInEnabled', 'publicRegionOrCity', 'publicCountyOrState',
+          ['lastUpdated', 'name', 'instructorWebsite', 'publicClassGoogleCalendarId', 'classCheckInEnabled', 'classCheckInSeparateFromSchool', 'publicRegionOrCity', 'publicCountyOrState',
            'publicEmail', 'publicPhone', 'address', 'city', 'countyOrState', 'zipCode', 'country', 'phone',
            'emails', 'gender', 'dateOfBirth', 'primaryInstructorId', 'primarySchoolId', 'primarySchoolDocId',
            'notificationSettings', 'publicProfileImageUrl', 'publicProfileImageThumbUrl', 'publicProfileImageOriginalUrl', 'publicCoverImageUrl', 'publicCoverImageOriginalUrl', 'publicBioMarkdown']);

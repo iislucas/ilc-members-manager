@@ -85,6 +85,10 @@ footer {
 }
 
 @media (max-width: 600px) {
+  footer {
+    padding-bottom: calc(2.4em + env(safe-area-inset-bottom, 0px));
+  }
+
   .footer-support-wrap {
     position: static;
   }

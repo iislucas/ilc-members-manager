@@ -69,13 +69,13 @@
         <a [href]="'tel:' + i.publicPhone">{{ i.publicPhone }}</a>
       </div>
     }
-    @if (hasClassCalendar()) {
-      <a class="subtle-button" [href]="'/calendar/instructor/' + i.instructorId">
+    @if (classCalendarHref(); as calHref) {
+      <a class="subtle-button" [href]="calHref">
         <app-icon name="calendar_today" width="14px" height="14px"></app-icon>
         Class Calendar
       </a>
-      @if (classCheckInAvailable() && isCheckInEnabled() && i.instructorId) {
-        <a class="subtle-button" [href]="'/check-in/instructor/' + i.instructorId">
+      @if (classCheckInHref(); as checkInHref) {
+        <a class="subtle-button" [href]="checkInHref">
           <app-icon name="how_to_reg" width="14px" height="14px"></app-icon>
           Check In
         </a>

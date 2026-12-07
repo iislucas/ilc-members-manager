@@ -61,9 +61,11 @@ import {
   ClassPaymentModel,
   computeStudentCalendarSummary,
   extractClassDateYmd,
+  findLinkedSchoolForInstructorCalendar,
   firestoreDocToClassBalanceGrant,
   firestoreDocToClassCalendarSettings,
   firestoreDocToClassCheckIn,
+  SharedCalendarSchoolRef,
   GrantClassBalanceRequest,
   GrantClassBalanceResponse,
   initClassBalanceGrant,
@@ -165,6 +167,63 @@ async function schoolHasLinkedCalendar(
   return false;
 }
 
+async function loadLinkedSchoolForInstructor(
+  db: admin.firestore.Firestore,
+  instructorDocId: string,
+  instructor: Partial<Member>,
+  requireCheckInEnabled = true,
+): Promise<SharedCalendarSchoolRef | null> {
+  if (instructor.classCheckInSeparateFromSchool === true) return null;
+  const calendarId = extractGoogleCalendarId(instructor.publicClassGoogleCalendarId || '');
+  if (!calendarId) return null;
+
+  let primarySchoolId = (instructor.primarySchoolId || '').trim();
+  let primarySchoolDocId = (instructor.primarySchoolDocId || '').trim();
+  if (!primarySchoolId && !primarySchoolDocId && instructorDocId) {
+    try {
+      const memberSnap = await db
+        .collection(FirestoreCollection.Members)
+        .doc(instructorDocId)
+        .get();
+      if (memberSnap.exists) {
+        const memberData = memberSnap.data() as Partial<Member>;
+        primarySchoolId = (memberData.primarySchoolId || '').trim();
+        primarySchoolDocId = (memberData.primarySchoolDocId || '').trim();
+      }
+    } catch {
+      // Non-fatal; school manager/owner matching still runs below.
+    }
+  }
+
+  const schoolsSnap = await db.collection(FirestoreCollection.Schools).get();
+  const schools: SharedCalendarSchoolRef[] = schoolsSnap.docs.map((d) => {
+    const s = d.data() as Partial<School>;
+    return {
+      docId: d.id,
+      schoolId: (s.schoolId || d.id).trim(),
+      schoolName: (s.schoolName || s.schoolId || d.id).trim(),
+      schoolClassGoogleCalendarId: s.schoolClassGoogleCalendarId || '',
+      classCheckInEnabled: s.classCheckInEnabled === true,
+      ownerInstructorId: s.ownerInstructorId || '',
+      ownerMemberDocId: s.ownerMemberDocId || '',
+      managerInstructorIds: Array.isArray(s.managerInstructorIds) ? s.managerInstructorIds : [],
+    };
+  });
+
+  return findLinkedSchoolForInstructorCalendar(
+    {
+      docId: instructorDocId,
+      instructorId: instructor.instructorId || '',
+      primarySchoolId,
+      primarySchoolDocId,
+      publicClassGoogleCalendarId: instructor.publicClassGoogleCalendarId || '',
+      classCheckInSeparateFromSchool: false,
+    },
+    schools,
+    { requireCheckInEnabled },
+  );
+}
+
 async function instructorHasLinkedCalendar(
   db: admin.firestore.Firestore,
   instructorIdOrDocId: string,
@@ -177,11 +236,15 @@ async function instructorHasLinkedCalendar(
     .limit(1)
     .get();
   if (!byInstId.empty) {
-    const data = byInstId.docs[0].data() as Partial<Member>;
+    const docSnap = byInstId.docs[0];
+    const data = docSnap.data() as Partial<Member>;
     if (
       data.classCheckInEnabled === true &&
       extractGoogleCalendarId(data.publicClassGoogleCalendarId || '')
     ) {
+      return true;
+    }
+    if (await loadLinkedSchoolForInstructor(db, docSnap.id, data, true)) {
       return true;
     }
   }
@@ -192,6 +255,9 @@ async function instructorHasLinkedCalendar(
       data.classCheckInEnabled === true &&
       extractGoogleCalendarId(data.publicClassGoogleCalendarId || '')
     ) {
+      return true;
+    }
+    if (await loadLinkedSchoolForInstructor(db, direct.id, data, true)) {
       return true;
     }
   }
@@ -398,6 +464,19 @@ export async function resolveCalendarOwner(
         'failed-precondition',
         'This instructor does not have a class calendar configured.',
       );
+    }
+    // If this instructor shares the exact same class calendar with a school they
+    // manage or are associated with (and has not opted to keep them separate),
+    // automatically resolve check-ins, QR codes, and balances to that school.
+    const linkedSchool = await loadLinkedSchoolForInstructor(db, docSnap.id, instructor, true);
+    if (linkedSchool) {
+      return {
+        ownerType: ClassCalendarOwnerType.School,
+        ownerId: linkedSchool.schoolId,
+        ownerDocId: linkedSchool.docId,
+        ownerName: linkedSchool.schoolName,
+        calendarId: extractGoogleCalendarId(linkedSchool.schoolClassGoogleCalendarId || '') || calendarId,
+      };
     }
     if (instructor.classCheckInEnabled !== true) {
       throw new HttpsError(

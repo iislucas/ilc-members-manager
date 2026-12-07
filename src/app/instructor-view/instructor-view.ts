@@ -25,6 +25,7 @@ import { masterLevelLabel } from '../../../functions/src/data-model/curriculum';
 import { InstructorPublicData, firestoreDocToInstructorPublicData } from '../../../functions/src/data-model/members';
 import { School } from '../../../functions/src/data-model/schools';
 import { extractGoogleCalendarId } from '../../../functions/src/calendar.types';
+import { findLinkedSchoolForInstructorCalendar } from '../../../functions/src/data-model/class-attendance';
 import { collection, getDocs, getFirestore, query, where, limit } from 'firebase/firestore';
 import { FIREBASE_APP, AppPathPatterns, Views } from '../app.config';
 import { FindInstructorsService } from '../find-instructors.service';
@@ -113,17 +114,52 @@ export class InstructorViewComponent implements OnInit {
     return null;
   });
 
-  // Attendance & QR management route for this instructor or admins when check-in is opted in.
+  // Associated/managed school sharing the same class calendar ID (unless instructor opted to keep separate).
+  linkedSchoolForCalendar = computed<School | null>(() => {
+    const i = this.instructor();
+    if (!i) return null;
+    const schools = this.dataService.schools?.entries?.() ?? [];
+    return findLinkedSchoolForInstructorCalendar(i, schools);
+  });
+
+  // Public class calendar route (redirects to shared school calendar when linked).
+  classCalendarHref = computed<string>(() => {
+    const i = this.instructor();
+    if (!i || !extractGoogleCalendarId(i.publicClassGoogleCalendarId || '')) return '';
+    const linked = this.linkedSchoolForCalendar();
+    if (linked?.schoolId) {
+      return `/calendar/school/${encodeURIComponent(linked.schoolId)}`;
+    }
+    if (!i.instructorId) return '';
+    return `/calendar/instructor/${encodeURIComponent(i.instructorId)}`;
+  });
+
+  // Attendance & QR management route for this instructor (or linked school) when check-in is opted in.
   instructorAttendanceHref = computed<string | null>(() => {
     const user = this.firebaseState.user();
     const i = this.instructor();
+    if (!user || !i || !this.featureFlags.classCheckInAvailable()) return null;
+
+    const linked = this.linkedSchoolForCalendar();
+    if (linked?.schoolId && linked.classCheckInEnabled === true) {
+      const managesSchool =
+        user.isAdmin ||
+        user.schoolsManaged.includes(linked.docId) ||
+        user.schoolsManaged.includes(linked.schoolId) ||
+        (!!linked.ownerMemberDocId && user.member.docId === linked.ownerMemberDocId) ||
+        (!!user.member.instructorId &&
+          (linked.ownerInstructorId === user.member.instructorId ||
+            (linked.managerInstructorIds || []).includes(user.member.instructorId)));
+      if (!managesSchool) return null;
+      return this.routingService.hrefForView(Views.SchoolAttendance, {
+        schoolId: linked.schoolId,
+      });
+    }
+
     if (
-      !user ||
-      !i ||
       !i.instructorId ||
       i.classCheckInEnabled !== true ||
-      !extractGoogleCalendarId(i.publicClassGoogleCalendarId || '') ||
-      !this.featureFlags.classCheckInAvailable()
+      !extractGoogleCalendarId(i.publicClassGoogleCalendarId || '')
     ) {
       return null;
     }
@@ -136,17 +172,34 @@ export class InstructorViewComponent implements OnInit {
     });
   });
 
-  // Check-in settings route for this instructor or admins when check-in is opted in.
+  // Check-in settings route for this instructor (or linked school) when check-in is opted in.
   instructorCheckInSettingsHref = computed<string | null>(() => {
     const user = this.firebaseState.user();
     const i = this.instructor();
+    if (!user || !i || !this.featureFlags.classCheckInAvailable()) return null;
+
+    const linked = this.linkedSchoolForCalendar();
+    if (linked?.schoolId && linked.classCheckInEnabled === true) {
+      const managesSchool =
+        user.isAdmin ||
+        user.schoolsManaged.includes(linked.docId) ||
+        user.schoolsManaged.includes(linked.schoolId) ||
+        (!!linked.ownerMemberDocId && user.member.docId === linked.ownerMemberDocId) ||
+        (!!user.member.instructorId &&
+          (linked.ownerInstructorId === user.member.instructorId ||
+            (linked.managerInstructorIds || []).includes(user.member.instructorId)));
+      if (!managesSchool) return null;
+      return this.routingService.hrefForView(
+        Views.SchoolAttendance,
+        { schoolId: linked.schoolId },
+        { tab: 'settings' },
+      );
+    }
+
     if (
-      !user ||
-      !i ||
       !i.instructorId ||
       i.classCheckInEnabled !== true ||
-      !extractGoogleCalendarId(i.publicClassGoogleCalendarId || '') ||
-      !this.featureFlags.classCheckInAvailable()
+      !extractGoogleCalendarId(i.publicClassGoogleCalendarId || '')
     ) {
       return null;
     }
@@ -161,15 +214,20 @@ export class InstructorViewComponent implements OnInit {
     );
   });
 
-  // Link to the instructor's class check-in page when check-in is opted in and a calendar is configured.
+  // Link to the class check-in page (redirects to linked school when sharing a calendar ID).
   classCheckInHref = computed(() => {
     const i = this.instructor();
+    if (!i || !this.featureFlags.classCheckInAvailable()) return '';
+
+    const linked = this.linkedSchoolForCalendar();
+    if (linked?.schoolId && linked.classCheckInEnabled === true) {
+      return `/check-in/school/${encodeURIComponent(linked.schoolId)}`;
+    }
+
     if (
-      !i ||
       i.classCheckInEnabled !== true ||
       !extractGoogleCalendarId(i.publicClassGoogleCalendarId || '') ||
-      !i.instructorId ||
-      !this.featureFlags.classCheckInAvailable()
+      !i.instructorId
     ) {
       return '';
     }
