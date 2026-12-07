@@ -1,4 +1,4 @@
-<div class="app-container">
+<div class="app-container" [class.chat-viewport-mode]="isChatViewportView()">
   @let user = firebaseService.user();
 
   @if (!isMinimalAuthShell()) {
@@ -1330,6 +1330,20 @@
             <div></div>
           }
         }
+        @case (Views.SchoolChatThread) {
+          @defer (prefetch on idle) {
+            <app-school-chat
+              [routeSchoolDocId]="routingService.signals[Views.SchoolChatThread].pathVars.schoolDocId()"
+              [routeChannelId]="routingService.signals[Views.SchoolChatThread].pathVars.channelId()"
+              [routeThreadId]="routingService.signals[Views.SchoolChatThread].pathVars.threadId()"
+              (titleLoaded)="onChatTitleLoaded($event)"
+            ></app-school-chat>
+          } @loading (minimum 150ms) {
+            <app-spinner class="view-loading">Loading school chat...</app-spinner>
+          } @placeholder {
+            <div></div>
+          }
+        }
         @case (Views.AdminSupportInbox) {
           @if (user.isAdmin) {
             @defer {
@@ -1419,12 +1433,12 @@
       }
     }
   </main>
-  @if (!isMinimalAuthShell()) {
+  @if (!isMinimalAuthShell() && !isChatViewportView()) {
     <app-footer></app-footer>
   }
 </div>
 <app-update-notification></app-update-notification>
-@if (!isMinimalAuthShell()) {
+@if (!isMinimalAuthShell() && !isChatViewportView()) {
   <a
     class="share-page-link"
     [class.copied]="shareCopied()"

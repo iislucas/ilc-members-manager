@@ -1,17 +1,15 @@
 /* school-chat-actions.ts
  *
  * Server-validated Callable Cloud Functions and injectable core handlers for
- * School Chat (shared school channels + private student-to-managers DMs).
+ * 3-level School Chat:
+ *   Level 1: Channel (`/schools/{schoolDocId}/chat_channels/{channelId}`)
+ *   Level 2: Thread  (`.../chat_channels/{channelId}/threads/{threadId}`)
+ *   Level 3: Message (`.../threads/{threadId}/messages/{messageId}`)
  *
- * Security model:
- * - Direct client writes to `chat_channels`, `messages`, and `chat_member_states`
- *   are denied in `firestore.rules`; all state mutations go through these callables.
- * - Real-time reads happen directly over Firestore `onSnapshot` listeners gated
- *   by `firestore.rules`.
- * - Multi-emoji reactions use Firestore transactions so concurrent clicks never
- *   clobber each other.
- * - Notifications maintain ONE live notification per channel/DM per recipient
- *   and send coalesced Web Push banners clearly labelled with School & Channel.
+ * Includes reply-to references & partial quote excerpts (`replyTo`),
+ * multi-emoji transactional reactions, retrospective editing, moderation
+ * soft-deletion, per-channel notification subscriptions, and live per-thread
+ * In-App + Web Push notifications clearly labelled with School & Channel.
  */
 
 import { onCall, HttpsError, CallableRequest } from 'firebase-functions/v2/https';
@@ -31,6 +29,8 @@ import {
 import { School, firestoreDocToSchool } from '../data-model/schools';
 import { ACL } from '../data-model/system';
 import {
+  CreateSchoolChatThreadRequest,
+  CreateSchoolChatThreadResponse,
   DEFAULT_SCHOOL_CHAT_CHANNELS,
   DeleteSchoolChatMessageRequest,
   DeleteSchoolChatMessageResponse,
@@ -49,6 +49,8 @@ import {
   SchoolChatMemberState,
   SchoolChatMessage,
   SchoolChatPostingPolicy,
+  SchoolChatReplyRef,
+  SchoolChatThread,
   SendSchoolChatMessageRequest,
   SendSchoolChatMessageResponse,
   SetSchoolChatEnabledRequest,
@@ -57,11 +59,16 @@ import {
   ToggleSchoolChatReactionResponse,
   UpdateSchoolChatSubscriptionRequest,
   UpdateSchoolChatSubscriptionResponse,
+  UpdateSchoolChatThreadTitleRequest,
+  UpdateSchoolChatThreadTitleResponse,
   buildSchoolChatNotificationDocId,
   buildStudentDmChannelId,
+  buildThreadReadKey,
+  deriveThreadTitleFromBody,
   firestoreDocToSchoolChatChannel,
   firestoreDocToSchoolChatMemberState,
   firestoreDocToSchoolChatMessage,
+  firestoreDocToSchoolChatThread,
   formatSchoolChatNotificationMarkdown,
   formatSchoolChatPushTitle,
   isChannelSubscribed,
@@ -75,7 +82,9 @@ import { sendWebPushForNotification } from '../send-push';
 const vapidPrivateKey = defineSecret('VAPID_PRIVATE_KEY');
 
 const MAX_BODY_LEN = 8000;
+const MAX_THREAD_TITLE_LEN = 120;
 const MAX_CHANNEL_DESC_LEN = 300;
+const MAX_QUOTED_TEXT_LEN = 400;
 const MAX_ATTACHMENTS = 6;
 const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 const MAX_DISTINCT_EMOJIS_PER_MESSAGE = 24;
@@ -254,7 +263,6 @@ async function loadSchoolAndCaller(
     };
   }
 
-  // Fallback for admins whose ACL might not have a linked memberDocId
   const authorRole = isSchoolManager
     ? SchoolChatAuthorRole.Manager
     : isAdmin
@@ -330,7 +338,6 @@ async function collectSchoolManagerMemberDocIds(
     managerDocIds.add(school.ownerMemberDocId.trim());
   }
 
-  // Resolve managers via ACL cache (`schoolDocIds array-contains school.docId`)
   const aclSnap = await db
     .collection(FirestoreCollection.Acl)
     .where('schoolDocIds', 'array-contains', school.docId)
@@ -343,7 +350,6 @@ async function collectSchoolManagerMemberDocIds(
     }
   }
 
-  // Also resolve owner/manager instructorIds directly in case ACL hasn't cached yet
   const instIds = Array.from(
     new Set(
       [school.ownerInstructorId, ...(school.managerInstructorIds || [])]
@@ -365,14 +371,15 @@ async function collectSchoolManagerMemberDocIds(
   return managerDocIds;
 }
 
-async function dismissChannelNotification(
+async function dismissThreadNotification(
   db: admin.firestore.Firestore,
   memberDocId: string,
   schoolDocId: string,
   channelId: string,
+  threadId?: string,
 ): Promise<void> {
   if (!memberDocId || memberDocId.includes('@')) return;
-  const notifDocId = buildSchoolChatNotificationDocId(schoolDocId, channelId);
+  const notifDocId = buildSchoolChatNotificationDocId(schoolDocId, channelId, threadId);
   const notifRef = db
     .collection(FirestoreCollection.Members)
     .doc(memberDocId)
@@ -382,6 +389,176 @@ async function dismissChannelNotification(
   if (snap.exists && snap.data()?.dismissed !== true) {
     await notifRef.update({ dismissed: true });
   }
+}
+
+async function dispatchSchoolChatNotifications(params: {
+  db: admin.firestore.Firestore;
+  school: School;
+  schoolRef: admin.firestore.DocumentReference;
+  channel: SchoolChatChannel;
+  threadId: string;
+  threadTitle: string;
+  messageId: string;
+  preview: string;
+  now: string;
+  caller: SchoolChatCallerContext;
+  pushVapidPrivateKey: string;
+}): Promise<number> {
+  const {
+    db,
+    school,
+    schoolRef,
+    channel,
+    threadId,
+    threadTitle,
+    messageId,
+    preview,
+    now,
+    caller,
+    pushVapidPrivateKey,
+  } = params;
+
+  let notifiedCount = 0;
+  try {
+    const recipientDocIds = new Set<string>();
+    const managerDocIds = await collectSchoolManagerMemberDocIds(db, school);
+
+    if (channel.kind === SchoolChatChannelKind.Channel) {
+      const studentsSnap = await schoolRef.collection(FirestoreSubcollection.Members).get();
+      for (const doc of studentsSnap.docs) {
+        recipientDocIds.add(doc.id);
+      }
+      for (const mId of managerDocIds) {
+        recipientDocIds.add(mId);
+      }
+    } else if (channel.kind === SchoolChatChannelKind.StudentDm) {
+      for (const mId of managerDocIds) {
+        recipientDocIds.add(mId);
+      }
+      if (channel.studentMemberDocId) {
+        recipientDocIds.add(channel.studentMemberDocId);
+      }
+    }
+
+    for (const selfId of caller.memberDocIds) {
+      recipientDocIds.delete(selfId);
+    }
+    recipientDocIds.delete(caller.activeMemberDocId);
+
+    if (recipientDocIds.size === 0) return 0;
+
+    const statesSnap = await schoolRef.collection(FirestoreSubcollection.ChatMemberStates).get();
+    const stateByMember = new Map<string, SchoolChatMemberState>();
+    for (const doc of statesSnap.docs) {
+      stateByMember.set(doc.id, firestoreDocToSchoolChatMemberState(doc));
+    }
+
+    const notifDocId = buildSchoolChatNotificationDocId(school.docId, channel.docId, threadId);
+    const deepLinkUrl = `/chat/${encodeURIComponent(school.docId)}/${encodeURIComponent(channel.docId)}/${encodeURIComponent(threadId)}`;
+
+    await Promise.allSettled(
+      Array.from(recipientDocIds).map(async (recipientMemberDocId) => {
+        const state = stateByMember.get(recipientMemberDocId);
+        if (!isChannelSubscribed(channel, state)) {
+          return;
+        }
+
+        const isRecipientStudent =
+          channel.kind === SchoolChatChannelKind.StudentDm &&
+          channel.studentMemberDocId === recipientMemberDocId;
+
+        const notifRef = db
+          .collection(FirestoreCollection.Members)
+          .doc(recipientMemberDocId)
+          .collection(FirestoreSubcollection.Notifications)
+          .doc(notifDocId);
+        const existingNotifSnap = await notifRef.get();
+        let unreadCount = 1;
+        if (existingNotifSnap.exists) {
+          const existingNotif = existingNotifSnap.data() as Partial<MemberNotification>;
+          if (existingNotif.dismissed !== true) {
+            const prevData = existingNotif.data as Partial<NotificationSchoolChatData> | undefined;
+            unreadCount = (typeof prevData?.unreadCount === 'number' ? prevData.unreadCount : 1) + 1;
+          }
+        }
+
+        const markdown = formatSchoolChatNotificationMarkdown({
+          schoolDocId: school.docId,
+          schoolName: school.schoolName,
+          channelId: channel.docId,
+          channelName: channel.name,
+          channelKind: channel.kind,
+          threadId,
+          threadTitle,
+          authorName: caller.displayName,
+          preview,
+          unreadCount,
+          isRecipientStudent,
+        });
+
+        const notifPayload: Omit<MemberNotification, 'docId'> & { docId: string } = {
+          docId: notifDocId,
+          kind: NotificationKind.SchoolChatMessage,
+          markdown,
+          createdAt: now,
+          dismissed: false,
+          audience: NotificationAudience.You,
+          data: {
+            schoolDocId: school.docId,
+            schoolId: school.schoolId,
+            schoolName: school.schoolName,
+            channelId: channel.docId,
+            channelName: channel.name,
+            channelKind: channel.kind,
+            threadId,
+            threadTitle,
+            lastMessageId: messageId,
+            lastAuthorName: caller.displayName,
+            unreadCount,
+          },
+        };
+
+        await createMemberNotification(db, recipientMemberDocId, notifPayload);
+        notifiedCount++;
+
+        if (pushVapidPrivateKey) {
+          const pushTitle = formatSchoolChatPushTitle({
+            schoolName: school.schoolName,
+            channelName: channel.name,
+            channelKind: channel.kind,
+            isRecipientStudent,
+          });
+          const topicPrefix = threadTitle ? `[${threadTitle}] ` : '';
+          const pushBody = preview
+            ? `${topicPrefix}${caller.displayName}: ${preview}`
+            : `${topicPrefix}${caller.displayName} sent a message`;
+          await sendWebPushForNotification(
+            db,
+            recipientMemberDocId,
+            notifDocId,
+            notifPayload,
+            pushVapidPrivateKey,
+            {
+              title: pushTitle,
+              body: pushBody,
+              tag: `school_chat_${school.docId}_${channel.docId}_${threadId}`,
+              url: deepLinkUrl,
+            },
+          );
+        }
+      }),
+    );
+  } catch (err) {
+    logger.error('Failed dispatching school chat notifications', {
+      schoolDocId: school.docId,
+      channelId: channel.docId,
+      threadId,
+      messageId,
+      err,
+    });
+  }
+
+  return notifiedCount;
 }
 
 // ---------------------------------------------------------------------------
@@ -429,6 +606,7 @@ export async function setSchoolChatEnabledCore(
           defaultSubscribed: preset.defaultSubscribed,
           sortOrder: preset.sortOrder,
           archived: false,
+          threadCount: 0,
           messageCount: 0,
           createdAt: now,
           createdByMemberDocId: caller.activeMemberDocId,
@@ -492,7 +670,7 @@ export async function saveSchoolChatChannelCore(
     }
     const existing = firestoreDocToSchoolChatChannel(snap);
     if (existing.kind !== SchoolChatChannelKind.Channel) {
-      throw new HttpsError('invalid-argument', 'Direct message rooms cannot be edited as channels.');
+      throw new HttpsError('invalid-argument', 'Direct message spaces cannot be edited as channels.');
     }
 
     await channelRef.update({
@@ -511,7 +689,6 @@ export async function saveSchoolChatChannelCore(
     };
   }
 
-  // Create new channel — pick unique docId starting from normalizedName
   const existingChannelsSnap = await channelsCol
     .where('kind', '==', SchoolChatChannelKind.Channel)
     .get();
@@ -544,6 +721,7 @@ export async function saveSchoolChatChannelCore(
     defaultSubscribed,
     sortOrder: maxOrder + 1,
     archived,
+    threadCount: 0,
     messageCount: 0,
     createdAt: now,
     createdByMemberDocId: caller.activeMemberDocId,
@@ -558,7 +736,7 @@ export async function saveSchoolChatChannelCore(
 }
 
 // ---------------------------------------------------------------------------
-// 3. Get or Create Private Student-to-Managers DM Room
+// 3. Get or Create Private Student-to-Managers DM Channel
 // ---------------------------------------------------------------------------
 
 export async function ensureSchoolStudentDmCore(
@@ -587,7 +765,6 @@ export async function ensureSchoolStudentDmCore(
     targetStudentDocId = caller.activeMemberDocId;
   }
 
-  // Students can only open their own DM room; managers/admins can open a DM with any student in the school
   const isSelf = caller.memberDocIds.includes(targetStudentDocId);
   if (!isSelf && !caller.isSchoolManager && !caller.isAdmin) {
     throw new HttpsError('permission-denied', 'You can only open your own Message Instructors chat.');
@@ -596,7 +773,6 @@ export async function ensureSchoolStudentDmCore(
     throw new HttpsError('permission-denied', 'You must belong to this school to message its instructors.');
   }
 
-  // Verify the target student exists
   const studentSnap = await db.collection(FirestoreCollection.Members).doc(targetStudentDocId).get();
   if (!studentSnap.exists) {
     throw new HttpsError('not-found', 'Student member profile not found.');
@@ -629,6 +805,7 @@ export async function ensureSchoolStudentDmCore(
     studentMemberDocId: targetStudentDocId,
     studentMemberName: studentName,
     studentMemberId: student.memberId || '',
+    threadCount: 0,
     messageCount: 0,
     createdAt: now,
     createdByMemberDocId: caller.activeMemberDocId,
@@ -643,15 +820,15 @@ export async function ensureSchoolStudentDmCore(
 }
 
 // ---------------------------------------------------------------------------
-// 4. Send Message + Dispatch Live Channel Notifications & Web Push
+// 4. Create a New Thread / Topic (with its Opening Message)
 // ---------------------------------------------------------------------------
 
-export async function sendSchoolChatMessageCore(
+export async function createSchoolChatThreadCore(
   db: admin.firestore.Firestore,
   auth: CallableRequest['auth'],
-  req: SendSchoolChatMessageRequest,
+  req: CreateSchoolChatThreadRequest,
   pushVapidPrivateKey = '',
-): Promise<SendSchoolChatMessageResponse> {
+): Promise<CreateSchoolChatThreadResponse> {
   const { school, schoolRef, caller } = await loadSchoolAndCaller(
     db,
     auth,
@@ -674,19 +851,229 @@ export async function sendSchoolChatMessageCore(
   const bodyText = (req.bodyText || '').trim();
   const attachments = sanitizeChatAttachments(req.attachments, school.docId, channelId);
   if (!bodyText && attachments.length === 0) {
+    throw new HttpsError('invalid-argument', 'Opening message must include text or at least one image.');
+  }
+  if (bodyText.length > MAX_BODY_LEN) {
+    throw new HttpsError('invalid-argument', `Message must be ${MAX_BODY_LEN} characters or fewer.`);
+  }
+
+  const rawTitle = (req.title || '').trim().slice(0, MAX_THREAD_TITLE_LEN);
+  const title = rawTitle || deriveThreadTitleFromBody(bodyText, attachments.length);
+  const preview = makeChatPreview(bodyText, attachments.length);
+  const now = new Date().toISOString();
+
+  const threadsCol = channelRef.collection(FirestoreSubcollection.Threads);
+  const threadRef = threadsCol.doc();
+  const msgRef = threadRef.collection(FirestoreSubcollection.Messages).doc();
+
+  const clientMessageId =
+    typeof req.clientMessageId === 'string' && req.clientMessageId.trim()
+      ? req.clientMessageId.trim().slice(0, 128)
+      : undefined;
+
+  const threadDoc: Omit<SchoolChatThread, 'docId'> = {
+    schoolDocId: school.docId,
+    channelId,
+    title,
+    starterMemberDocId: caller.activeMemberDocId,
+    starterName: caller.displayName,
+    starterRole: caller.authorRole,
+    firstMessagePreview: preview,
+    lastMessageId: msgRef.id,
+    lastMessageAt: now,
+    lastMessagePreview: preview,
+    lastMessageAuthorName: caller.displayName,
+    lastMessageAuthorMemberDocId: caller.activeMemberDocId,
+    messageCount: 1,
+    archived: false,
+    createdAt: now,
+    lastUpdated: FieldValue.serverTimestamp(),
+  };
+
+  const messageDoc: Omit<SchoolChatMessage, 'docId'> = {
+    schoolDocId: school.docId,
+    channelId,
+    threadId: threadRef.id,
+    ...(clientMessageId ? { clientMessageId } : {}),
+    authorMemberDocId: caller.activeMemberDocId,
+    authorName: caller.displayName,
+    authorRole: caller.authorRole,
+    bodyText,
+    attachments,
+    reactions: {},
+    createdAt: now,
+    serverUpdatedAt: FieldValue.serverTimestamp(),
+  };
+
+  const batch = db.batch();
+  batch.set(threadRef, threadDoc);
+  batch.set(msgRef, messageDoc);
+  batch.update(channelRef, {
+    schoolName: school.schoolName,
+    threadCount: FieldValue.increment(1),
+    lastThreadId: threadRef.id,
+    lastThreadTitle: title,
+    lastMessageId: msgRef.id,
+    lastMessageAt: now,
+    lastMessagePreview: preview,
+    lastMessageAuthorName: caller.displayName,
+    lastMessageAuthorMemberDocId: caller.activeMemberDocId,
+    messageCount: FieldValue.increment(1),
+    lastUpdated: FieldValue.serverTimestamp(),
+  });
+
+  if (caller.activeMemberDocId && !caller.activeMemberDocId.includes('@')) {
+    const senderStateRef = schoolRef
+      .collection(FirestoreSubcollection.ChatMemberStates)
+      .doc(caller.activeMemberDocId);
+    batch.set(
+      senderStateRef,
+      {
+        memberDocId: caller.activeMemberDocId,
+        schoolDocId: school.docId,
+        lastReadAtByThread: { [buildThreadReadKey(channelId, threadRef.id)]: now },
+        lastReadAtByChannel: { [channelId]: now },
+        updatedAt: now,
+      },
+      { merge: true },
+    );
+  }
+  await batch.commit();
+
+  const notifiedCount = await dispatchSchoolChatNotifications({
+    db,
+    school,
+    schoolRef,
+    channel,
+    threadId: threadRef.id,
+    threadTitle: title,
+    messageId: msgRef.id,
+    preview,
+    now,
+    caller,
+    pushVapidPrivateKey,
+  });
+
+  return {
+    success: true,
+    thread: { ...threadDoc, docId: threadRef.id },
+    messageId: msgRef.id,
+    notifiedCount,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 5. Rename Thread / Topic Title
+// ---------------------------------------------------------------------------
+
+export async function updateSchoolChatThreadTitleCore(
+  db: admin.firestore.Firestore,
+  auth: CallableRequest['auth'],
+  req: UpdateSchoolChatThreadTitleRequest,
+): Promise<UpdateSchoolChatThreadTitleResponse> {
+  const { school, schoolRef, caller } = await loadSchoolAndCaller(db, auth, req.schoolDocId);
+  if (!school.chatEnabled) {
+    throw new HttpsError('failed-precondition', 'School Chat is not enabled for this school.');
+  }
+
+  const channelId = requireNonEmptyString(req.channelId, 'channelId');
+  const threadId = requireNonEmptyString(req.threadId, 'threadId');
+  const nextTitle = requireNonEmptyString(req.title, 'title').slice(0, MAX_THREAD_TITLE_LEN);
+
+  const channelRef = schoolRef.collection(FirestoreSubcollection.ChatChannels).doc(channelId);
+  const threadRef = channelRef.collection(FirestoreSubcollection.Threads).doc(threadId);
+  const [channelSnap, threadSnap] = await Promise.all([channelRef.get(), threadRef.get()]);
+  if (!channelSnap.exists) {
+    throw new HttpsError('not-found', 'Chat channel not found.');
+  }
+  if (!threadSnap.exists) {
+    throw new HttpsError('not-found', 'Thread not found.');
+  }
+
+  const channel = firestoreDocToSchoolChatChannel(channelSnap);
+  assertCanAccessChannel(caller, channel);
+  const thread = firestoreDocToSchoolChatThread(threadSnap);
+
+  const isStarter =
+    caller.memberDocIds.includes(thread.starterMemberDocId) ||
+    caller.activeMemberDocId === thread.starterMemberDocId;
+  if (!isStarter && !caller.isSchoolManager && !caller.isAdmin) {
+    throw new HttpsError(
+      'permission-denied',
+      'Only the topic starter or a school manager can rename this topic.',
+    );
+  }
+
+  const batch = db.batch();
+  batch.update(threadRef, {
+    title: nextTitle,
+    lastUpdated: FieldValue.serverTimestamp(),
+  });
+  if (channel.lastThreadId === threadId) {
+    batch.update(channelRef, {
+      lastThreadTitle: nextTitle,
+      lastUpdated: FieldValue.serverTimestamp(),
+    });
+  }
+  await batch.commit();
+
+  return { success: true, threadId, title: nextTitle };
+}
+
+// ---------------------------------------------------------------------------
+// 6. Send Message in a Thread (with Optional Reply-To / Quote Reference)
+// ---------------------------------------------------------------------------
+
+export async function sendSchoolChatMessageCore(
+  db: admin.firestore.Firestore,
+  auth: CallableRequest['auth'],
+  req: SendSchoolChatMessageRequest,
+  pushVapidPrivateKey = '',
+): Promise<SendSchoolChatMessageResponse> {
+  const { school, schoolRef, caller } = await loadSchoolAndCaller(
+    db,
+    auth,
+    req.schoolDocId,
+    req.memberDocId,
+  );
+  if (!school.chatEnabled) {
+    throw new HttpsError('failed-precondition', 'School Chat is not enabled for this school.');
+  }
+
+  const channelId = requireNonEmptyString(req.channelId, 'channelId');
+  const threadId = requireNonEmptyString(req.threadId, 'threadId');
+  const channelRef = schoolRef.collection(FirestoreSubcollection.ChatChannels).doc(channelId);
+  const threadRef = channelRef.collection(FirestoreSubcollection.Threads).doc(threadId);
+  const [channelSnap, threadSnap] = await Promise.all([channelRef.get(), threadRef.get()]);
+  if (!channelSnap.exists) {
+    throw new HttpsError('not-found', 'Chat channel not found.');
+  }
+  if (!threadSnap.exists) {
+    throw new HttpsError('not-found', 'Thread not found.');
+  }
+
+  const channel = firestoreDocToSchoolChatChannel(channelSnap);
+  assertCanPostInChannel(caller, channel);
+  const thread = firestoreDocToSchoolChatThread(threadSnap);
+  if (thread.archived) {
+    throw new HttpsError('failed-precondition', 'This thread has been archived.');
+  }
+
+  const bodyText = (req.bodyText || '').trim();
+  const attachments = sanitizeChatAttachments(req.attachments, school.docId, channelId);
+  if (!bodyText && attachments.length === 0) {
     throw new HttpsError('invalid-argument', 'Message must include text or at least one image.');
   }
   if (bodyText.length > MAX_BODY_LEN) {
     throw new HttpsError('invalid-argument', `Message must be ${MAX_BODY_LEN} characters or fewer.`);
   }
 
-  const messagesCol = channelRef.collection(FirestoreSubcollection.Messages);
+  const messagesCol = threadRef.collection(FirestoreSubcollection.Messages);
   const clientMessageId =
     typeof req.clientMessageId === 'string' && req.clientMessageId.trim()
       ? req.clientMessageId.trim().slice(0, 128)
       : undefined;
 
-  // Idempotency check for client retries
   if (clientMessageId) {
     const dupSnap = await messagesCol
       .where('clientMessageId', '==', clientMessageId)
@@ -703,6 +1090,29 @@ export async function sendSchoolChatMessageCore(
     }
   }
 
+  // Validate and resolve optional replyTo reference against the target message in this thread
+  let resolvedReplyTo: SchoolChatReplyRef | undefined;
+  if (req.replyTo?.messageId?.trim()) {
+    const targetMsgId = req.replyTo.messageId.trim();
+    const targetSnap = await messagesCol.doc(targetMsgId).get();
+    if (!targetSnap.exists) {
+      throw new HttpsError('not-found', 'Referenced message to reply to was not found in this thread.');
+    }
+    const targetMsg = firestoreDocToSchoolChatMessage(targetSnap);
+    const quotedText =
+      typeof req.replyTo.quotedText === 'string' && req.replyTo.quotedText.trim()
+        ? req.replyTo.quotedText.trim().slice(0, MAX_QUOTED_TEXT_LEN)
+        : undefined;
+    resolvedReplyTo = {
+      messageId: targetMsg.docId,
+      authorName: targetMsg.authorName,
+      snippet: targetMsg.deleted
+        ? 'Message deleted'
+        : makeChatPreview(targetMsg.bodyText, targetMsg.attachments.length, 120),
+      ...(quotedText ? { quotedText } : {}),
+    };
+  }
+
   const now = new Date().toISOString();
   const msgRef = messagesCol.doc();
   const preview = makeChatPreview(bodyText, attachments.length);
@@ -710,12 +1120,14 @@ export async function sendSchoolChatMessageCore(
   const messageDoc: Omit<SchoolChatMessage, 'docId'> = {
     schoolDocId: school.docId,
     channelId,
+    threadId,
     ...(clientMessageId ? { clientMessageId } : {}),
     authorMemberDocId: caller.activeMemberDocId,
     authorName: caller.displayName,
     authorRole: caller.authorRole,
     bodyText,
     attachments,
+    ...(resolvedReplyTo ? { replyTo: resolvedReplyTo } : {}),
     reactions: {},
     createdAt: now,
     serverUpdatedAt: FieldValue.serverTimestamp(),
@@ -723,8 +1135,19 @@ export async function sendSchoolChatMessageCore(
 
   const batch = db.batch();
   batch.set(msgRef, messageDoc);
+  batch.update(threadRef, {
+    lastMessageId: msgRef.id,
+    lastMessageAt: now,
+    lastMessagePreview: preview,
+    lastMessageAuthorName: caller.displayName,
+    lastMessageAuthorMemberDocId: caller.activeMemberDocId,
+    messageCount: FieldValue.increment(1),
+    lastUpdated: FieldValue.serverTimestamp(),
+  });
   batch.update(channelRef, {
     schoolName: school.schoolName,
+    lastThreadId: threadId,
+    lastThreadTitle: thread.title,
     lastMessageId: msgRef.id,
     lastMessageAt: now,
     lastMessagePreview: preview,
@@ -734,7 +1157,6 @@ export async function sendSchoolChatMessageCore(
     lastUpdated: FieldValue.serverTimestamp(),
   });
 
-  // Mark channel read for the sender so their own message isn't shown as unread
   if (caller.activeMemberDocId && !caller.activeMemberDocId.includes('@')) {
     const senderStateRef = schoolRef
       .collection(FirestoreSubcollection.ChatMemberStates)
@@ -744,6 +1166,7 @@ export async function sendSchoolChatMessageCore(
       {
         memberDocId: caller.activeMemberDocId,
         schoolDocId: school.docId,
+        lastReadAtByThread: { [buildThreadReadKey(channelId, threadId)]: now },
         lastReadAtByChannel: { [channelId]: now },
         updatedAt: now,
       },
@@ -752,142 +1175,19 @@ export async function sendSchoolChatMessageCore(
   }
   await batch.commit();
 
-  // Dispatch live channel notifications + Web Push to subscribed recipients
-  let notifiedCount = 0;
-  try {
-    const recipientDocIds = new Set<string>();
-    const managerDocIds = await collectSchoolManagerMemberDocIds(db, school);
-
-    if (channel.kind === SchoolChatChannelKind.Channel) {
-      const studentsSnap = await schoolRef.collection(FirestoreSubcollection.Members).get();
-      for (const doc of studentsSnap.docs) {
-        recipientDocIds.add(doc.id);
-      }
-      for (const mId of managerDocIds) {
-        recipientDocIds.add(mId);
-      }
-    } else if (channel.kind === SchoolChatChannelKind.StudentDm) {
-      for (const mId of managerDocIds) {
-        recipientDocIds.add(mId);
-      }
-      if (channel.studentMemberDocId) {
-        recipientDocIds.add(channel.studentMemberDocId);
-      }
-    }
-
-    // Never notify the sender (any of their linked profiles)
-    for (const selfId of caller.memberDocIds) {
-      recipientDocIds.delete(selfId);
-    }
-    recipientDocIds.delete(caller.activeMemberDocId);
-
-    if (recipientDocIds.size > 0) {
-      // Load all member chat states for this school in a single query
-      const statesSnap = await schoolRef.collection(FirestoreSubcollection.ChatMemberStates).get();
-      const stateByMember = new Map<string, SchoolChatMemberState>();
-      for (const doc of statesSnap.docs) {
-        stateByMember.set(doc.id, firestoreDocToSchoolChatMemberState(doc));
-      }
-
-      const notifDocId = buildSchoolChatNotificationDocId(school.docId, channelId);
-      const deepLinkUrl = `/chat/${encodeURIComponent(school.docId)}/${encodeURIComponent(channelId)}`;
-
-      await Promise.allSettled(
-        Array.from(recipientDocIds).map(async (recipientMemberDocId) => {
-          const state = stateByMember.get(recipientMemberDocId);
-          if (!isChannelSubscribed(channel, state)) {
-            return;
-          }
-
-          const isRecipientStudent =
-            channel.kind === SchoolChatChannelKind.StudentDm &&
-            channel.studentMemberDocId === recipientMemberDocId;
-
-          const notifRef = db
-            .collection(FirestoreCollection.Members)
-            .doc(recipientMemberDocId)
-            .collection(FirestoreSubcollection.Notifications)
-            .doc(notifDocId);
-          const existingNotifSnap = await notifRef.get();
-          let unreadCount = 1;
-          if (existingNotifSnap.exists) {
-            const existingNotif = existingNotifSnap.data() as Partial<MemberNotification>;
-            if (existingNotif.dismissed !== true) {
-              const prevData = existingNotif.data as Partial<NotificationSchoolChatData> | undefined;
-              unreadCount = (typeof prevData?.unreadCount === 'number' ? prevData.unreadCount : 1) + 1;
-            }
-          }
-
-          const markdown = formatSchoolChatNotificationMarkdown({
-            schoolDocId: school.docId,
-            schoolName: school.schoolName,
-            channelId,
-            channelName: channel.name,
-            channelKind: channel.kind,
-            authorName: caller.displayName,
-            preview,
-            unreadCount,
-            isRecipientStudent,
-          });
-
-          const notifPayload: Omit<MemberNotification, 'docId'> & { docId: string } = {
-            docId: notifDocId,
-            kind: NotificationKind.SchoolChatMessage,
-            markdown,
-            createdAt: now,
-            dismissed: false,
-            audience: NotificationAudience.You,
-            data: {
-              schoolDocId: school.docId,
-              schoolId: school.schoolId,
-              schoolName: school.schoolName,
-              channelId,
-              channelName: channel.name,
-              channelKind: channel.kind,
-              lastMessageId: msgRef.id,
-              lastAuthorName: caller.displayName,
-              unreadCount,
-            },
-          };
-
-          await createMemberNotification(db, recipientMemberDocId, notifPayload);
-          notifiedCount++;
-
-          if (pushVapidPrivateKey) {
-            const pushTitle = formatSchoolChatPushTitle({
-              schoolName: school.schoolName,
-              channelName: channel.name,
-              channelKind: channel.kind,
-              isRecipientStudent,
-            });
-            const pushBody = preview
-              ? `${caller.displayName}: ${preview}`
-              : `${caller.displayName} sent a message`;
-            await sendWebPushForNotification(
-              db,
-              recipientMemberDocId,
-              notifDocId,
-              notifPayload,
-              pushVapidPrivateKey,
-              {
-                title: pushTitle,
-                body: pushBody,
-                tag: `school_chat_${school.docId}_${channelId}`,
-                url: deepLinkUrl,
-              },
-            );
-          }
-        }),
-      );
-    }
-  } catch (err) {
-    logger.error('Failed dispatching school chat notifications', {
-      schoolDocId: school.docId,
-      channelId,
-      messageId: msgRef.id,
-      err,
-    });
-  }
+  const notifiedCount = await dispatchSchoolChatNotifications({
+    db,
+    school,
+    schoolRef,
+    channel,
+    threadId,
+    threadTitle: thread.title,
+    messageId: msgRef.id,
+    preview,
+    now,
+    caller,
+    pushVapidPrivateKey,
+  });
 
   return {
     success: true,
@@ -898,7 +1198,7 @@ export async function sendSchoolChatMessageCore(
 }
 
 // ---------------------------------------------------------------------------
-// 5. Retrospective Message Edit (Author Only)
+// 7. Retrospective Message Edit (Author Only)
 // ---------------------------------------------------------------------------
 
 export async function editSchoolChatMessageCore(
@@ -912,6 +1212,7 @@ export async function editSchoolChatMessageCore(
   }
 
   const channelId = requireNonEmptyString(req.channelId, 'channelId');
+  const threadId = requireNonEmptyString(req.threadId, 'threadId');
   const messageId = requireNonEmptyString(req.messageId, 'messageId');
   const nextBody = (req.bodyText || '').trim();
   if (!nextBody) {
@@ -922,17 +1223,20 @@ export async function editSchoolChatMessageCore(
   }
 
   const channelRef = schoolRef.collection(FirestoreSubcollection.ChatChannels).doc(channelId);
-  const msgRef = channelRef.collection(FirestoreSubcollection.Messages).doc(messageId);
-  const [channelSnap, msgSnap] = await Promise.all([channelRef.get(), msgRef.get()]);
-  if (!channelSnap.exists) {
-    throw new HttpsError('not-found', 'Chat channel not found.');
-  }
-  if (!msgSnap.exists) {
-    throw new HttpsError('not-found', 'Message not found.');
-  }
+  const threadRef = channelRef.collection(FirestoreSubcollection.Threads).doc(threadId);
+  const msgRef = threadRef.collection(FirestoreSubcollection.Messages).doc(messageId);
+  const [channelSnap, threadSnap, msgSnap] = await Promise.all([
+    channelRef.get(),
+    threadRef.get(),
+    msgRef.get(),
+  ]);
+  if (!channelSnap.exists) throw new HttpsError('not-found', 'Chat channel not found.');
+  if (!threadSnap.exists) throw new HttpsError('not-found', 'Thread not found.');
+  if (!msgSnap.exists) throw new HttpsError('not-found', 'Message not found.');
 
   const channel = firestoreDocToSchoolChatChannel(channelSnap);
   assertCanAccessChannel(caller, channel);
+  const thread = firestoreDocToSchoolChatThread(threadSnap);
 
   const msg = firestoreDocToSchoolChatMessage(msgSnap);
   if (msg.deleted) {
@@ -946,15 +1250,22 @@ export async function editSchoolChatMessageCore(
   }
 
   const editedAt = new Date().toISOString();
+  const nextPreview = makeChatPreview(nextBody, msg.attachments.length);
   const batch = db.batch();
   batch.update(msgRef, {
     bodyText: nextBody,
     editedAt,
     serverUpdatedAt: FieldValue.serverTimestamp(),
   });
+  if (thread.lastMessageId === messageId) {
+    batch.update(threadRef, {
+      lastMessagePreview: nextPreview,
+      lastUpdated: FieldValue.serverTimestamp(),
+    });
+  }
   if (channel.lastMessageId === messageId) {
     batch.update(channelRef, {
-      lastMessagePreview: makeChatPreview(nextBody, msg.attachments.length),
+      lastMessagePreview: nextPreview,
       lastUpdated: FieldValue.serverTimestamp(),
     });
   }
@@ -964,7 +1275,7 @@ export async function editSchoolChatMessageCore(
 }
 
 // ---------------------------------------------------------------------------
-// 6. Soft-Delete Message (Author, School Manager, or HQ Admin)
+// 8. Soft-Delete Message (Author, School Manager, or HQ Admin)
 // ---------------------------------------------------------------------------
 
 export async function deleteSchoolChatMessageCore(
@@ -978,20 +1289,24 @@ export async function deleteSchoolChatMessageCore(
   }
 
   const channelId = requireNonEmptyString(req.channelId, 'channelId');
+  const threadId = requireNonEmptyString(req.threadId, 'threadId');
   const messageId = requireNonEmptyString(req.messageId, 'messageId');
 
   const channelRef = schoolRef.collection(FirestoreSubcollection.ChatChannels).doc(channelId);
-  const msgRef = channelRef.collection(FirestoreSubcollection.Messages).doc(messageId);
-  const [channelSnap, msgSnap] = await Promise.all([channelRef.get(), msgRef.get()]);
-  if (!channelSnap.exists) {
-    throw new HttpsError('not-found', 'Chat channel not found.');
-  }
-  if (!msgSnap.exists) {
-    throw new HttpsError('not-found', 'Message not found.');
-  }
+  const threadRef = channelRef.collection(FirestoreSubcollection.Threads).doc(threadId);
+  const msgRef = threadRef.collection(FirestoreSubcollection.Messages).doc(messageId);
+  const [channelSnap, threadSnap, msgSnap] = await Promise.all([
+    channelRef.get(),
+    threadRef.get(),
+    msgRef.get(),
+  ]);
+  if (!channelSnap.exists) throw new HttpsError('not-found', 'Chat channel not found.');
+  if (!threadSnap.exists) throw new HttpsError('not-found', 'Thread not found.');
+  if (!msgSnap.exists) throw new HttpsError('not-found', 'Message not found.');
 
   const channel = firestoreDocToSchoolChatChannel(channelSnap);
   assertCanAccessChannel(caller, channel);
+  const thread = firestoreDocToSchoolChatThread(threadSnap);
 
   const msg = firestoreDocToSchoolChatMessage(msgSnap);
   const isAuthor =
@@ -1016,6 +1331,12 @@ export async function deleteSchoolChatMessageCore(
     deletedByRole: caller.authorRole,
     serverUpdatedAt: FieldValue.serverTimestamp(),
   });
+  if (thread.lastMessageId === messageId) {
+    batch.update(threadRef, {
+      lastMessagePreview: 'Message deleted',
+      lastUpdated: FieldValue.serverTimestamp(),
+    });
+  }
   if (channel.lastMessageId === messageId) {
     batch.update(channelRef, {
       lastMessagePreview: 'Message deleted',
@@ -1028,7 +1349,7 @@ export async function deleteSchoolChatMessageCore(
 }
 
 // ---------------------------------------------------------------------------
-// 7. Toggle Multi-Emoji Reaction (Transactional)
+// 9. Toggle Multi-Emoji Reaction (Transactional)
 // ---------------------------------------------------------------------------
 
 export async function toggleSchoolChatReactionCore(
@@ -1047,6 +1368,7 @@ export async function toggleSchoolChatReactionCore(
   }
 
   const channelId = requireNonEmptyString(req.channelId, 'channelId');
+  const threadId = requireNonEmptyString(req.threadId, 'threadId');
   const messageId = requireNonEmptyString(req.messageId, 'messageId');
   const emoji = requireNonEmptyString(req.emoji, 'emoji');
   if (emoji.length > MAX_EMOJI_LEN) {
@@ -1059,10 +1381,14 @@ export async function toggleSchoolChatReactionCore(
     throw new HttpsError('not-found', 'Chat channel not found.');
   }
   const channel = firestoreDocToSchoolChatChannel(channelSnap);
-  // Note: anyone who can read the channel (including students in managers_only channels) can react!
   assertCanAccessChannel(caller, channel);
 
-  const msgRef = channelRef.collection(FirestoreSubcollection.Messages).doc(messageId);
+  const msgRef = channelRef
+    .collection(FirestoreSubcollection.Threads)
+    .doc(threadId)
+    .collection(FirestoreSubcollection.Messages)
+    .doc(messageId);
+
   const result = await db.runTransaction(async (tx) => {
     const msgSnap = await tx.get(msgRef);
     if (!msgSnap.exists) {
@@ -1101,7 +1427,7 @@ export async function toggleSchoolChatReactionCore(
 }
 
 // ---------------------------------------------------------------------------
-// 8. Update Per-Channel Notification Subscription
+// 10. Update Per-Channel Notification Subscription
 // ---------------------------------------------------------------------------
 
 export async function updateSchoolChatSubscriptionCore(
@@ -1145,15 +1471,11 @@ export async function updateSchoolChatSubscriptionCore(
     { merge: true },
   );
 
-  if (!subscribed) {
-    await dismissChannelNotification(db, caller.activeMemberDocId, school.docId, channelId);
-  }
-
   return { success: true, channelId, subscribed };
 }
 
 // ---------------------------------------------------------------------------
-// 9. Mark Channel Read & Dismiss Live Notification
+// 11. Mark Thread Read & Dismiss Live Notification
 // ---------------------------------------------------------------------------
 
 export async function markSchoolChatReadCore(
@@ -1169,6 +1491,7 @@ export async function markSchoolChatReadCore(
   );
 
   const channelId = requireNonEmptyString(req.channelId, 'channelId');
+  const threadId = requireNonEmptyString(req.threadId, 'threadId');
   const channelSnap = await schoolRef
     .collection(FirestoreSubcollection.ChatChannels)
     .doc(channelId)
@@ -1187,15 +1510,15 @@ export async function markSchoolChatReadCore(
     {
       memberDocId: caller.activeMemberDocId,
       schoolDocId: school.docId,
-      lastReadAtByChannel: { [channelId]: now },
+      lastReadAtByThread: { [buildThreadReadKey(channelId, threadId)]: now },
       updatedAt: now,
     },
     { merge: true },
   );
 
-  await dismissChannelNotification(db, caller.activeMemberDocId, school.docId, channelId);
+  await dismissThreadNotification(db, caller.activeMemberDocId, school.docId, channelId, threadId);
 
-  return { success: true, channelId, lastReadAt: now };
+  return { success: true, channelId, threadId, lastReadAt: now };
 }
 
 // ---------------------------------------------------------------------------
@@ -1215,6 +1538,23 @@ export const saveSchoolChatChannel = onCall<SaveSchoolChatChannelRequest>(
 export const ensureSchoolStudentDm = onCall<EnsureSchoolStudentDmRequest>(
   { cors: allowedOrigins },
   async (request) => ensureSchoolStudentDmCore(admin.firestore(), request.auth, request.data),
+);
+
+export const createSchoolChatThread = onCall<CreateSchoolChatThreadRequest>(
+  { cors: allowedOrigins, secrets: [vapidPrivateKey] },
+  async (request) =>
+    createSchoolChatThreadCore(
+      admin.firestore(),
+      request.auth,
+      request.data,
+      vapidPrivateKey.value(),
+    ),
+);
+
+export const updateSchoolChatThreadTitle = onCall<UpdateSchoolChatThreadTitleRequest>(
+  { cors: allowedOrigins },
+  async (request) =>
+    updateSchoolChatThreadTitleCore(admin.firestore(), request.auth, request.data),
 );
 
 export const sendSchoolChatMessage = onCall<SendSchoolChatMessageRequest>(

@@ -271,6 +271,8 @@ lazyAll(
     'setSchoolChatEnabled',
     'saveSchoolChatChannel',
     'ensureSchoolStudentDm',
+    'createSchoolChatThread',
+    'updateSchoolChatThreadTitle',
     'sendSchoolChatMessage',
     'editSchoolChatMessage',
     'deleteSchoolChatMessage',

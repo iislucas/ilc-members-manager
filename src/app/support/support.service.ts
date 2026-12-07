@@ -5,7 +5,7 @@
  * unified Support Inbox & In-App Admin Chat.
  */
 
-import { DestroyRef, effect, inject, Injectable, signal } from '@angular/core';
+import { DestroyRef, effect, inject, Injectable, Injector, signal } from '@angular/core';
 import {
   collection,
   doc,
@@ -21,6 +21,10 @@ import { getFunctions, httpsCallable } from 'firebase/functions';
 import { getDownloadURL, getStorage, ref, uploadBytes } from 'firebase/storage';
 import { FirebaseStateService } from '../firebase-state.service';
 import { DataManagerService } from '../data-manager.service';
+import {
+  CHAT_MESSAGE_CACHE_LIMIT,
+  IncrementalSyncService,
+} from '../incremental-sync.service';
 import { ACL } from '../../../functions/src/data-model/system';
 import {
   AddSupportInternalNoteRequest,
@@ -82,11 +86,21 @@ const ALLOWED_UPLOAD_TYPES = new Set([
 export class SupportService {
   private firebaseState = inject(FirebaseStateService);
   private dataManager = inject(DataManagerService, { optional: true });
+  private injector = inject(Injector);
   private destroyRef = inject(DestroyRef);
 
   private db = this.firebaseState.app ? getFirestore(this.firebaseState.app) : null;
   private functions = this.firebaseState.app ? getFunctions(this.firebaseState.app) : null;
   private storage = this.firebaseState.app ? getStorage(this.firebaseState.app) : null;
+
+  private get syncService(): IncrementalSyncService | null {
+    if (!this.firebaseState.app) return null;
+    try {
+      return this.injector.get(IncrementalSyncService, null);
+    } catch {
+      return null;
+    }
+  }
 
   // Live badge counts for admins (used in Navigation Menu & Home Admin card)
   readonly adminUnassignedCount = signal<number>(0);
@@ -174,6 +188,17 @@ export class SupportService {
       orderBy('lastMessageAt', 'desc'),
       limit(200),
     );
+    if (this.syncService) {
+      return this.syncService.watchCachedRealtime<SupportThread>({
+        cacheKey: 'support_threads_admin',
+        firestoreQuery: q,
+        docConverter: firestoreDocToSupportThread,
+        maxCachedEntries: 200,
+        keepTail: false,
+        onData: (threads) => onData(threads),
+        onError,
+      });
+    }
     return onSnapshot(
       q,
       (snap) => {
@@ -190,17 +215,37 @@ export class SupportService {
     onError?: (err: Error) => void,
   ): Unsubscribe {
     const normalizedEmail = (email || '').trim().toLowerCase();
+    const cacheKey = `support_threads_${memberDocId || normalizedEmail || 'me'}`;
     const byEmail = new Map<string, SupportThread>();
     const byMember = new Map<string, SupportThread>();
+    let disposed = false;
+    let hasAuthoritativeEmission = false;
+    let hydratedCount = 0;
 
-    const emitMerged = () => {
+    if (this.syncService) {
+      void this.syncService.readValidCachedEntries<SupportThread>(cacheKey).then((cached) => {
+        if (disposed || hasAuthoritativeEmission || !cached) return;
+        hydratedCount = cached.length;
+        onData(cached);
+      });
+    }
+
+    const emitMerged = (fromCache: boolean) => {
+      if (disposed) return;
       const merged = new Map<string, SupportThread>();
       for (const [id, t] of byEmail) merged.set(id, t);
       for (const [id, t] of byMember) merged.set(id, t);
       const list = Array.from(merged.values()).sort((a, b) =>
         (b.lastMessageAt || '').localeCompare(a.lastMessageAt || ''),
       );
+      if (fromCache && list.length === 0 && hydratedCount > 0) return;
+      if (!fromCache || list.length > 0) {
+        hasAuthoritativeEmission = true;
+      }
       onData(list);
+      if (this.syncService && (!fromCache || list.length > 0)) {
+        void this.syncService.saveCachedBundle(cacheKey, list.slice(0, 200));
+      }
     };
 
     const unsubs: Unsubscribe[] = [];
@@ -221,7 +266,7 @@ export class SupportService {
             for (const d of snap.docs) {
               byEmail.set(d.id, firestoreDocToSupportThread(d));
             }
-            emitMerged();
+            emitMerged(Boolean(snap.metadata?.fromCache));
           },
           (err) => onError?.(err),
         ),
@@ -243,7 +288,7 @@ export class SupportService {
             for (const d of snap.docs) {
               byMember.set(d.id, firestoreDocToSupportThread(d));
             }
-            emitMerged();
+            emitMerged(Boolean(snap.metadata?.fromCache));
           },
           (err) => onError?.(err),
         ),
@@ -251,6 +296,7 @@ export class SupportService {
     }
 
     return () => {
+      disposed = true;
       for (const u of unsubs) u();
     };
   }
@@ -286,21 +332,36 @@ export class SupportService {
         threadId,
         FirestoreSubcollection.Messages,
       ),
-      orderBy('createdAt', 'asc'),
-      limit(300),
+      orderBy('createdAt', 'desc'),
+      limit(CHAT_MESSAGE_CACHE_LIMIT),
     );
+    if (this.syncService) {
+      return this.syncService.watchCachedRealtime<SupportMessage>({
+        cacheKey: `support_messages_${threadId}`,
+        firestoreQuery: q,
+        docConverter: firestoreDocToSupportMessage,
+        transform: (items) => [...items].reverse(),
+        maxCachedEntries: CHAT_MESSAGE_CACHE_LIMIT,
+        keepTail: true,
+        includeMetadataChanges: true,
+        onData: (messages, meta) => onData(messages, meta),
+        onError,
+      });
+    }
     return onSnapshot(
       q,
       { includeMetadataChanges: true },
       (snap) => {
         const docMeta: Record<string, { fromCache: boolean; hasPendingWrites: boolean }> = {};
-        const messages = snap.docs.map((d) => {
-          docMeta[d.id] = {
-            fromCache: d.metadata.fromCache,
-            hasPendingWrites: d.metadata.hasPendingWrites,
-          };
-          return firestoreDocToSupportMessage(d);
-        });
+        const messages = snap.docs
+          .map((d) => {
+            docMeta[d.id] = {
+              fromCache: d.metadata.fromCache,
+              hasPendingWrites: d.metadata.hasPendingWrites,
+            };
+            return firestoreDocToSupportMessage(d);
+          })
+          .reverse();
         onData(messages, {
           fromCache: snap.metadata.fromCache,
           hasPendingWrites: snap.metadata.hasPendingWrites,

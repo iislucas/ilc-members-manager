@@ -231,7 +231,9 @@
     </div>
   }
 
-  @if (deliveryState() === 'failed') {
+  @if (deliveryState() === 'sending') {
+    <app-activity-bar [active]="true" label="Sending message..."></app-activity-bar>
+  } @else if (deliveryState() === 'failed') {
     <div class="failed-bar">
       <span class="failed-note">Message not saved on server yet (client only).</span>
       <div class="failed-actions">

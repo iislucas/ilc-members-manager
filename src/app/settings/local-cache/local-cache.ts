@@ -282,6 +282,11 @@ export class LocalCacheSettingsComponent implements OnInit {
     if (key.startsWith('members_admin_')) return 'Admin Members Directory';
     if (key.startsWith('school_members_')) return 'School Members Roster';
     if (key.startsWith('my_students_')) return 'Instructor Students Roster';
+    if (key.startsWith('chat_channels_')) return `School Chat Channels (${key.slice('chat_channels_'.length)})`;
+    if (key.startsWith('chat_threads_')) return `School Chat Topics (${key.slice('chat_threads_'.length)})`;
+    if (key.startsWith('chat_messages_')) return `School Chat Messages (${key.slice('chat_messages_'.length)})`;
+    if (key.startsWith('support_threads_')) return 'Support Conversations';
+    if (key.startsWith('support_messages_')) return `Support Messages (${key.slice('support_messages_'.length)})`;
     return key;
   }
 }

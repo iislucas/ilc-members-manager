@@ -1,16 +1,18 @@
 /* school-chat-actions.spec.ts
  *
- * Unit tests for School Chat Cloud Function core handlers:
+ * Unit tests for 3-level School Chat Cloud Function core handlers:
  * - School opt-in & default channel seeding (#class-updates, #general)
+ * - Creating threads/topics, renaming topics, and posting replies with optional replyTo/quotedText
  * - Role enforcement (managers_only vs everyone, private student DMs)
  * - Retrospective editing, soft-deletion, and multi-emoji transactional reactions
- * - Per-channel notification subscriptions, live per-channel notifications, and mark-read dismissal
+ * - Per-channel notification subscriptions, live per-thread notifications, and mark-read dismissal
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import * as admin from 'firebase-admin';
 import { CallableRequest } from 'firebase-functions/v2/https';
 import {
+  createSchoolChatThreadCore,
   deleteSchoolChatMessageCore,
   editSchoolChatMessageCore,
   ensureSchoolStudentDmCore,
@@ -20,11 +22,13 @@ import {
   setSchoolChatEnabledCore,
   toggleSchoolChatReactionCore,
   updateSchoolChatSubscriptionCore,
+  updateSchoolChatThreadTitleCore,
 } from './school-chat-actions';
 import {
   SchoolChatChannelKind,
   SchoolChatPostingPolicy,
   buildSchoolChatNotificationDocId,
+  buildThreadReadKey,
 } from '../data-model/school-chat';
 import { NotificationKind } from '../data-model/notifications';
 
@@ -48,7 +52,10 @@ function createMockFirestore(initialDocs: Record<string, Record<string, unknown>
   ): Record<string, unknown> {
     const out = structuredClone(existing);
     for (const [k, v] of Object.entries(incoming)) {
-      if (v && typeof v === 'object' && '_methodName' in (v as Record<string, unknown>)) {
+      if (v && typeof v === 'object' && 'operand' in (v as Record<string, unknown>)) {
+        const operand = Number((v as Record<string, unknown>)['operand'] ?? 0);
+        out[k] = Number(out[k] ?? 0) + operand;
+      } else if (v && typeof v === 'object' && '_methodName' in (v as Record<string, unknown>)) {
         const method = (v as Record<string, unknown>)['_methodName'];
         if (method === 'FieldValue.increment') {
           const operand = Number((v as Record<string, unknown>)['_operand'] ?? 0);
@@ -61,12 +68,17 @@ function createMockFirestore(initialDocs: Record<string, Record<string, unknown>
       } else if (
         v &&
         typeof v === 'object' &&
+        v.constructor?.name === 'ServerTimestampTransform'
+      ) {
+        out[k] = new Date().toISOString();
+      } else if (
+        v &&
+        typeof v === 'object' &&
         !Array.isArray(v) &&
         out[k] &&
         typeof out[k] === 'object' &&
         !Array.isArray(out[k])
       ) {
-        // Handle merge-friendly plain nested maps (like channelSubscriptions / lastReadAtByChannel)
         out[k] = { ...(out[k] as Record<string, unknown>), ...(v as Record<string, unknown>) };
       } else {
         out[k] = structuredClone(v);
@@ -265,16 +277,36 @@ function seedBaseSchoolFixture() {
       instructorIds: [],
       schoolDocIds: [],
     },
-    'members/m_mgr': { name: 'Lucas Manager', instructorId: '15', primarySchoolId: 'FR_PARIS', primarySchoolDocId: 'sch_paris' },
-    'members/m_alice': { name: 'Alice Student', memberId: 'FR101', primarySchoolId: 'FR_PARIS', primarySchoolDocId: 'sch_paris' },
-    'members/m_bob': { name: 'Bob Student', memberId: 'FR102', primarySchoolId: 'FR_PARIS', primarySchoolDocId: 'sch_paris' },
-    'members/m_out': { name: 'Outsider', memberId: 'US999', primarySchoolId: 'US_NY', primarySchoolDocId: 'sch_ny' },
+    'members/m_mgr': {
+      name: 'Lucas Manager',
+      instructorId: '15',
+      primarySchoolId: 'FR_PARIS',
+      primarySchoolDocId: 'sch_paris',
+    },
+    'members/m_alice': {
+      name: 'Alice Student',
+      memberId: 'FR101',
+      primarySchoolId: 'FR_PARIS',
+      primarySchoolDocId: 'sch_paris',
+    },
+    'members/m_bob': {
+      name: 'Bob Student',
+      memberId: 'FR102',
+      primarySchoolId: 'FR_PARIS',
+      primarySchoolDocId: 'sch_paris',
+    },
+    'members/m_out': {
+      name: 'Outsider',
+      memberId: 'US999',
+      primarySchoolId: 'US_NY',
+      primarySchoolDocId: 'sch_ny',
+    },
     'schools/sch_paris/members/m_alice': { name: 'Alice Student' },
     'schools/sch_paris/members/m_bob': { name: 'Bob Student' },
   });
 }
 
-describe('School Chat Cloud Function handlers', () => {
+describe('School Chat 3-level Cloud Function handlers', () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
@@ -305,25 +337,26 @@ describe('School Chat Cloud Function handlers', () => {
     );
   });
 
-  it('enforces posting policies, sends live per-channel notifications + push, and respects mutes', async () => {
+  it('creates threads with live per-thread notifications, respects mutes, and dismisses on read', async () => {
     const { db, store } = seedBaseSchoolFixture();
     await setSchoolChatEnabledCore(db, makeAuth('manager@example.com'), {
       schoolDocId: 'sch_paris',
       enabled: true,
     });
 
-    // Outsider cannot post in #general
+    // Outsider cannot create thread in #general
     await expect(
-      sendSchoolChatMessageCore(db, makeAuth('outsider@example.com'), {
+      createSchoolChatThreadCore(db, makeAuth('outsider@example.com'), {
         schoolDocId: 'sch_paris',
         channelId: 'general',
+        title: 'Hello',
         bodyText: 'Hello!',
       }),
     ).rejects.toThrow('must belong to this school');
 
-    // Student cannot post in managers_only #class-updates
+    // Student cannot create thread in managers_only #class-updates
     await expect(
-      sendSchoolChatMessageCore(db, makeAuth('alice@example.com'), {
+      createSchoolChatThreadCore(db, makeAuth('alice@example.com'), {
         schoolDocId: 'sch_paris',
         channelId: 'class-updates',
         bodyText: 'Can I post here?',
@@ -337,35 +370,49 @@ describe('School Chat Cloud Function handlers', () => {
       subscribed: false,
     });
 
-    // Manager posts in #class-updates -> Alice gets notified & pushed; Bob is muted; Manager excluded
-    const send1 = await sendSchoolChatMessageCore(
+    // Manager starts a new topic in #class-updates -> Alice notified & pushed; Bob muted
+    const created = await createSchoolChatThreadCore(
       db,
       makeAuth('manager@example.com'),
       {
         schoolDocId: 'sch_paris',
         channelId: 'class-updates',
+        title: 'Tonight class timing',
         bodyText: 'Class starts 15 min later tonight!',
       },
       'fake-vapid-key',
     );
-    expect(send1.notifiedCount).toBe(1);
+    expect(created.notifiedCount).toBe(1);
+    expect(created.thread.title).toBe('Tonight class timing');
+    expect(created.thread.messageCount).toBe(1);
+    expect(store.get('schools/sch_paris/chat_channels/class-updates')?.['threadCount']).toBe(1);
 
-    const notifId = buildSchoolChatNotificationDocId('sch_paris', 'class-updates');
+    const notifId = buildSchoolChatNotificationDocId(
+      'sch_paris',
+      'class-updates',
+      created.thread.docId,
+    );
     const aliceNotif1 = store.get(`members/m_alice/notifications/${notifId}`);
     expect(aliceNotif1?.['kind']).toBe(NotificationKind.SchoolChatMessage);
     expect(aliceNotif1?.['dismissed']).toBe(false);
-    expect(String(aliceNotif1?.['markdown'])).toContain('Paris ILC · #class-updates');
+    expect(String(aliceNotif1?.['markdown'])).toContain(
+      'Paris ILC · #class-updates · Tonight class timing',
+    );
+    expect(String(aliceNotif1?.['markdown'])).toContain(
+      `/chat/sch_paris/class-updates/${created.thread.docId}`,
+    );
     expect((aliceNotif1?.['data'] as Record<string, unknown>)?.['unreadCount']).toBe(1);
     expect(store.get(`members/m_bob/notifications/${notifId}`)).toBeUndefined();
     expect(sendWebPushForNotification).toHaveBeenCalledTimes(1);
 
-    // Second message updates the SAME live notification with unreadCount: 2
+    // Second message in the same thread updates the SAME live notification with unreadCount: 2
     await sendSchoolChatMessageCore(
       db,
       makeAuth('manager@example.com'),
       {
         schoolDocId: 'sch_paris',
         channelId: 'class-updates',
+        threadId: created.thread.docId,
         bodyText: 'Meet by the north gate.',
       },
       'fake-vapid-key',
@@ -374,32 +421,38 @@ describe('School Chat Cloud Function handlers', () => {
     expect((aliceNotif2?.['data'] as Record<string, unknown>)?.['unreadCount']).toBe(2);
     expect(String(aliceNotif2?.['markdown'])).toContain('(2 new messages)');
 
-    // Alice marks channel read -> live notification is dismissed
+    // Alice marks thread read -> live notification is dismissed & per-thread cursor stored
     await markSchoolChatReadCore(db, makeAuth('alice@example.com'), {
       schoolDocId: 'sch_paris',
       channelId: 'class-updates',
+      threadId: created.thread.docId,
     });
     expect(store.get(`members/m_alice/notifications/${notifId}`)?.['dismissed']).toBe(true);
+    const readKey = buildThreadReadKey('class-updates', created.thread.docId);
+    const aliceState = store.get('schools/sch_paris/chat_member_states/m_alice');
+    expect((aliceState?.['lastReadAtByThread'] as Record<string, string>)?.[readKey]).toBeTruthy();
   });
 
-  it('supports multi-emoji reactions even in managers_only channels, retrospective editing, and moderation deletion', async () => {
+  it('supports replyTo with quoted excerpts, topic rename, multi-emoji reactions, editing, and moderation', async () => {
     const { db, store } = seedBaseSchoolFixture();
     await setSchoolChatEnabledCore(db, makeAuth('manager@example.com'), {
       schoolDocId: 'sch_paris',
       enabled: true,
     });
 
-    // Manager posts announcement; student Alice adds 2 different emoji reactions
-    const announcement = await sendSchoolChatMessageCore(db, makeAuth('manager@example.com'), {
+    // Manager starts a thread in #class-updates; student Alice adds 2 different emoji reactions
+    const annThread = await createSchoolChatThreadCore(db, makeAuth('manager@example.com'), {
       schoolDocId: 'sch_paris',
       channelId: 'class-updates',
       bodyText: 'Park class is on!',
     });
+    expect(annThread.thread.title).toBe('Park class is on!');
 
     const r1 = await toggleSchoolChatReactionCore(db, makeAuth('alice@example.com'), {
       schoolDocId: 'sch_paris',
       channelId: 'class-updates',
-      messageId: announcement.messageId,
+      threadId: annThread.thread.docId,
+      messageId: annThread.messageId,
       emoji: '👍',
     });
     expect(r1.added).toBe(true);
@@ -407,35 +460,81 @@ describe('School Chat Cloud Function handlers', () => {
     const r2 = await toggleSchoolChatReactionCore(db, makeAuth('alice@example.com'), {
       schoolDocId: 'sch_paris',
       channelId: 'class-updates',
-      messageId: announcement.messageId,
+      threadId: annThread.thread.docId,
+      messageId: annThread.messageId,
       emoji: '🙏',
     });
     expect(r2.added).toBe(true);
     expect(Object.keys(r2.reactions).sort()).toEqual(['👍', '🙏']);
 
-    // Alice posts in #general and retrospectively edits her typo
-    const aliceMsg = await sendSchoolChatMessageCore(db, makeAuth('alice@example.com'), {
+    // Alice starts a thread in #general, renames it, and edits her typo
+    const aliceThread = await createSchoolChatThreadCore(db, makeAuth('alice@example.com'), {
       schoolDocId: 'sch_paris',
       channelId: 'general',
-      bodyText: 'Wehre is the park entrance?',
+      title: 'Park entrance?',
+      bodyText: 'Wehre is the north park entrance exactly?',
     });
+
+    const renameRes = await updateSchoolChatThreadTitleCore(db, makeAuth('alice@example.com'), {
+      schoolDocId: 'sch_paris',
+      channelId: 'general',
+      threadId: aliceThread.thread.docId,
+      title: 'North park entrance location',
+    });
+    expect(renameRes.title).toBe('North park entrance location');
+    expect(
+      store.get(`schools/sch_paris/chat_channels/general/threads/${aliceThread.thread.docId}`)?.[
+        'title'
+      ],
+    ).toBe('North park entrance location');
+
+    // Bob cannot rename Alice's topic
+    await expect(
+      updateSchoolChatThreadTitleCore(db, makeAuth('bob@example.com'), {
+        schoolDocId: 'sch_paris',
+        channelId: 'general',
+        threadId: aliceThread.thread.docId,
+        title: 'Hijacked',
+      }),
+    ).rejects.toThrow('Only the topic starter or a school manager');
+
     const editRes = await editSchoolChatMessageCore(db, makeAuth('alice@example.com'), {
       schoolDocId: 'sch_paris',
       channelId: 'general',
-      messageId: aliceMsg.messageId,
-      bodyText: 'Where is the park entrance?',
+      threadId: aliceThread.thread.docId,
+      messageId: aliceThread.messageId,
+      bodyText: 'Where is the north park entrance exactly?',
     });
     expect(editRes.editedAt).toBeTruthy();
-    const editedDoc = store.get(`schools/sch_paris/chat_channels/general/messages/${aliceMsg.messageId}`);
-    expect(editedDoc?.['bodyText']).toBe('Where is the park entrance?');
-    expect(editedDoc?.['editedAt']).toBe(editRes.editedAt);
+
+    // Manager replies quoting a specific phrase from Alice's message
+    const replyRes = await sendSchoolChatMessageCore(db, makeAuth('manager@example.com'), {
+      schoolDocId: 'sch_paris',
+      channelId: 'general',
+      threadId: aliceThread.thread.docId,
+      bodyText: 'Right across from the metro exit!',
+      replyTo: {
+        messageId: aliceThread.messageId,
+        quotedText: 'north park entrance',
+      },
+    });
+    const replyDoc = store.get(
+      `schools/sch_paris/chat_channels/general/threads/${aliceThread.thread.docId}/messages/${replyRes.messageId}`,
+    );
+    expect(replyDoc?.['replyTo']).toEqual({
+      messageId: aliceThread.messageId,
+      authorName: 'Alice Student',
+      snippet: 'Where is the north park entrance exactly?',
+      quotedText: 'north park entrance',
+    });
 
     // Bob cannot edit or delete Alice's message
     await expect(
       editSchoolChatMessageCore(db, makeAuth('bob@example.com'), {
         schoolDocId: 'sch_paris',
         channelId: 'general',
-        messageId: aliceMsg.messageId,
+        threadId: aliceThread.thread.docId,
+        messageId: aliceThread.messageId,
         bodyText: 'Hacked',
       }),
     ).rejects.toThrow('only edit your own messages');
@@ -443,7 +542,8 @@ describe('School Chat Cloud Function handlers', () => {
       deleteSchoolChatMessageCore(db, makeAuth('bob@example.com'), {
         schoolDocId: 'sch_paris',
         channelId: 'general',
-        messageId: aliceMsg.messageId,
+        threadId: aliceThread.thread.docId,
+        messageId: aliceThread.messageId,
       }),
     ).rejects.toThrow('Only the message author or a school manager');
 
@@ -451,15 +551,18 @@ describe('School Chat Cloud Function handlers', () => {
     const delRes = await deleteSchoolChatMessageCore(db, makeAuth('manager@example.com'), {
       schoolDocId: 'sch_paris',
       channelId: 'general',
-      messageId: aliceMsg.messageId,
+      threadId: aliceThread.thread.docId,
+      messageId: aliceThread.messageId,
     });
     expect(delRes.success).toBe(true);
-    const deletedDoc = store.get(`schools/sch_paris/chat_channels/general/messages/${aliceMsg.messageId}`);
+    const deletedDoc = store.get(
+      `schools/sch_paris/chat_channels/general/threads/${aliceThread.thread.docId}/messages/${aliceThread.messageId}`,
+    );
     expect(deletedDoc?.['deleted']).toBe(true);
     expect(deletedDoc?.['bodyText']).toBe('');
   });
 
-  it('supports private student-to-managers DMs and custom channels', async () => {
+  it('supports private student-to-managers DMs with threads and custom channels', async () => {
     const { db, store } = seedBaseSchoolFixture();
     await setSchoolChatEnabledCore(db, makeAuth('manager@example.com'), {
       schoolDocId: 'sch_paris',
@@ -484,14 +587,19 @@ describe('School Chat Cloud Function handlers', () => {
     expect(dmRes.channel.kind).toBe(SchoolChatChannelKind.StudentDm);
     expect(dmRes.channel.docId).toBe('dm_m_alice');
 
-    // Alice sends a private DM -> Manager is notified, Bob is NOT notified & cannot post in Alice's DM
-    const dmMsg = await sendSchoolChatMessageCore(db, makeAuth('alice@example.com'), {
+    // Alice starts a private DM topic -> Manager notified, Bob NOT notified & cannot post in Alice's DM
+    const dmThread = await createSchoolChatThreadCore(db, makeAuth('alice@example.com'), {
       schoolDocId: 'sch_paris',
       channelId: dmRes.channel.docId,
+      title: 'Knee injury question',
       bodyText: 'I have a knee injury, can I still attend?',
     });
-    expect(dmMsg.notifiedCount).toBe(1);
-    const dmNotifId = buildSchoolChatNotificationDocId('sch_paris', 'dm_m_alice');
+    expect(dmThread.notifiedCount).toBe(1);
+    const dmNotifId = buildSchoolChatNotificationDocId(
+      'sch_paris',
+      'dm_m_alice',
+      dmThread.thread.docId,
+    );
     expect(store.get(`members/m_mgr/notifications/${dmNotifId}`)).toBeDefined();
     expect(store.get(`members/m_bob/notifications/${dmNotifId}`)).toBeUndefined();
 
@@ -499,6 +607,7 @@ describe('School Chat Cloud Function handlers', () => {
       sendSchoolChatMessageCore(db, makeAuth('bob@example.com'), {
         schoolDocId: 'sch_paris',
         channelId: dmRes.channel.docId,
+        threadId: dmThread.thread.docId,
         bodyText: 'Snooping!',
       }),
     ).rejects.toThrow('do not have access to this direct message');

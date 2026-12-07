@@ -13,6 +13,7 @@ vi.mock('firebase/firestore', () => {
     collection: vi.fn(),
     query: vi.fn(),
     getDocs: vi.fn(),
+    onSnapshot: vi.fn(),
     where: vi.fn(),
     orderBy: vi.fn(),
     Timestamp: {
@@ -770,6 +771,159 @@ describe('IncrementalSyncService', () => {
     expect(await service.loadCachedData('no_clobber_key', targetSet)).toBe(true);
     expect(targetSet.get('1')?.name).toBe('After Optimistic Edit');
   });
+
+  describe('watchCachedRealtime (race-free IndexedDB + onSnapshot bridge)', () => {
+    it('hydrates immediately from IndexedDB, updates on server snapshot, and persists up to maxCachedEntries', async () => {
+      await mockIdb.set('chat_messages_test_1', {
+        schemaVersion: CACHE_SCHEMA_VERSION,
+        lastSyncTimestamp: '2026-12-06T10:00:00.000Z',
+        entries: [
+          { docId: 'm1', name: 'Cached 1', country: 'FR', lastUpdated: '2026-12-06T09:00:00.000Z' },
+        ],
+      });
+
+      let snapHandler: ((snap: any) => void) | null = null;
+      const unsubSpy = vi.fn();
+      vi.mocked(firestore.onSnapshot).mockImplementation((_q: any, cb: any) => {
+        snapHandler = cb;
+        return unsubSpy;
+      });
+
+      const emissions: Array<{ items: TestItem[]; fromCache: boolean }> = [];
+      const unsub = service.watchCachedRealtime<TestItem>({
+        cacheKey: 'chat_messages_test_1',
+        firestoreQuery: {} as any,
+        docConverter: firestoreDocToTestItem,
+        maxCachedEntries: 2,
+        onData: (items, meta) => emissions.push({ items, fromCache: meta.fromCache }),
+      });
+
+      await new Promise((r) => setTimeout(r, 10));
+      expect(emissions.length).toBe(1);
+      expect(emissions[0].fromCache).toBe(true);
+      expect(emissions[0].items.map((x) => x.docId)).toEqual(['m1']);
+
+      // Server emits 3 items -> UI gets all 3, IndexedDB persists trailing 2
+      snapHandler!({
+        empty: false,
+        metadata: { fromCache: false, hasPendingWrites: false },
+        docs: [
+          { id: 'm1', data: () => ({ name: 'One', country: 'FR', lastUpdated: '2026-12-06T09:00:00.000Z' }) },
+          { id: 'm2', data: () => ({ name: 'Two', country: 'FR', lastUpdated: '2026-12-06T10:00:00.000Z' }) },
+          { id: 'm3', data: () => ({ name: 'Three', country: 'FR', lastUpdated: '2026-12-06T11:00:00.000Z' }) },
+        ],
+      });
+
+      await new Promise((r) => setTimeout(r, 15));
+      expect(emissions.length).toBe(2);
+      expect(emissions[1].fromCache).toBe(false);
+      expect(emissions[1].items.map((x) => x.docId)).toEqual(['m1', 'm2', 'm3']);
+
+      const saved = await service.readValidCachedEntries<TestItem>('chat_messages_test_1');
+      expect(saved?.map((x) => x.docId)).toEqual(['m2', 'm3']);
+
+      unsub();
+      expect(unsubSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('prevents slow IndexedDB hydration from overwriting fresher live server snapshot', async () => {
+      let resolveIdbGet!: (val: any) => void;
+      vi.spyOn(mockIdb, 'get').mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveIdbGet = resolve;
+          }),
+      );
+
+      let snapHandler: ((snap: any) => void) | null = null;
+      vi.mocked(firestore.onSnapshot).mockImplementation((_q: any, cb: any) => {
+        snapHandler = cb;
+        return () => {};
+      });
+
+      const emissions: TestItem[][] = [];
+      const unsub = service.watchCachedRealtime<TestItem>({
+        cacheKey: 'chat_race_live_wins',
+        firestoreQuery: {} as any,
+        docConverter: firestoreDocToTestItem,
+        onData: (items) => emissions.push(items),
+      });
+
+      // Live server snapshot arrives BEFORE slow IDB get resolves
+      snapHandler!({
+        empty: false,
+        metadata: { fromCache: false, hasPendingWrites: false },
+        docs: [
+          { id: 'live_1', data: () => ({ name: 'Fresh', country: 'FR', lastUpdated: '2026-12-06T12:00:00.000Z' }) },
+        ],
+      });
+
+      // Let withKeyLock enter mockIdb.get before resolving it
+      await new Promise((r) => setTimeout(r, 5));
+
+      // Now slow IDB resolves with stale data -> MUST NOT overwrite live emission
+      resolveIdbGet({
+        schemaVersion: CACHE_SCHEMA_VERSION,
+        lastSyncTimestamp: '2026-12-06T08:00:00.000Z',
+        entries: [
+          { docId: 'stale_1', name: 'Stale', country: 'FR', lastUpdated: '2026-12-06T08:00:00.000Z' },
+        ],
+      });
+
+      await new Promise((r) => setTimeout(r, 15));
+      expect(emissions.length).toBe(1);
+      expect(emissions[0].map((x) => x.docId)).toEqual(['live_1']);
+      unsub();
+    });
+
+    it('protects hydrated IndexedDB messages from empty offline fromCache Firestore snapshots', async () => {
+      await mockIdb.set('chat_offline_guard', {
+        schemaVersion: CACHE_SCHEMA_VERSION,
+        lastSyncTimestamp: '2026-12-06T10:00:00.000Z',
+        entries: [
+          { docId: 'cached_1', name: 'Saved', country: 'FR', lastUpdated: '2026-12-06T10:00:00.000Z' },
+        ],
+      });
+
+      let snapHandler: ((snap: any) => void) | null = null;
+      vi.mocked(firestore.onSnapshot).mockImplementation((_q: any, cb: any) => {
+        snapHandler = cb;
+        return () => {};
+      });
+
+      const emissions: TestItem[][] = [];
+      const unsub = service.watchCachedRealtime<TestItem>({
+        cacheKey: 'chat_offline_guard',
+        firestoreQuery: {} as any,
+        docConverter: firestoreDocToTestItem,
+        onData: (items) => emissions.push(items),
+      });
+
+      // Empty offline SDK cache fires BEFORE IDB finishes -> IDB still hydrates cleanly
+      snapHandler!({
+        empty: true,
+        metadata: { fromCache: true, hasPendingWrites: false },
+        docs: [],
+      });
+
+      await new Promise((r) => setTimeout(r, 15));
+      expect(emissions[emissions.length - 1].map((x) => x.docId)).toEqual(['cached_1']);
+
+      // Another empty offline snapshot AFTER IDB hydrated is ignored and does not wipe IDB
+      snapHandler!({
+        empty: true,
+        metadata: { fromCache: true, hasPendingWrites: false },
+        docs: [],
+      });
+
+      await new Promise((r) => setTimeout(r, 15));
+      expect(emissions[emissions.length - 1].map((x) => x.docId)).toEqual(['cached_1']);
+      const stillCached = await service.readValidCachedEntries<TestItem>('chat_offline_guard');
+      expect(stillCached?.map((x) => x.docId)).toEqual(['cached_1']);
+      unsub();
+    });
+  });
 });
+
 
 

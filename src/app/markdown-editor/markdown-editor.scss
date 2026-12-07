@@ -16,6 +16,11 @@
     height: auto;
     min-height: 200px;
   }
+
+  &.compact-chat {
+    height: auto;
+    min-height: 0;
+  }
 }
 
 /* Main container for the editor */
@@ -29,6 +34,108 @@
   position: relative;
   box-sizing: border-box;
   border-radius: inherit;
+
+  &.compact-chat:not(.fullscreen) {
+    height: auto;
+    min-height: 0;
+
+    .editor-header-sticky {
+      position: relative;
+      top: 0;
+      min-height: 34px;
+
+      &:not(.toolbar-open):not(.raw-mode-header) {
+        position: absolute;
+        top: 4px;
+        right: 4px;
+        min-height: 0;
+        width: auto;
+        z-index: 10;
+        pointer-events: none;
+
+        .header-right-actions {
+          padding: 0;
+          pointer-events: auto;
+        }
+      }
+
+      .format-btn {
+        width: 26px;
+        height: 26px;
+        min-width: 26px;
+        border-color: transparent;
+        background-color: transparent;
+        color: $text-secondary;
+
+        &:hover,
+        &.active {
+          background-color: $button-hover-bg-color;
+          border-color: $border-color-light;
+          color: $text-primary;
+        }
+      }
+    }
+
+    .editor-content-wrapper {
+      flex: 0 1 auto;
+      height: auto;
+      max-height: calc(1.45em * 4 + 16px);
+      overflow-y: auto;
+      overscroll-behavior: contain;
+    }
+
+    .editor-content {
+      flex: 0 1 auto;
+      height: auto;
+      min-height: calc(1.45em + 16px);
+      max-height: calc(1.45em * 4 + 16px);
+      overflow-y: auto;
+      padding: 8px 36px 8px 10px !important;
+      line-height: 1.45;
+      font-size: 0.94rem;
+
+      ::ng-deep .ProseMirror {
+        min-height: 1.45em;
+        line-height: 1.45;
+
+        p {
+          margin: 0;
+        }
+
+        p + p {
+          margin-top: 0.35em;
+        }
+
+        ul,
+        ol {
+          margin: 0.2em 0;
+        }
+      }
+    }
+
+    .editor-placeholder {
+      top: 8px;
+      left: 10px;
+      right: 36px;
+      line-height: 1.45;
+      font-size: 0.94rem;
+    }
+
+    .raw-editor-wrapper {
+      flex: 0 1 auto;
+      height: auto;
+    }
+
+    .raw-markdown-textarea {
+      min-height: calc(1.45em + 16px);
+      max-height: calc(1.45em * 4 + 16px);
+      padding: 8px 10px;
+      line-height: 1.45;
+      font-size: 0.92rem;
+      resize: none;
+      overflow-y: auto;
+    }
+  }
 
   &.auto-height:not(.fullscreen) {
     height: auto;
@@ -331,6 +438,20 @@
   max-width: 100%;
   min-width: 0;
   box-sizing: border-box;
+}
+
+.editor-placeholder {
+  position: absolute;
+  top: 8px;
+  left: 12px;
+  right: 12px;
+  color: $text-placeholder;
+  pointer-events: none;
+  user-select: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  z-index: 1;
 }
 
 .editor-content {

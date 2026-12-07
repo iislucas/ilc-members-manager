@@ -246,6 +246,7 @@ export class ImageNodeView implements NodeView {
   host: {
     '(document:keydown.escape)': 'onEscape()',
     '[class.auto-height]': 'autoHeight()',
+    '[class.compact-chat]': 'compactChat()',
   },
 })
 export class MarkdownEditor implements AfterViewInit, OnDestroy {
@@ -265,6 +266,11 @@ export class MarkdownEditor implements AfterViewInit, OnDestroy {
   bordered = input<boolean, unknown>(false, { transform: booleanAttribute });
   // Whether the editor expands vertically to fit its content rather than scrolling.
   autoHeight = input<boolean, unknown>(false, { transform: booleanAttribute });
+  // Compact single-line chat composer mode: starts 1 line tall, expands smoothly
+  // up to 4 lines max, and collapses formatting controls behind a top-right toggle.
+  compactChat = input<boolean, unknown>(false, { transform: booleanAttribute });
+  // Optional placeholder shown when the editor is empty.
+  placeholder = input<string>('');
   // Optional padding for the textual content of the editor. Defaults to '8px 12px'.
   // Set to false or '0' for no padding, or pass a custom CSS string.
   // The header/toolbar is not padded by this setting.
@@ -284,6 +290,8 @@ export class MarkdownEditor implements AfterViewInit, OnDestroy {
   changed = output<string>();
   initialized = output<string>();
   menuOpen = signal<boolean>(true);
+  isEmpty = signal<boolean>(true);
+  private userToggledMenu = false;
   isFullscreen = signal<boolean>(false);
   showDescriptions = signal<boolean>(false);
   canScrollLeft = signal<boolean>(false);
@@ -450,6 +458,12 @@ export class MarkdownEditor implements AfterViewInit, OnDestroy {
     const el = this.rawTextareaRef?.nativeElement;
     if (!el) return;
     const currentScrollY = typeof window !== 'undefined' ? window.scrollY : 0;
+    if (this.compactChat()) {
+      el.style.height = 'auto';
+      const maxPx = 112; // ~4 lines + padding
+      el.style.height = `${Math.min(el.scrollHeight, maxPx)}px`;
+      return;
+    }
     el.style.height = 'auto';
     const targetHeight = Math.max(el.scrollHeight, this.lastRichHeight, 400);
     el.style.height = `${targetHeight}px`;
@@ -458,7 +472,23 @@ export class MarkdownEditor implements AfterViewInit, OnDestroy {
     }
   }
 
+  /** Programmatically focus the active editor (rich ProseMirror or raw textarea). */
+  focus() {
+    if (this.isRawMode()) {
+      this.rawTextareaRef?.nativeElement?.focus();
+      return;
+    }
+    try {
+      this.editor?.action((ctx) => {
+        ctx.get(editorViewCtx).focus();
+      });
+    } catch {
+      // Ignore if editor not yet mounted
+    }
+  }
+
   toggleMenu() {
+    this.userToggledMenu = true;
     const nextState = !this.menuOpen();
     this.menuOpen.set(nextState);
     if (nextState) {
@@ -592,8 +622,15 @@ export class MarkdownEditor implements AfterViewInit, OnDestroy {
 
   constructor() {
     effect(() => {
+      if (this.compactChat() && !this.userToggledMenu) {
+        this.menuOpen.set(false);
+      }
+    });
+
+    effect(() => {
       const value = this.initialValue();
       if (value !== undefined && value !== null) {
+        this.isEmpty.set(!value.trim());
         if (this.isFirstLoad) {
           if (untracked(() => this.isRawMode())) {
             this.rawContent.set(value);
@@ -638,6 +675,7 @@ export class MarkdownEditor implements AfterViewInit, OnDestroy {
     if (this.isRawMode()) {
       // Switching from Raw to Rich Text
       const content = this.rawContent();
+      this.isEmpty.set(!content.trim());
       this.isRawMode.set(false);
       this.setMarkdown(content);
       setTimeout(() => {
@@ -654,6 +692,7 @@ export class MarkdownEditor implements AfterViewInit, OnDestroy {
       }
       const content = this.getMarkdown();
       this.rawContent.set(content);
+      this.isEmpty.set(!content.trim());
       this.isRawMode.set(true);
       setTimeout(() => {
         this.adjustRawTextareaHeight();
@@ -667,6 +706,7 @@ export class MarkdownEditor implements AfterViewInit, OnDestroy {
     if (this.isDestroyed) return;
     this.lastInputMarkdown = value;
     this.rawContent.set(value);
+    this.isEmpty.set(!value.trim());
     this.changed.emit(value);
     this.adjustRawTextareaHeight();
   }
@@ -985,6 +1025,7 @@ export class MarkdownEditor implements AfterViewInit, OnDestroy {
           if (this.isDestroyed) return;
           const cleaned = this.cleanSerializedMarkdown(markdown);
           this.lastInputMarkdown = cleaned;
+          this.isEmpty.set(!cleaned.trim());
           this.changed.emit(cleaned);
         });
       })
@@ -1026,6 +1067,7 @@ export class MarkdownEditor implements AfterViewInit, OnDestroy {
   private setMarkdown(markdown: string) {
     if (this.isDestroyed || !this.editor) return;
     this.lastInputMarkdown = markdown;
+    this.isEmpty.set(!markdown.trim());
     const normalized = this.normalizeMarkdown(markdown);
     try {
       this.editor?.action((ctx) => {

@@ -98,7 +98,8 @@ export class NavigationMenuComponent {
       view === Views.MySupport ||
       view === Views.MySupportThread ||
       view === Views.SchoolChat ||
-      view === Views.SchoolChatChannel
+      view === Views.SchoolChatChannel ||
+      view === Views.SchoolChatThread
     ) {
       return 'me';
     }
@@ -212,6 +213,7 @@ export class NavigationMenuComponent {
         return 'Help & Support';
       case Views.SchoolChat:
       case Views.SchoolChatChannel:
+      case Views.SchoolChatThread:
         return 'School Chat';
       case Views.AdminSupportInbox:
       case Views.AdminSupportThread:

@@ -1,0 +1,159 @@
+@use "../../../scss_variables" as v;
+
+:host {
+  display: block;
+  flex-shrink: 0;
+  width: 100%;
+  min-width: 0;
+}
+
+.chat-composer {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding: 0.5rem 0.75rem calc(0.5rem + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid v.$border-color-light;
+  background-color: v.$theme-bg-color;
+  box-sizing: border-box;
+  width: 100%;
+
+  &.is-note {
+    border-top: 2px dashed v.$brand-red;
+  }
+}
+
+.composer-top-slot:empty,
+.composer-extra-options-slot:empty {
+  display: none;
+}
+
+.composer-top-slot {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.composer-extra-options-slot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+}
+
+.composer-reply-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.35rem 0.6rem;
+  border-left: 3px solid v.$heading-accent-color;
+  border-radius: 4px;
+  background-color: v.$separator-color;
+  min-width: 0;
+}
+
+.reply-banner-content {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-width: 0;
+  flex: 1;
+}
+
+.reply-banner-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.78rem;
+  color: v.$text-secondary;
+}
+
+.reply-banner-quote {
+  font-size: 0.82rem;
+  color: v.$text-primary;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.reply-banner-close {
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+}
+
+.composer-attachments {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.chat-composer-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.45rem;
+  min-width: 0;
+  width: 100%;
+}
+
+.composer-attach-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  border: 1px solid v.$border-color-light;
+  border-radius: 6px;
+  background-color: v.$theme-bg-color;
+  color: v.$text-secondary;
+  cursor: pointer;
+  box-sizing: border-box;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+
+  &:hover:not(.disabled) {
+    background-color: v.$button-hover-bg-color;
+    color: v.$text-primary;
+  }
+
+  &.disabled {
+    opacity: 0.55;
+    cursor: default;
+  }
+
+  input[type='file'] {
+    display: none;
+  }
+}
+
+.composer-editor-slot {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.composer-send-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  min-height: 36px;
+  padding: 0 0.8rem;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+@media (max-width: 600px) {
+  .chat-composer {
+    padding: 0.45rem 0.5rem calc(0.45rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  .composer-send-btn {
+    padding: 0 0.6rem;
+
+    .send-btn-label {
+      display: none;
+    }
+  }
+}

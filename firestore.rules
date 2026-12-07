@@ -326,7 +326,7 @@ service cloud.firestore {
         );
         allow write: if false;
 
-        match /messages/{messageId} {
+        match /threads/{threadId} {
           function canReadParentChannel() {
             let chPath = /databases/$(database)/documents/schools/$(schoolDocId)/chat_channels/$(channelId);
             return exists(chPath) && (
@@ -338,6 +338,11 @@ service cloud.firestore {
           }
           allow read: if isAdmin() || isSchoolManager() || (hasAuthEmail() && canReadParentChannel());
           allow write: if false;
+
+          match /messages/{messageId} {
+            allow read: if isAdmin() || isSchoolManager() || (hasAuthEmail() && canReadParentChannel());
+            allow write: if false;
+          }
         }
       }
 

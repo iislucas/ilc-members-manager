@@ -1,6 +1,7 @@
 <div
   class="support-page"
   [class.has-header-tabs]="featureFlags.supportChatEnabled() && isSignedIn() && !threadId()"
+  [class.is-thread-view]="!!threadId()"
 >
   @if (!featureFlags.supportChatEnabled()) {
     <div class="note-box early-access-card">
@@ -250,76 +251,34 @@
         }
       </div>
 
-      <div class="support-composer">
-        <div class="composer-label">Add another remark</div>
-
+      <app-chat-composer
+        [resetKey]="replyResetKey()"
+        [enabledFeatures]="editorFeatures"
+        placeholder="Write a reply..."
+        sendLabel="Send Reply"
+        [sendDisabled]="!replyText().trim()"
+        [isWorking]="isComposerWorking()"
+        workingLabel="Sending reply..."
+        [isUploading]="isUploading()"
+        attachmentAccept="image/png,image/jpeg,image/webp,image/gif,application/pdf"
+        attachmentTitle="Attach screenshot or PDF"
+        [attachments]="replyAttachments()"
+        (draftChange)="replyText.set($event)"
+        (filesSelected)="onReplyFilesSelected($event)"
+        (removeAttachment)="removeReplyAttachment($event)"
+        (sendSubmit)="submitReply()"
+      >
         @if (t.status === SupportThreadStatus.Completed) {
-          <div class="note-box">
+          <div composer-top class="note-box compact-reopen-note">
             <div class="note-header">
-              <app-icon name="info" width="20px" height="20px"></app-icon>
+              <app-icon name="info" width="18px" height="18px"></app-icon>
               <p>
-                This conversation was marked resolved. Sending a new message below will automatically reopen it for our admin team.
+                This conversation was marked resolved. Sending a message below will automatically reopen it.
               </p>
             </div>
           </div>
         }
-
-        <div class="markdown-editor-slot">
-          @for (k of [replyResetKey()]; track k) {
-            <app-markdown-editor
-              [initialValue]="''"
-              [enabledFeatures]="editorFeatures"
-              [bordered]="true"
-              [autoHeight]="true"
-              (changed)="replyText.set($event)"
-            ></app-markdown-editor>
-          }
-        </div>
-
-        @if (replyAttachments().length > 0) {
-          <div class="active-tag-filter">
-            @for (att of replyAttachments(); track att.id) {
-              <span class="active-tag-chip">
-                {{ att.fileName }}
-                <button
-                  type="button"
-                  class="tag-clear-btn"
-                  (click)="removeReplyAttachment(att.id)"
-                  aria-label="Remove attachment"
-                >
-                  <app-icon name="close"></app-icon>
-                </button>
-              </span>
-            }
-          </div>
-        }
-
-        <div class="form-actions">
-          <label
-            class="button outlined-button file-upload-trigger"
-            [class.disabled]="isUploading()"
-          >
-            <app-icon name="upload_file" width="18px" height="18px"></app-icon>
-            <span>{{ isUploading() ? 'Uploading...' : 'Attach Screenshot / PDF' }}</span>
-            <input
-              type="file"
-              accept="image/png,image/jpeg,image/webp,image/gif,application/pdf"
-              multiple
-              [disabled]="isUploading()"
-              (change)="onReplyFileSelected($event)"
-            />
-          </label>
-          <button
-            type="button"
-            class="primary-button"
-            [disabled]="isUploading() || !replyText().trim()"
-            (click)="submitReply()"
-          >
-            Send Reply
-          </button>
-        </div>
-        <app-activity-bar [active]="isComposerWorking()" label="Sending reply..."></app-activity-bar>
-      </div>
+      </app-chat-composer>
     }
   } @else {
     <!-- Top-level header-extension pill-tabs flush under the nav bar -->

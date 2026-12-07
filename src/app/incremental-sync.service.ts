@@ -12,12 +12,16 @@
 import { inject, Injectable, signal, computed } from '@angular/core';
 import {
   collection,
+  DocumentData,
   getDocs,
   getFirestore,
+  onSnapshot,
   orderBy,
+  Query,
   query,
   QueryConstraint,
   Timestamp,
+  Unsubscribe,
   where,
 } from 'firebase/firestore';
 import { FIREBASE_APP } from './app.config';
@@ -74,6 +78,31 @@ export interface CachedCollectionSummary {
   count: number;
   lastSyncTimestamp: string;
   approximateSizeBytes: number;
+}
+
+/** Minimum number of recent chat messages retained per thread in local IndexedDB cache. */
+export const CHAT_MESSAGE_CACHE_LIMIT = 1000;
+
+export interface RealtimeSnapshotMeta {
+  fromCache: boolean;
+  hasPendingWrites: boolean;
+  docMeta: Record<string, { fromCache: boolean; hasPendingWrites: boolean }>;
+}
+
+export interface WatchCachedRealtimeConfig<T> {
+  cacheKey: string;
+  firestoreQuery: Query<DocumentData>;
+  docConverter: (doc: GenericFsDoc) => T;
+  /** Optional transform/sort applied after converting snapshot docs (e.g. `.reverse()` or custom sort). */
+  transform?: (items: T[]) => T[];
+  /** Optional max number of entries persisted to IndexedDB (keeps the most recent tail by default). */
+  maxCachedEntries?: number;
+  /** When true (default), `maxCachedEntries` keeps the trailing N items; when false, keeps the leading N. */
+  keepTail?: boolean;
+  /** Forward Firestore metadata updates (needed by Support Chat delivery state indicators). */
+  includeMetadataChanges?: boolean;
+  onData: (items: T[], meta: RealtimeSnapshotMeta) => void;
+  onError?: (err: Error) => void;
 }
 
 export interface SyncCollectionConfig<
@@ -192,6 +221,150 @@ export class IncrementalSyncService {
       }
       return false;
     });
+  }
+
+  /**
+   * Reads validated cached entries from IndexedDB under the per-key FIFO lock.
+   * Returns `null` if no bundle exists or its schemaVersion is outdated.
+   */
+  async readValidCachedEntries<T>(cacheKey: string): Promise<T[] | null> {
+    return await this.withKeyLock(cacheKey, async () => {
+      try {
+        const bundle = await this.idb.get<CachedCollectionBundle<T>>(cacheKey);
+        if (isCurrentCacheBundle(bundle) && Array.isArray(bundle.entries)) {
+          return bundle.entries;
+        }
+      } catch (err) {
+        console.warn(`[IncrementalSync] Error reading valid cache for ${cacheKey}:`, err);
+      }
+      return null;
+    });
+  }
+
+  /**
+   * Race-free bridge combining instant IndexedDB hydration with a live Firestore
+   * `onSnapshot` listener.
+   *
+   * Concurrency invariants:
+   * 1. Disposed guard: unsubscribing cancels any pending IDB hydration or persistence.
+   * 2. Live-wins guard: if `onSnapshot` emits before the async IDB read settles, the
+   *    older IDB bundle is discarded so live data is never overwritten.
+   * 3. Offline-empty guard: an empty `fromCache: true` Firestore snapshot never
+   *    clobbers already-hydrated non-empty IDB entries.
+   * 4. Serialized writes: all IndexedDB writes flow through `saveCachedBundle`
+   *    (per-key FIFO lock + OCC version bump + `CACHE_SCHEMA_VERSION`).
+   */
+  watchCachedRealtime<T>(config: WatchCachedRealtimeConfig<T>): Unsubscribe {
+    const {
+      cacheKey,
+      firestoreQuery,
+      docConverter,
+      transform,
+      maxCachedEntries,
+      keepTail = true,
+      includeMetadataChanges = false,
+      onData,
+      onError,
+    } = config;
+
+    let disposed = false;
+    let hasAuthoritativeEmission = false;
+    let hasServerSnapshot = false;
+    let hydratedCount = 0;
+
+    // 1. Instant local hydration from IndexedDB (serialized under key lock)
+    void this.readValidCachedEntries<T>(cacheKey).then((cached) => {
+      if (disposed || hasAuthoritativeEmission || !cached) return;
+      hydratedCount = cached.length;
+      const docMeta: Record<string, { fromCache: boolean; hasPendingWrites: boolean }> = {};
+      for (const item of cached) {
+        const id = this.extractDocId(item);
+        if (id) {
+          docMeta[id] = { fromCache: true, hasPendingWrites: false };
+        }
+      }
+      onData(cached, {
+        fromCache: true,
+        hasPendingWrites: false,
+        docMeta,
+      });
+    });
+
+    // 2. Live Firestore listener
+    const handleSnapshot = (snap: {
+      empty: boolean;
+      metadata?: { fromCache?: boolean; hasPendingWrites?: boolean };
+      docs: Array<
+        GenericFsDoc & {
+          metadata?: { fromCache?: boolean; hasPendingWrites?: boolean };
+        }
+      >;
+    }) => {
+      if (disposed) return;
+
+      const fromCache = Boolean(snap.metadata?.fromCache);
+      const hasPendingWrites = Boolean(snap.metadata?.hasPendingWrites);
+
+      // Protect hydrated IndexedDB cache from being wiped by an empty offline SDK snapshot
+      if (fromCache && snap.empty && hydratedCount > 0) {
+        return;
+      }
+
+      const docMeta: Record<string, { fromCache: boolean; hasPendingWrites: boolean }> = {};
+      let items = snap.docs.map((d) => {
+        docMeta[d.id] = {
+          fromCache: Boolean(d.metadata?.fromCache ?? fromCache),
+          hasPendingWrites: Boolean(d.metadata?.hasPendingWrites ?? hasPendingWrites),
+        };
+        return docConverter(d);
+      });
+
+      if (transform) {
+        items = transform(items);
+      }
+
+      // Only mark authoritative if confirmed by server OR non-empty, so an early empty
+      // `fromCache` SDK snapshot cannot suppress a populated IndexedDB hydration.
+      if (!fromCache || items.length > 0) {
+        hasAuthoritativeEmission = true;
+      }
+      if (!fromCache) {
+        hasServerSnapshot = true;
+      }
+
+      onData(items, {
+        fromCache,
+        hasPendingWrites,
+        docMeta,
+      });
+
+      // Persist server-confirmed snapshots (including legitimate empties), or non-empty
+      // cached snapshots before the first server snapshot arrives.
+      const shouldPersist = !fromCache || (items.length > 0 && !hasServerSnapshot);
+      if (shouldPersist) {
+        let toPersist = items;
+        if (typeof maxCachedEntries === 'number' && maxCachedEntries > 0 && items.length > maxCachedEntries) {
+          toPersist = keepTail
+            ? items.slice(items.length - maxCachedEntries)
+            : items.slice(0, maxCachedEntries);
+        }
+        void this.saveCachedBundle(cacheKey, toPersist);
+      }
+    };
+
+    const handleError = (err: Error) => {
+      if (disposed) return;
+      onError?.(err);
+    };
+
+    const unsub = includeMetadataChanges
+      ? onSnapshot(firestoreQuery, { includeMetadataChanges: true }, handleSnapshot as never, handleError)
+      : onSnapshot(firestoreQuery, handleSnapshot as never, handleError);
+
+    return () => {
+      disposed = true;
+      unsub();
+    };
   }
 
   /**

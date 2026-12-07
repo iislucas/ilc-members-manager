@@ -4,23 +4,33 @@
 :host {
   display: flex;
   flex-direction: column;
-  flex-grow: 1;
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .support-thread-page {
   display: flex;
   flex-direction: column;
-  gap: 1.25rem;
-  padding: 0.5rem 0 2rem;
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: hidden;
+  gap: 0;
+  padding: 0;
 }
 
 // Flat toolbar header — intentionally distinct from message bubbles below
 .thread-toolbar-header {
+  flex-shrink: 0;
+  max-height: 45vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
-  gap: 0.75rem;
-  padding: 0.5rem 0 1rem;
-  border-bottom: 2px solid v.$border-color-light;
+  gap: 0.55rem;
+  padding: 0.55rem 0.75rem 0.7rem;
+  border-bottom: 1px solid v.$border-color-light;
+  background-color: v.$theme-bg-color;
 }
 
 .thread-subject-header {
@@ -171,18 +181,25 @@
   border-top: 1px solid v.$border-color-light;
 }
 
-// Full-width conversation column
+// Full-width conversation column locked between header and pinned composer
 .conversation-column {
   display: flex;
   flex-direction: column;
-  gap: 1rem;
+  flex: 1 1 0;
+  min-height: 0;
   min-width: 0;
+  overflow: hidden;
 }
 
 .support-timeline {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
-  gap: 0.85rem;
+  gap: 0.75rem;
+  padding: 0.75rem 0.75rem;
 }
 
 .system-event {
@@ -237,82 +254,42 @@
   color: v.$text-muted;
 }
 
-// Composer matches "us" message alignment and left border highlight
-.support-composer {
+.admin-composer-mode-bar {
   display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-  margin-left: 0;
-  margin-right: 2.5rem;
-  padding: 0.85rem 1rem;
-  border: 1px solid v.$border-color-light;
-  border-left: 4px solid v.$heading-accent-color;
-  border-radius: 6px;
-  background-color: v.$theme-bg-color;
-
-  &.is-note {
-    border-left: 4px dashed v.$brand-red;
-  }
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
 }
 
 .composer-note-hint {
   display: inline-flex;
   align-items: center;
-  gap: 0.4rem;
+  gap: 0.35rem;
   margin: 0;
-  font-size: 0.85rem;
+  font-size: 0.8rem;
   color: v.$text-secondary;
-}
-
-.markdown-editor-slot {
-  min-width: 0;
-}
-
-.composer-options {
-  display: flex;
-  align-items: center;
-  gap: 0.85rem;
-  flex-wrap: wrap;
-}
-
-.file-upload-trigger {
-  input[type='file'] {
-    display: none;
-  }
 }
 
 .email-toggle {
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
-  font-size: 0.85rem;
+  font-size: 0.82rem;
   color: v.$text-secondary;
   cursor: pointer;
 }
 
-.active-tag-filter {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.4em;
-}
-
-.form-actions {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 0.75rem;
-  flex-wrap: wrap;
-}
-
 @media (max-width: 600px) {
-  .support-message.from-us,
-  .support-composer {
-    margin-right: 1rem;
+  .thread-toolbar-header {
+    padding: 0.45rem 0.55rem 0.55rem;
   }
 
-  .form-actions {
-    flex-direction: column;
-    align-items: flex-start;
+  .support-timeline {
+    padding: 0.6rem 0.5rem;
+  }
+
+  .support-message.from-us {
+    margin-right: 1rem;
   }
 }

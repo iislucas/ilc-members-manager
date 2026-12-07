@@ -1,14 +1,20 @@
 /* chat-message-item.ts
  *
- * Reusable chat message component supporting Markdown rendering, image
- * attachments, multi-emoji reactions per person, inline retrospective editing,
- * and author/manager soft-deletion. Designed to be shared across School Chat
- * channels, private student-to-managers DMs, and future 1:1 Instructor DMs.
+ * Reusable chat message card styled consistently with Support Chat (`from-us` /
+ * `from-them`), supporting:
+ * - Markdown rendering & image attachments
+ * - Multi-emoji reactions per person + custom keyboard Unicode emoji entry
+ * - Reply-to references & partial text-selection quoting ("Quote & Reply")
+ * - Clickable backlink jump + card pulse + exact quoted substring <mark> highlight
+ * - Horizontal line spinner (<app-activity-bar>) under messages while uploading
+ * - Inline retrospective editing & author/manager soft-deletion
  */
 
 import {
   ChangeDetectionStrategy,
   Component,
+  ElementRef,
+  ViewChild,
   computed,
   effect,
   input,
@@ -38,12 +44,24 @@ export interface ChatReactionToggleEvent {
   emoji: string;
 }
 
+export interface ChatReplyRequestEvent {
+  message: SchoolChatMessage;
+  quotedText?: string;
+}
+
+export interface ChatJumpToMessageEvent {
+  messageId: string;
+  quotedText?: string;
+}
+
 export interface ChatReactionPill {
   emoji: string;
   count: number;
   reactedByMe: boolean;
   tooltip: string;
 }
+
+const MAX_CUSTOM_EMOJI_LEN = 16;
 
 @Component({
   selector: 'app-chat-message-item',
@@ -57,17 +75,24 @@ export class ChatMessageItemComponent {
   readonly message = input.required<SchoolChatMessage>();
   readonly myMemberDocIds = input<readonly string[]>([]);
   readonly isOwnMessage = input<boolean>(false);
+  readonly canReply = input<boolean>(true);
   readonly canEdit = input<boolean>(false);
   readonly canDelete = input<boolean>(false);
   readonly isPending = input<boolean>(false);
   readonly isSavingEdit = input<boolean>(false);
   readonly isDeleting = input<boolean>(false);
+  readonly highlighted = input<boolean>(false);
+  readonly highlightQuote = input<string>('');
   readonly attachmentUrls = input<Record<string, string>>({});
 
   readonly toggleReaction = output<ChatReactionToggleEvent>();
+  readonly replyToMessage = output<ChatReplyRequestEvent>();
+  readonly jumpToMessage = output<ChatJumpToMessageEvent>();
   readonly saveEdit = output<ChatMessageEditEvent>();
   readonly deleteMessage = output<string>();
   readonly openImage = output<{ url: string; fileName: string }>();
+
+  @ViewChild('messageBodyEl') messageBodyEl?: ElementRef<HTMLElement>;
 
   readonly SchoolChatAuthorRole = SchoolChatAuthorRole;
   readonly quickEmojis = DEFAULT_CHAT_QUICK_EMOJIS;
@@ -83,7 +108,9 @@ export class ChatMessageItemComponent {
   readonly editDraft = signal('');
   readonly editSessionKey = signal(0);
   readonly pickerOpen = signal(false);
+  readonly customEmoji = signal('');
   readonly confirmingDelete = signal(false);
+  readonly selectedQuote = signal('');
 
   private wasSavingEdit = false;
 
@@ -95,16 +122,19 @@ export class ChatMessageItemComponent {
       }
       this.wasSavingEdit = saving;
     });
-  }
 
-  readonly authorInitials = computed(() => {
-    const name = (this.message().authorName || '?').trim();
-    const parts = name.split(/\s+/).filter(Boolean);
-    if (parts.length >= 2) {
-      return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
-    }
-    return name.slice(0, 2).toUpperCase();
-  });
+    // Apply or clear <mark class="chat-quote-highlight"> inside rendered Markdown body
+    effect(() => {
+      const quote = (this.highlightQuote() || '').trim();
+      const bodyText = this.message().bodyText;
+      void bodyText;
+      if (typeof queueMicrotask === 'function') {
+        queueMicrotask(() => this.syncQuoteHighlight(quote));
+      } else {
+        setTimeout(() => this.syncQuoteHighlight(quote), 0);
+      }
+    });
+  }
 
   readonly formattedTime = computed(() => {
     const iso = this.message().createdAt;
@@ -161,24 +191,101 @@ export class ChatMessageItemComponent {
   }
 
   onToggleEmoji(emoji: string): void {
-    if (this.isPending() || this.message().deleted) return;
+    const trimmed = (emoji || '').trim();
+    if (!trimmed || trimmed.length > MAX_CUSTOM_EMOJI_LEN || this.isPending() || this.message().deleted) {
+      return;
+    }
     this.pickerOpen.set(false);
-    this.toggleReaction.emit({ messageId: this.message().docId, emoji });
+    this.customEmoji.set('');
+    this.toggleReaction.emit({ messageId: this.message().docId, emoji: trimmed });
+  }
+
+  submitCustomEmoji(event?: Event): void {
+    event?.preventDefault();
+    event?.stopPropagation();
+    const val = this.customEmoji().trim();
+    if (!val || val.length > MAX_CUSTOM_EMOJI_LEN) return;
+    this.onToggleEmoji(val);
   }
 
   togglePicker(): void {
     this.confirmingDelete.set(false);
     this.pickerOpen.update((v) => !v);
+    if (!this.pickerOpen()) {
+      this.customEmoji.set('');
+    }
   }
 
   closePicker(): void {
     this.pickerOpen.set(false);
+    this.customEmoji.set('');
+  }
+
+  onReplyClick(): void {
+    if (this.isPending() || this.message().deleted || !this.canReply()) return;
+    const quote = this.selectedQuote().trim();
+    this.selectedQuote.set('');
+    this.replyToMessage.emit({
+      message: this.message(),
+      ...(quote ? { quotedText: quote } : {}),
+    });
+  }
+
+  onQuoteSelectionClick(): void {
+    const quote = this.selectedQuote().trim();
+    if (!quote || !this.canReply() || this.isPending() || this.message().deleted) return;
+    this.selectedQuote.set('');
+    if (typeof window !== 'undefined') {
+      window.getSelection()?.removeAllRanges();
+    }
+    this.replyToMessage.emit({
+      message: this.message(),
+      quotedText: quote,
+    });
+  }
+
+  onBodySelectionChange(): void {
+    if (!this.canReply() || this.isPending() || this.message().deleted || this.isEditing()) {
+      this.selectedQuote.set('');
+      return;
+    }
+    const container = this.messageBodyEl?.nativeElement;
+    if (!container || typeof window === 'undefined') {
+      this.selectedQuote.set('');
+      return;
+    }
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+      this.selectedQuote.set('');
+      return;
+    }
+    const range = sel.getRangeAt(0);
+    if (!container.contains(range.commonAncestorContainer)) {
+      this.selectedQuote.set('');
+      return;
+    }
+    const text = sel.toString().replace(/\s+/g, ' ').trim();
+    if (text.length >= 2) {
+      this.selectedQuote.set(text.slice(0, 400));
+    } else {
+      this.selectedQuote.set('');
+    }
+  }
+
+  onJumpToReply(): void {
+    const rep = this.message().replyTo;
+    if (!rep?.messageId) return;
+    this.jumpToMessage.emit({
+      messageId: rep.messageId,
+      quotedText: rep.quotedText,
+    });
   }
 
   startEdit(): void {
     if (!this.canEdit() || this.message().deleted) return;
     this.pickerOpen.set(false);
     this.confirmingDelete.set(false);
+    this.selectedQuote.set('');
     this.editDraft.set(this.message().bodyText || '');
     this.editSessionKey.update((k) => k + 1);
     this.isEditing.set(true);
@@ -220,6 +327,73 @@ export class ChatMessageItemComponent {
     const url = this.getAttachmentUrl(att);
     if (url) {
       this.openImage.emit({ url, fileName: att.fileName });
+    }
+  }
+
+  private syncQuoteHighlight(quote: string): void {
+    const container = this.messageBodyEl?.nativeElement;
+    if (!container || typeof document === 'undefined') return;
+
+    // 1. Unwrap any previous highlight marks
+    const existingMarks = container.querySelectorAll('mark.chat-quote-highlight');
+    existingMarks.forEach((mark) => {
+      const parent = mark.parentNode;
+      if (!parent) return;
+      while (mark.firstChild) {
+        parent.insertBefore(mark.firstChild, mark);
+      }
+      parent.removeChild(mark);
+    });
+    container.normalize();
+
+    if (!quote) return;
+
+    // 2. Build a flat text map across all text nodes (supports quotes crossing bold/italic spans)
+    const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+    const segments: Array<{ node: Text; start: number; end: number }> = [];
+    let fullText = '';
+    let current = walker.nextNode();
+    while (current) {
+      const textNode = current as Text;
+      const val = textNode.nodeValue || '';
+      if (val.length > 0) {
+        segments.push({ node: textNode, start: fullText.length, end: fullText.length + val.length });
+        fullText += val;
+      }
+      current = walker.nextNode();
+    }
+
+    if (!fullText) return;
+    const matchStart = fullText.toLowerCase().indexOf(quote.toLowerCase());
+    if (matchStart < 0) return;
+    const matchEnd = matchStart + quote.length;
+
+    // 3. Wrap overlapping text node slices (reverse order keeps indices stable)
+    let firstMark: HTMLElement | null = null;
+    for (let i = segments.length - 1; i >= 0; i--) {
+      const seg = segments[i];
+      if (seg.end <= matchStart || seg.start >= matchEnd) continue;
+      const localStart = Math.max(0, matchStart - seg.start);
+      const localEnd = Math.min(seg.node.length, matchEnd - seg.start);
+      if (localEnd <= localStart) continue;
+
+      const targetNode = localStart > 0 ? seg.node.splitText(localStart) : seg.node;
+      if (localEnd - localStart < targetNode.length) {
+        targetNode.splitText(localEnd - localStart);
+      }
+      const mark = document.createElement('mark');
+      mark.className = 'chat-quote-highlight';
+      targetNode.parentNode?.insertBefore(mark, targetNode);
+      mark.appendChild(targetNode);
+      firstMark = mark;
+    }
+
+    if (firstMark && typeof firstMark.scrollIntoView === 'function') {
+      try {
+        firstMark.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      } catch {
+        // Ignore in jsdom
+      }
     }
   }
 }
