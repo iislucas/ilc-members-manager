@@ -31,64 +31,80 @@
   }
 
   @if (attachments().length > 0) {
-    <div class="active-tag-filter composer-attachments">
+    <div class="composer-attachments">
       @for (att of attachments(); track att.id) {
-        <span class="active-tag-chip composer-attachment-chip">
-          @if (att.previewUrl) {
+        @if (isImageChip(att) && att.previewUrl) {
+          <div class="composer-attachment-image-card">
             <button
               type="button"
-              class="attachment-chip-preview-btn"
-              [title]="'Preview ' + att.fileName"
+              class="attachment-image-preview-btn"
+              [title]="'Preview ' + attachmentTooltip(att)"
+              [attr.aria-label]="'Preview ' + att.fileName"
               (click)="previewAttachment.emit(att)"
             >
-              @if (isImageChip(att)) {
-                <img class="composer-attachment-thumb" [src]="att.previewUrl" [alt]="att.fileName" />
-              } @else {
+              <img class="composer-attachment-preview-img" [src]="att.previewUrl" [alt]="att.fileName" />
+            </button>
+            <button
+              type="button"
+              class="attachment-image-remove-btn"
+              (click)="removeAttachment.emit(att.id)"
+              title="Remove attachment"
+              aria-label="Remove attachment"
+            >
+              <app-icon name="close" width="12px" height="12px"></app-icon>
+            </button>
+          </div>
+        } @else {
+          <span class="active-tag-chip composer-attachment-chip">
+            @if (att.previewUrl) {
+              <button
+                type="button"
+                class="attachment-chip-preview-btn"
+                [title]="'Preview ' + attachmentTooltip(att)"
+                (click)="previewAttachment.emit(att)"
+              >
                 <app-icon name="book" width="14px" height="14px"></app-icon>
+                <span class="composer-attachment-name">{{ att.fileName }}</span>
+                @if (formatSize(att.sizeBytes); as sizeText) {
+                  <span class="composer-attachment-size">{{ sizeText }}</span>
+                }
+              </button>
+            } @else {
+              @if (isImageChip(att)) {
+                <app-icon name="image" width="14px" height="14px"></app-icon>
               }
               <span class="composer-attachment-name">{{ att.fileName }}</span>
               @if (formatSize(att.sizeBytes); as sizeText) {
                 <span class="composer-attachment-size">{{ sizeText }}</span>
               }
-            </button>
-          } @else {
-            <span class="composer-attachment-name">{{ att.fileName }}</span>
-            @if (formatSize(att.sizeBytes); as sizeText) {
-              <span class="composer-attachment-size">{{ sizeText }}</span>
             }
-          }
-          <button
-            type="button"
-            class="tag-clear-btn"
-            (click)="removeAttachment.emit(att.id)"
-            aria-label="Remove attachment"
-          >
-            <app-icon name="close"></app-icon>
-          </button>
-        </span>
+            <button
+              type="button"
+              class="tag-clear-btn"
+              (click)="removeAttachment.emit(att.id)"
+              aria-label="Remove attachment"
+            >
+              <app-icon name="close"></app-icon>
+            </button>
+          </span>
+        }
       }
     </div>
   }
 
-  <div class="chat-composer-row">
-    @if (showAttachments()) {
-      <label
-        class="composer-attach-btn"
-        [class.disabled]="isUploading()"
-        [title]="isUploading() ? 'Uploading...' : attachmentTitle()"
-        [attr.aria-label]="attachmentTitle()"
-      >
-        <app-icon name="upload_file" width="18px" height="18px"></app-icon>
-        <input
-          type="file"
-          [accept]="attachmentAccept()"
-          multiple
-          [disabled]="isUploading()"
-          (change)="onFileInputChange($event)"
-        />
-      </label>
-    }
+  @if (showAttachments()) {
+    <input
+      #fileInput
+      type="file"
+      class="composer-hidden-file-input"
+      [accept]="attachmentAccept()"
+      multiple
+      [disabled]="isUploading()"
+      (change)="onFileInputChange($event)"
+    />
+  }
 
+  <div class="chat-composer-row">
     <div class="composer-editor-slot">
       @for (k of [resetKey()]; track k) {
         <app-markdown-editor
@@ -96,9 +112,52 @@
           [enabledFeatures]="enabledFeatures()"
           [bordered]="true"
           [compactChat]="true"
+          [hideInlineFormatToggle]="true"
           [placeholder]="placeholder()"
           (changed)="draftChange.emit($event)"
         ></app-markdown-editor>
+      }
+    </div>
+
+    <div class="composer-more-wrap" #moreMenuWrap>
+      <button
+        type="button"
+        class="composer-more-btn"
+        [class.active]="moreMenuOpen() || isFormattingOpen()"
+        aria-haspopup="menu"
+        [attr.aria-expanded]="moreMenuOpen()"
+        aria-label="Message options"
+        title="Attach & formatting options"
+        (click)="toggleMoreMenu($event)"
+      >
+        <app-icon name="more_vert" width="18px" height="18px"></app-icon>
+      </button>
+
+      @if (moreMenuOpen()) {
+        <div class="composer-more-menu" role="menu" (click)="$event.stopPropagation()">
+          @if (showAttachments()) {
+            <button
+              type="button"
+              class="composer-more-item"
+              role="menuitem"
+              [disabled]="isUploading()"
+              (click)="triggerFilePicker()"
+            >
+              <app-icon name="upload_file" width="16px" height="16px"></app-icon>
+              <span>{{ isUploading() ? 'Uploading...' : attachmentTitle() }}</span>
+            </button>
+          }
+          <button
+            type="button"
+            class="composer-more-item"
+            [class.active]="isFormattingOpen()"
+            role="menuitem"
+            (click)="toggleFormattingToolbar()"
+          >
+            <app-icon name="format" width="16px" height="16px"></app-icon>
+            <span>{{ isFormattingOpen() ? 'Hide formatting' : 'Text formatting' }}</span>
+          </button>
+        </div>
       }
     </div>
 

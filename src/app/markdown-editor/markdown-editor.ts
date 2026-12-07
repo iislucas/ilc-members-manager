@@ -269,6 +269,10 @@ export class MarkdownEditor implements AfterViewInit, OnDestroy {
   // Compact single-line chat composer mode: starts 1 line tall, expands smoothly
   // up to 4 lines max, and collapses formatting controls behind a top-right toggle.
   compactChat = input<boolean, unknown>(false, { transform: booleanAttribute });
+  // When true in compactChat mode, hides the floating top-right format toggle while
+  // the formatting toolbar is collapsed (for parents that expose the toggle in an
+  // external menu, such as ChatComposerComponent).
+  hideInlineFormatToggle = input<boolean, unknown>(false, { transform: booleanAttribute });
   // Optional placeholder shown when the editor is empty.
   placeholder = input<string>('');
   // Optional padding for the textual content of the editor. Defaults to '8px 12px'.

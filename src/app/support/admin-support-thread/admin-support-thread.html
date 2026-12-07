@@ -432,7 +432,7 @@
         [sendButtonClass]="composerMode() === 'note' ? 'admin-button' : 'primary-button'"
         [sendDisabled]="(composerMode() === 'note' && isSavingNote()) || !draftText().trim()"
         [isWorking]="isComposerWorking()"
-        [workingLabel]="composerMode() === 'note' ? 'Saving internal note...' : 'Sending reply...'"
+        [workingLabel]="composerMode() === 'note' ? 'Saving internal note...' : 'Uploading attachment...'"
         [isUploading]="isUploading()"
         [showAttachments]="composerMode() === 'reply'"
         attachmentAccept="image/png,image/jpeg,image/webp,image/gif,application/pdf"
