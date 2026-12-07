@@ -104,6 +104,14 @@ export class HeaderComponent {
     if (view === Views.ClassCheckIn) {
       return this.featureFlags?.classCheckInEnabled() ?? false;
     }
+    if (
+      view === Views.SchoolCalendarCheckIn ||
+      view === Views.InstructorCalendarCheckIn
+    ) {
+      return typeof this.featureFlags?.classCheckInAvailable === 'function'
+        ? this.featureFlags.classCheckInAvailable()
+        : (this.featureFlags?.classCheckInEnabled() ?? false);
+    }
     if (view === Views.Notifications) return true;
     if (view === Views.Videos) return true;
     if (view === Views.ManageVodVideo || view === Views.ManageVodSeries) return true;
