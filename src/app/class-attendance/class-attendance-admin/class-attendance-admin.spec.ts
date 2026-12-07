@@ -21,14 +21,20 @@ import {
   ClassAttendanceService,
 } from '../class-attendance.service';
 import { initSchool } from '../../../../functions/src/data-model/schools';
-import { initMember } from '../../../../functions/src/data-model/members';
+import {
+  initInstructor,
+  initMember,
+  Member,
+} from '../../../../functions/src/data-model/members';
 import {
   ClassBalanceStatus,
   ClassCalendarOwnerType,
+  ClassCalendarSettings,
   ClassCheckIn,
   ClassCheckInMethod,
   ClassCheckInStatus,
   ClassIndexEntry,
+  ClassPaymentModel,
   initClassCalendarSettings,
   initClassCheckIn,
   initClassIndexEntry,
@@ -37,7 +43,15 @@ import {
 } from '../../../../functions/src/data-model/class-attendance';
 
 describe('ClassAttendanceAdminComponent', () => {
-  function setup(options: { canManage: boolean; tab?: string }) {
+  function setup(options: {
+    canManage: boolean;
+    tab?: string;
+    ownerType?: ClassCalendarOwnerType;
+    ownerId?: string;
+    settings?: Partial<ClassCalendarSettings>;
+    allMembers?: Member[];
+    myStudents?: Member[];
+  }) {
     const tabSignal = signal(options.tab || AttendanceAdminTab.QrCodes);
     const eventIdSignal = signal('');
 
@@ -47,6 +61,14 @@ describe('ClassAttendanceAdminComponent', () => {
       schoolId: 'SCH-PARIS',
       schoolName: 'ILC Paris',
       schoolClassGoogleCalendarId: 'paris@group.calendar.google.com',
+    };
+
+    const instructorLucas = {
+      ...initInstructor(),
+      docId: 'inst-doc-197',
+      instructorId: '197',
+      name: 'Lucas Dixon',
+      publicClassGoogleCalendarId: 'lucas@group.calendar.google.com',
     };
 
     const now = Date.now();
@@ -126,17 +148,22 @@ describe('ClassAttendanceAdminComponent', () => {
 
     const mockUser = {
       isAdmin: false,
-      member: { ...initMember(), docId: 'mgr-1', instructorId: '10' },
+      member: { ...initMember(), docId: 'inst-doc-197', instructorId: '197' },
       memberProfiles: [],
       schoolsManaged: options.canManage ? ['school-doc-1'] : [],
       firebaseUser: { email: 'mgr@example.com' },
+    };
+
+    const resolvedSettings: ClassCalendarSettings = {
+      ...initClassCalendarSettings(),
+      ...(options.settings ?? {}),
     };
 
     const mockAttendance = {
       loadLiveCalendarClasses: vi.fn(async () => classes),
       loadOwnerCheckIns: vi.fn(async () => checkIns),
       loadOwnerAttendanceSummaries: vi.fn(async () => summaries),
-      loadCalendarSettings: vi.fn(async () => initClassCalendarSettings()),
+      loadCalendarSettings: vi.fn(async () => resolvedSettings),
       calendarCheckInPath: (t: ClassCalendarOwnerType, id: string) => `/check-in/${t}/${id}`,
       classCheckInPath: (t: ClassCalendarOwnerType, id: string, e: string) =>
         `/check-in/${t}/${id}/class/${e}`,
@@ -169,14 +196,18 @@ describe('ClassAttendanceAdminComponent', () => {
               get: (id: string) => (id === 'SCH-PARIS' ? parisSchool : undefined),
               entries: signal([parisSchool]),
             },
-            members: { entries: signal([]) },
-            myStudents: { entries: signal([]) },
+            members: { entries: signal(options.allMembers ?? []) },
+            myStudents: { entries: signal(options.myStudents ?? []) },
+            getMember: vi.fn(),
           } as never,
         },
         {
           provide: FindInstructorsService,
           useValue: {
-            instructors: { get: () => undefined, entries: signal([]) },
+            instructors: {
+              get: (id: string) => (id === '197' ? instructorLucas : undefined),
+              entries: signal([instructorLucas]),
+            },
           } as never,
         },
         { provide: ClassAttendanceService, useValue: mockAttendance },
@@ -184,8 +215,11 @@ describe('ClassAttendanceAdminComponent', () => {
     });
 
     const fixture = TestBed.createComponent(ClassAttendanceAdminComponent);
-    fixture.componentRef.setInput('ownerType', ClassCalendarOwnerType.School);
-    fixture.componentRef.setInput('ownerId', 'SCH-PARIS');
+    fixture.componentRef.setInput(
+      'ownerType',
+      options.ownerType ?? ClassCalendarOwnerType.School,
+    );
+    fixture.componentRef.setInput('ownerId', options.ownerId ?? 'SCH-PARIS');
     return { fixture };
   }
 
@@ -235,14 +269,129 @@ describe('ClassAttendanceAdminComponent', () => {
     expect(text).toContain('Grant Classes / Pass');
   });
 
-  it('renders balance defaults form on Balance Settings tab', async () => {
-    const { fixture } = setup({ canManage: true, tab: AttendanceAdminTab.Settings });
+  it('renders balance defaults form on Balance Settings tab and shows all fields for Both', async () => {
+    const { fixture } = setup({
+      canManage: true,
+      tab: AttendanceAdminTab.Settings,
+      settings: { defaultPaymentModel: ClassPaymentModel.Both },
+    });
     fixture.detectChanges();
     await fixture.whenStable();
     fixture.detectChanges();
 
     const text = fixture.nativeElement.textContent as string;
     expect(text).toContain('Class Balance & Payment Defaults');
+    expect(text).toContain('Default Class Pack Size');
+    expect(text).toContain('Low Balance Warning Threshold (classes)');
+    expect(text).toContain('Monthly Pass Expiry Warning (days)');
     expect(text).toContain('Recalculate All Student Summaries');
+  });
+
+  it('hides Monthly Pass Expiry Warning when Default Payment Model is Per-Class Credits', async () => {
+    const { fixture } = setup({
+      canManage: true,
+      tab: AttendanceAdminTab.Settings,
+      settings: { defaultPaymentModel: ClassPaymentModel.PerClass },
+    });
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const text = fixture.nativeElement.textContent as string;
+    expect(text).toContain('Default Class Pack Size');
+    expect(text).toContain('Low Balance Warning Threshold (classes)');
+    expect(text).not.toContain('Monthly Pass Expiry Warning (days)');
+  });
+
+  it('hides per-class fields when Default Payment Model is Monthly Pass', async () => {
+    const { fixture } = setup({
+      canManage: true,
+      tab: AttendanceAdminTab.Settings,
+      settings: { defaultPaymentModel: ClassPaymentModel.Monthly },
+    });
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const text = fixture.nativeElement.textContent as string;
+    expect(text).not.toContain('Default Class Pack Size');
+    expect(text).not.toContain('Low Balance Warning Threshold (classes)');
+    expect(text).toContain('Monthly Pass Expiry Warning (days)');
+  });
+
+  it('scopes the standard student autocomplete to the current school students plus tracked attendees', async () => {
+    const parisStudent: Member = {
+      ...initMember(),
+      docId: 'mem-paris-2',
+      memberId: 'FR202',
+      name: 'Claire Bernard',
+      primarySchoolId: 'SCH-PARIS',
+    };
+    const otherSchoolStudent: Member = {
+      ...initMember(),
+      docId: 'mem-other-1',
+      memberId: 'US999',
+      name: 'Other School Member',
+      primarySchoolId: 'SCH-NYC',
+    };
+
+    const { fixture } = setup({
+      canManage: true,
+      tab: AttendanceAdminTab.Students,
+      allMembers: [parisStudent, otherSchoolStudent],
+    });
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const comp = fixture.componentInstance as unknown as {
+      selectableMembersSet: { entries: () => Member[] };
+      openGrantForStudent: () => void;
+    };
+    const ids = comp.selectableMembersSet.entries().map((m) => m.docId);
+    expect(ids).toContain('mem-paris-2');
+    // Alice Martin is tracked via summaries/check-ins for SCH-PARIS
+    expect(ids).toContain('mem-1');
+    expect(ids).not.toContain('mem-other-1');
+
+    // Opening the grant form renders the standard <app-member-selector>
+    comp.openGrantForStudent();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('app-member-selector')).toBeTruthy();
+  });
+
+  it('scopes the student autocomplete to the current instructor students on instructor attendance', async () => {
+    const lucasStudent: Member = {
+      ...initMember(),
+      docId: 'mem-inst-1',
+      memberId: 'FR303',
+      name: 'Marc Dupont',
+      primaryInstructorId: '197',
+    };
+    const otherInstructorStudent: Member = {
+      ...initMember(),
+      docId: 'mem-inst-2',
+      memberId: 'DE404',
+      name: 'Other Instructor Student',
+      primaryInstructorId: '999',
+    };
+
+    const { fixture } = setup({
+      canManage: true,
+      tab: AttendanceAdminTab.Students,
+      ownerType: ClassCalendarOwnerType.Instructor,
+      ownerId: '197',
+      allMembers: [lucasStudent, otherInstructorStudent],
+    });
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const comp = fixture.componentInstance as unknown as {
+      selectableMembersSet: { entries: () => Member[] };
+    };
+    const ids = comp.selectableMembersSet.entries().map((m) => m.docId);
+    expect(ids).toContain('mem-inst-1');
+    expect(ids).not.toContain('mem-inst-2');
   });
 });

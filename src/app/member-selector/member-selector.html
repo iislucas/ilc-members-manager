@@ -1,7 +1,7 @@
 <div class="selector-container">
   <app-autocomplete
     [name]="name()"
-    [searchableSet]="dataService.members"
+    [searchableSet]="effectiveSearchableSet()"
     [placeholder]="placeholder()"
     [disabled]="disabled()"
     [displayFns]="memberDisplayFns"

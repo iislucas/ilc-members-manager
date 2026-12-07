@@ -222,6 +222,26 @@ describe('HeaderComponent', () => {
     expect(navBar.classList.contains('has-top-tabs')).toBe(true);
   });
 
+  it('computes hasTopTabs as true for school and instructor calendar check-in views so pill-tabs sit flush with the nav bar', async () => {
+    const fixture = TestBed.createComponent(HeaderComponent);
+    const component = fixture.componentInstance;
+    const view = signal<Views>(Views.SchoolCalendarCheckIn);
+    component.routingService.matchedPatternId = view;
+    fixture.componentRef.setInput('isLoggedIn', true);
+    fixture.componentRef.setInput('isPublicPage', true);
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    expect(component.hasTopTabs()).toBe(true);
+    const headerContainer = fixture.nativeElement.querySelector('.header-container') as HTMLElement;
+    expect(headerContainer.classList.contains('has-top-tabs')).toBe(true);
+
+    view.set(Views.InstructorCalendarCheckIn);
+    fixture.detectChanges();
+    expect(component.hasTopTabs()).toBe(true);
+    expect(headerContainer.classList.contains('has-top-tabs')).toBe(true);
+  });
+
   it('renders SVG logo directly to the left of the navigation title when logged out on login/welcome page', async () => {
     const fixture = TestBed.createComponent(HeaderComponent);
     fixture.componentRef.setInput('isLoggedIn', false);

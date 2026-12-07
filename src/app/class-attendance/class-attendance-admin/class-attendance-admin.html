@@ -345,13 +345,15 @@
           } @else {
             <div class="manual-checkin-row">
               <div class="manual-member-picker">
-                <app-autocomplete
+                <app-member-selector
+                  name="manualCheckInStudent"
                   [searchableSet]="selectableMembersSet"
-                  [displayFns]="memberDisplayFns"
-                  [inputBoxIsChip]="false"
+                  [value]="manualMemberQuery()"
+                  (valueChange)="manualMemberQuery.set($event)"
+                  (memberSelected)="manualMember.set($event)"
+                  [showNoneSelected]="false"
                   placeholder="Search student by name, member ID, or email..."
-                  (itemSelected)="manualMember.set($event)"
-                ></app-autocomplete>
+                ></app-member-selector>
               </div>
               @if (manualSubmitting()) {
                 <app-spinner>Recording...</app-spinner>
@@ -545,19 +547,21 @@
                   <button
                     type="button"
                     class="subtle-button"
-                    (click)="grantTargetSummary.set(null)"
+                    (click)="clearGrantTargetSummary()"
                   >
                     Change
                   </button>
                 </div>
               } @else {
-                <app-autocomplete
+                <app-member-selector
+                  name="grantStudent"
                   [searchableSet]="selectableMembersSet"
-                  [displayFns]="memberDisplayFns"
-                  [inputBoxIsChip]="false"
+                  [value]="grantMemberQuery()"
+                  (valueChange)="grantMemberQuery.set($event)"
+                  (memberSelected)="grantMember.set($event)"
+                  [showNoneSelected]="false"
                   placeholder="Search student by name, member ID, or email..."
-                  (itemSelected)="grantMember.set($event)"
-                ></app-autocomplete>
+                ></app-member-selector>
               }
             </div>
 
@@ -811,47 +815,51 @@
               </span>
             </div>
 
-            <div class="grant-field">
-              <label for="settings-pack-size">Default Class Pack Size</label>
-              <input
-                id="settings-pack-size"
-                type="number"
-                min="1"
-                [ngModel]="settingsDefaultPackSize()"
-                (ngModelChange)="settingsDefaultPackSize.set($event)"
-              />
-              <span class="note">
-                Pre-filled default when granting per-class credits (e.g., 10 classes).
-              </span>
-            </div>
+            @if (settingsPaymentModel() !== ClassPaymentModel.Monthly) {
+              <div class="grant-field">
+                <label for="settings-pack-size">Default Class Pack Size</label>
+                <input
+                  id="settings-pack-size"
+                  type="number"
+                  min="1"
+                  [ngModel]="settingsDefaultPackSize()"
+                  (ngModelChange)="settingsDefaultPackSize.set($event)"
+                />
+                <span class="note">
+                  Pre-filled default when granting per-class credits (e.g., 10 classes).
+                </span>
+              </div>
 
-            <div class="grant-field">
-              <label for="settings-low-threshold">Low Balance Warning Threshold (classes)</label>
-              <input
-                id="settings-low-threshold"
-                type="number"
-                min="0"
-                [ngModel]="settingsLowBalanceThreshold()"
-                (ngModelChange)="settingsLowBalanceThreshold.set($event)"
-              />
-              <span class="note">
-                Warn both student and instructor when remaining credits are at or below this number (default: 2).
-              </span>
-            </div>
+              <div class="grant-field">
+                <label for="settings-low-threshold">Low Balance Warning Threshold (classes)</label>
+                <input
+                  id="settings-low-threshold"
+                  type="number"
+                  min="0"
+                  [ngModel]="settingsLowBalanceThreshold()"
+                  (ngModelChange)="settingsLowBalanceThreshold.set($event)"
+                />
+                <span class="note">
+                  Warn both student and instructor when remaining credits are at or below this number (default: 2).
+                </span>
+              </div>
+            }
 
-            <div class="grant-field">
-              <label for="settings-monthly-warning">Monthly Pass Expiry Warning (days)</label>
-              <input
-                id="settings-monthly-warning"
-                type="number"
-                min="0"
-                [ngModel]="settingsMonthlyWarningDays()"
-                (ngModelChange)="settingsMonthlyWarningDays.set($event)"
-              />
-              <span class="note">
-                Warn when an active monthly pass expires within this many days (default: 7).
-              </span>
-            </div>
+            @if (settingsPaymentModel() !== ClassPaymentModel.PerClass) {
+              <div class="grant-field">
+                <label for="settings-monthly-warning">Monthly Pass Expiry Warning (days)</label>
+                <input
+                  id="settings-monthly-warning"
+                  type="number"
+                  min="0"
+                  [ngModel]="settingsMonthlyWarningDays()"
+                  (ngModelChange)="settingsMonthlyWarningDays.set($event)"
+                />
+                <span class="note">
+                  Warn when an active monthly pass expires within this many days (default: 7).
+                </span>
+              </div>
+            }
           </div>
 
           <label class="checkbox-row">
