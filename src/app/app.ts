@@ -270,6 +270,9 @@ export class App {
    * the viewport and the composer stays pinned flush to the bottom.
    */
   public isChatViewportView = computed(() => {
+    if (!this.firebaseService.user()) {
+      return false;
+    }
     const view = this.currentView();
     return (
       view === Views.SchoolChat ||

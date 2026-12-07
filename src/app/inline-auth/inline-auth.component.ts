@@ -103,6 +103,12 @@ export class InlineAuthComponent implements OnInit {
    */
   showNoMemberOption = input<boolean>(false);
 
+  /**
+   * Center-align the form label, input, and action buttons (used on standalone
+   * login / restricted-page screens; embedded checkout cards stay left-aligned).
+   */
+  centerAlign = input<boolean>(false);
+
   InlineAuthStep = InlineAuthStep;
   LoginStatus = LoginStatus;
   adminEmail = environment.adminEmail;

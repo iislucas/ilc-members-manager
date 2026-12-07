@@ -198,7 +198,7 @@
     }
   </div>
 } @else {
-  <div class="inline-auth-form">
+  <div class="inline-auth-form" [class.center-aligned]="centerAlign()">
     @if (firebaseService.pendingEmailLink()) {
       <!-- Opened a sign-in link on a device that doesn't know which address
            it was sent to: ask, then finish. -->

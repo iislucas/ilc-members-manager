@@ -4,12 +4,21 @@
  * <app-inline-auth>, which this page and the purchase flows share.
  */
 
+:host {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+  box-sizing: border-box;
+}
+
 .login-container {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
+  align-items: center;
   gap: 1em;
   width: 100%;
   max-width: 380px;
+  margin: 0 auto;
+  padding: 0 0.75rem;
   box-sizing: border-box;
 }
