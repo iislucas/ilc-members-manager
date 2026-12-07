@@ -424,7 +424,7 @@ export interface RefundVodOrderRequest {
   orderDocId: string;
   reason?: StripeRefundReason;
   note?: string;
-  /** Defaults to true: revokes VideoGrants created by this specific order. */
+  /** Defaults to false: only revokes VideoGrants created by this order when explicitly requested. */
   revokeAccess?: boolean;
 }
 

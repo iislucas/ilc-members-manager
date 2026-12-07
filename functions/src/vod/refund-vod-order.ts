@@ -82,7 +82,7 @@ export async function processVodOrderRefund(params: {
     );
   }
 
-  const revokeAccess = params.revokeAccess !== false;
+  const revokeAccess = params.revokeAccess === true;
   const callerEmail = normalizeEmail(params.callerEmail) || 'admin';
 
   // 1. Load and validate the order document

@@ -84,7 +84,20 @@ describe('RefundVodOrderModalComponent', () => {
     expect(text).toContain('49.99 USD');
   });
 
-  it('calls refundVodStripeOrder and emits refunded on confirm', async () => {
+  it('defaults revokeAccess to false (opt-in) and passes false when confirmed without checking', async () => {
+    expect(component.revokeAccess()).toBe(false);
+
+    await component.confirmRefund();
+
+    expect(refundVodStripeOrder).toHaveBeenCalledWith({
+      orderDocId: 'ord_vod_1',
+      reason: 'requested_by_customer',
+      note: undefined,
+      revokeAccess: false,
+    });
+  });
+
+  it('calls refundVodStripeOrder with revokeAccess true when admin opts in and emits refunded', async () => {
     const refundedSpy = vi.spyOn(component.refunded, 'emit');
     component.reason.set('duplicate');
     component.note.set('Bought full series separately');

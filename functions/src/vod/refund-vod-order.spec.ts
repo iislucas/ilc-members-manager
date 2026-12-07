@@ -335,7 +335,7 @@ describe('processVodOrderRefund', () => {
     );
   });
 
-  it('keeps video grants untouched when revokeAccess is false', async () => {
+  it('keeps video grants untouched by default when revokeAccess is not opted in', async () => {
     const { db, batchDelete, orderUpdate } = createMockDb({
       orderData: makeVodOrder(),
       grantsByOrder: [
@@ -352,7 +352,6 @@ describe('processVodOrderRefund', () => {
       stripe,
       orderDocId: 'order_vod_1',
       callerEmail: 'admin@iliqchuan.com',
-      revokeAccess: false,
     });
 
     expect(refundsCreate).toHaveBeenCalledTimes(1);

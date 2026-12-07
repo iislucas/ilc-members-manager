@@ -34,7 +34,7 @@ export class RefundVodOrderModalComponent {
   readonly refunded = output<RefundVodOrderResult>();
 
   readonly reason = signal<StripeRefundReason>('requested_by_customer');
-  readonly revokeAccess = signal<boolean>(true);
+  readonly revokeAccess = signal<boolean>(false);
   readonly note = signal<string>('');
   readonly submitting = signal<boolean>(false);
   readonly error = signal<string | null>(null);
