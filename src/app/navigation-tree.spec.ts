@@ -627,4 +627,17 @@ describe('NavigationTreeService', () => {
     expect(navTree.parent()?.url).toContain('/check-in');
     expect(navTree.parent()?.url).toContain('tab=history');
   });
+
+  it('places MyVideoGrants under Me > Profile and MemberVideoGrants under Admin > Members > Member', () => {
+    goTo(Views.MyVideoGrants);
+    expect(navTree.currentTitle()).toBe('Video Grants');
+    expect(ancestorLabels()).toEqual(['Me', 'Profile']);
+    expect(navTree.parent()?.url).toBe('/myProfile');
+    expect(breadcrumbLabels()).toEqual(['ILC Portal', 'Me', 'Profile', 'Video Grants']);
+
+    goTo(Views.MemberVideoGrants, { memberId: 'M42' });
+    expect(navTree.currentTitle()).toBe('Video Grants');
+    expect(ancestorLabels()).toEqual(['Admin', 'Members', 'Member (M42)']);
+    expect(navTree.parent()?.url).toBe('/members/M42');
+  });
 });

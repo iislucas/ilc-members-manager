@@ -556,6 +556,30 @@
             (close)="routingService.navigateToParts([''])"
           ></app-member-details>
         }
+        @case (Views.MyVideoGrants) {
+          @defer {
+            <app-member-video-grants></app-member-video-grants>
+          } @loading (minimum 150ms) {
+            <app-spinner class="view-loading">Loading video grants...</app-spinner>
+          } @placeholder {
+            <div></div>
+          }
+        }
+        @case (Views.MemberVideoGrants) {
+          @if (user.isAdmin) {
+            @defer {
+              <app-member-video-grants
+                [memberId]="routingService.signals[Views.MemberVideoGrants].pathVars.memberId()"
+              ></app-member-video-grants>
+            } @loading (minimum 150ms) {
+              <app-spinner class="view-loading">Loading video grants...</app-spinner>
+            } @placeholder {
+              <div></div>
+            }
+          } @else {
+            <app-not-found></app-not-found>
+          }
+        }
         @case (Views.ManageMembers) {
           @defer {
             <app-filtered-members

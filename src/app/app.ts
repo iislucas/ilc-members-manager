@@ -62,6 +62,7 @@ import { ManageVodGrantPageComponent } from './manage-vod-grant-page/manage-vod-
 import { ManageVideoTagsComponent } from './manage-video-tags/manage-video-tags';
 import { MemberOrdersComponent } from './member-orders/member-orders';
 import { MemberOrderViewComponent } from './member-order-view/member-order-view';
+import { MemberVideoGrantsComponent } from './member-video-grants/member-video-grants';
 import { NotFoundComponent } from './not-found/not-found';
 import { BecomeAMemberComponent } from './become-a-member/become-a-member';
 import { NextGradingComponent } from './next-grading/next-grading';
@@ -166,6 +167,7 @@ const VIEWS_WITH_OWN_PASSWORD_SETUP: ReadonlySet<Views> = new Set([
     MemberGradingsComponent,
     MemberOrdersComponent,
     MemberOrderViewComponent,
+    MemberVideoGrantsComponent,
     OrderList,
     OrderView,
     HeaderComponent,

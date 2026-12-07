@@ -1,0 +1,322 @@
+<div class="video-grants-page">
+  @if (!isOwnGrants()) {
+    @if (targetMember(); as m) {
+      <app-member-row-header [member]="m" />
+    } @else {
+      <div class="error-container">
+        <p class="error-message">Member not found.</p>
+      </div>
+    }
+  }
+
+  @if (isOwnGrants() || targetMember()) {
+    <div class="page-top-row">
+      <p class="page-subtitle">
+        @if (isOwnGrants()) {
+          Videos and series you have purchased or been granted access to.
+        } @else {
+          On-demand video and series grants for this member.
+        }
+      </p>
+      @if (isOwnGrants()) {
+        <a
+          class="subtle-button"
+          [href]="routingService.hrefForView(Views.Videos, { tab: 'my-videos' })"
+        >
+          <app-icon name="video_library" /> My Videos Catalog
+        </a>
+      }
+    </div>
+
+    <div class="vod-grants-container">
+      @if (isLoading()) {
+        <div class="vod-grants-status muted-text">
+          <app-spinner /> Loading video grants...
+        </div>
+      } @else if (loadError(); as err) {
+        <div class="error-container">
+          <p class="error-message">{{ err }}</p>
+        </div>
+      } @else if (groupedVideoGrants().length === 0) {
+        <div class="vod-grants-empty">
+          <p class="muted-text">
+            @if (isOwnGrants()) {
+              You don't have any VOD video or series grants yet.
+            } @else {
+              No VOD video or series grants for this member.
+            }
+          </p>
+          @if (isOwnGrants()) {
+            <a
+              class="subtle-button"
+              [href]="routingService.hrefForView(Views.Videos)"
+            >
+              <app-icon name="video_library" /> Browse Video Catalog
+            </a>
+          }
+        </div>
+      } @else {
+        <div class="vod-grants-summary-box">
+          <div class="vod-grants-header">
+            <div class="header-left">
+              <span class="grants-count">
+                <strong>{{ groupedVideoGrants().length }}</strong> Series / Collections
+                <span class="grants-subcount"
+                  >({{ totalGrantedVideosCount() }} granted videos)</span
+                >
+              </span>
+            </div>
+            <div class="header-actions">
+              <button
+                type="button"
+                class="subtle-btn-small"
+                (click)="expandAllSeries()"
+                title="Expand all series"
+              >
+                Expand All
+              </button>
+              <button
+                type="button"
+                class="subtle-btn-small"
+                (click)="collapseAllSeries()"
+                title="Collapse all series"
+              >
+                Collapse All
+              </button>
+            </div>
+          </div>
+
+          <div class="vod-grants-table-wrapper">
+            <table class="vod-grants-table">
+              <thead>
+                <tr>
+                  <th class="col-expand"></th>
+                  <th class="col-type">Type</th>
+                  <th class="col-title">Title / Series</th>
+                  <th class="col-coverage">Coverage</th>
+                  @if (userIsAdmin()) {
+                    <th class="col-target-id">Target ID</th>
+                  }
+                  <th class="col-kind">Kind</th>
+                  <th class="col-date">Date</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (row of groupedVideoGrants(); track row.id) {
+                  @let isExpanded = isSeriesExpanded(row.id);
+                  <tr
+                    class="series-row"
+                    [class.expanded]="isExpanded"
+                    (click)="toggleSeriesFold(row.id)"
+                    title="Click to toggle details"
+                  >
+                    <td class="col-expand">
+                      <button
+                        type="button"
+                        class="icon-only-button chevron-toggle-btn"
+                        (click)="toggleSeriesFold(row.id, $event)"
+                        [attr.aria-expanded]="isExpanded"
+                        [title]="
+                          isExpanded ? 'Collapse series' : 'Expand series'
+                        "
+                      >
+                        <app-icon
+                          [name]="isExpanded ? 'expand_less' : 'expand_more'"
+                        />
+                      </button>
+                    </td>
+                    <td class="col-type">
+                      <span class="identifier-chip type-chip">
+                        <app-icon
+                          [name]="row.isSeries ? 'collections' : 'play_circle'"
+                        />
+                        {{ row.isSeries ? "Series" : "Video" }}
+                      </span>
+                    </td>
+                    <td class="col-title">
+                      <strong>{{ row.title }}</strong>
+                      @if (row.notes && !isExpanded) {
+                        <span class="grant-notes-preview">{{ row.notes }}</span>
+                      }
+                    </td>
+                    <td class="col-coverage">
+                      <span class="identifier-chip coverage-chip">
+                        <app-icon
+                          [name]="
+                            row.isFullSeriesGranted ? 'check_circle' : 'info'
+                          "
+                        />
+                        {{ row.subtitle }}
+                      </span>
+                    </td>
+                    @if (userIsAdmin()) {
+                      <td class="col-target-id">
+                        <code>{{ row.seriesId || row.id }}</code>
+                      </td>
+                    }
+                    <td class="col-kind">{{ formatGrantKind(row.grantKind) }}</td>
+                    <td class="col-date">
+                      {{ formatGrantDate(row.latestGrantedAt) }}
+                    </td>
+                  </tr>
+
+                  @if (isExpanded) {
+                    <tr class="details-row">
+                      <td [attr.colspan]="userIsAdmin() ? 7 : 6" class="details-cell">
+                        <div class="series-details-container">
+                          @if (row.description) {
+                            <p class="series-description">
+                              {{ row.description }}
+                            </p>
+                          }
+                          @if (row.notes) {
+                            <div class="series-notes-callout">
+                              <app-icon name="info" />
+                              <span
+                                ><strong>Notes:</strong> {{ row.notes }}</span
+                              >
+                            </div>
+                          }
+
+                          <div class="series-mobile-meta">
+                            @if (userIsAdmin()) {
+                              <span class="meta-item">
+                                <span class="meta-label">Target ID:</span>
+                                <code>{{ row.seriesId || row.id }}</code>
+                              </span>
+                            }
+                            <span class="meta-item">
+                              <span class="meta-label">Kind:</span>
+                              <span class="meta-value">{{
+                                formatGrantKind(row.grantKind)
+                              }}</span>
+                            </span>
+                            <span class="meta-item">
+                              <span class="meta-label">Date:</span>
+                              <span class="meta-value">{{
+                                formatGrantDate(row.latestGrantedAt)
+                              }}</span>
+                            </span>
+                          </div>
+
+                          <div class="nested-table-wrapper">
+                            <table class="nested-videos-table">
+                              <thead>
+                                <tr>
+                                  <th class="nested-col-part">Part</th>
+                                  <th class="nested-col-title">Video Title</th>
+                                  @if (userIsAdmin()) {
+                                    <th class="nested-col-id">Video ID</th>
+                                  }
+                                  <th class="nested-col-duration">Duration</th>
+                                  <th class="nested-col-status">Status</th>
+                                  <th class="nested-col-kind">Grant Kind</th>
+                                  <th class="nested-col-date">Date</th>
+                                  <th class="nested-col-actions">Action</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                @for (item of row.items; track item.videoId) {
+                                  <tr
+                                    class="nested-video-row"
+                                    [class.unassigned]="!item.isGranted"
+                                  >
+                                    <td class="nested-col-part">
+                                      <span class="part-index-pill">
+                                        {{
+                                          item.partIndex
+                                            ? "Part " + item.partIndex
+                                            : "—"
+                                        }}
+                                      </span>
+                                    </td>
+                                    <td class="nested-col-title">
+                                      <div class="nested-title-block">
+                                        <strong>{{ item.title }}</strong>
+                                        @if (
+                                          item.notes && item.notes !== row.notes
+                                        ) {
+                                          <span class="nested-item-notes">{{
+                                            item.notes
+                                          }}</span>
+                                        }
+                                        <span class="nested-mobile-duration">
+                                          {{
+                                            formatDuration(item.durationSeconds)
+                                          }}
+                                        </span>
+                                      </div>
+                                    </td>
+                                    @if (userIsAdmin()) {
+                                      <td class="nested-col-id">
+                                        <code>{{ item.videoId }}</code>
+                                      </td>
+                                    }
+                                    <td class="nested-col-duration">
+                                      {{ formatDuration(item.durationSeconds) }}
+                                    </td>
+                                    <td class="nested-col-status">
+                                      @if (item.isGranted) {
+                                        <span
+                                          class="identifier-chip status-chip"
+                                        >
+                                          <app-icon name="check_circle" />
+                                          Granted
+                                        </span>
+                                      } @else {
+                                        <span
+                                          class="identifier-chip status-inactive"
+                                        >
+                                          Not Granted
+                                        </span>
+                                      }
+                                    </td>
+                                    <td class="nested-col-kind">
+                                      {{
+                                        formatGrantKind(
+                                          item.grantKind || row.grantKind
+                                        )
+                                      }}
+                                    </td>
+                                    <td class="nested-col-date">
+                                      {{
+                                        formatGrantDate(
+                                          item.grantedAt || row.latestGrantedAt
+                                        )
+                                      }}
+                                    </td>
+                                    <td class="nested-col-actions">
+                                      @if (item.videoItem) {
+                                        <a
+                                          class="inline-link-button watch-btn"
+                                          [href]="
+                                            routingService.hrefForView(
+                                              Views.VideoView,
+                                              { videoId: item.videoId }
+                                            )
+                                          "
+                                          title="Watch video"
+                                        >
+                                          <app-icon name="play_arrow" />
+                                          <span>Watch</span>
+                                        </a>
+                                      }
+                                    </td>
+                                  </tr>
+                                }
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+                      </td>
+                    </tr>
+                  }
+                }
+              </tbody>
+            </table>
+          </div>
+        </div>
+      }
+    </div>
+  }
+</div>

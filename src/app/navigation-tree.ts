@@ -312,6 +312,7 @@ export class NavigationTreeService {
     // Me
     if (
       view === Views.MyProfile ||
+      view === Views.MyVideoGrants ||
       view === Views.MyOrders ||
       view === Views.MyOrderView ||
       view === Views.MemberGradings ||
@@ -351,6 +352,7 @@ export class NavigationTreeService {
     if (
       view === Views.ManageMembers ||
       view === Views.ManageMemberView ||
+      view === Views.MemberVideoGrants ||
       view === Views.NewMember ||
       view === Views.SchoolMembers ||
       view === Views.SchoolMemberView ||
@@ -487,6 +489,22 @@ export class NavigationTreeService {
         return [this.node(Views.ManageEventRegistrations, 'Registration Setups')];
 
       // --- Members, students and schools ---
+      case Views.MyVideoGrants:
+        return [this.node(Views.MyProfile, 'Profile')];
+      case Views.MemberVideoGrants: {
+        const memberId =
+          this.routing.signals[Views.MemberVideoGrants].pathVars.memberId();
+        const m = this.dataService.getMember(memberId);
+        const label = m
+          ? m.name.trim() && m.memberId
+            ? `${m.name} (${m.memberId})`
+            : m.name.trim() || `Member (${memberId})`
+          : `Member (${memberId})`;
+        return [
+          ...this.memberListChain('members', memberId),
+          this.node(Views.ManageMemberView, label, { memberId }),
+        ];
+      }
       case Views.ManageMemberView:
         return this.memberListChain(
           'members',
@@ -1026,6 +1044,9 @@ export class NavigationTreeService {
         return this.homeTabLabel();
       case Views.MyProfile:
         return 'Profile';
+      case Views.MyVideoGrants:
+      case Views.MemberVideoGrants:
+        return 'Video Grants';
       case Views.MyStudents:
         return 'Students';
       case Views.MyEvents:

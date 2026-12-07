@@ -31,11 +31,6 @@ import {
   initMember,
   isValidPrimaryInstructorId,
 } from '../../../functions/src/data-model/members';
-import {
-  VideoGrant,
-  VideoItem,
-  VideoSeries,
-} from '../../../functions/src/data-model/vod';
 import { NotificationKind } from '../../../functions/src/data-model/notifications';
 import { School } from '../../../functions/src/data-model/schools';
 import { normalizeEmails, emailListIncludes } from '../../../functions/src/data-model/email';
@@ -81,35 +76,6 @@ import { PasswordSetupComponent } from '../inline-auth/password-setup.component'
 import { environment } from '../../environments/environment';
 import { NotificationService } from '../notification.service';
 import { FeatureFlagsService } from '../feature-flags.service';
-
-export interface GroupedGrantItem {
-  videoId: string;
-  title: string;
-  partIndex?: number;
-  durationSeconds?: number;
-  isGranted: boolean;
-  grant?: VideoGrant;
-  grantKind?: string;
-  grantedAt?: string;
-  notes?: string;
-  videoItem?: VideoItem;
-}
-
-export interface GroupedSeriesGrant {
-  id: string;
-  isSeries: boolean;
-  seriesId?: string;
-  title: string;
-  subtitle?: string;
-  description?: string;
-  totalVideosCount: number;
-  grantedVideosCount: number;
-  isFullSeriesGranted: boolean;
-  grantKind: string;
-  latestGrantedAt?: string;
-  notes?: string;
-  items: GroupedGrantItem[];
-}
 
 @Component({
   selector: 'app-member-details',
@@ -656,8 +622,11 @@ export class MemberDetailsComponent {
     return this.routingService.hrefForView(Views.ManageGradings);
   });
 
-  /** Href to Manage Orders filtered by this member's primary email. */
+  /** Href to Orders (MyOrders on own profile, ManageOrders filtered by email for admin view). */
   memberOrdersLink = computed(() => {
+    if (this.isOwnProfile()) {
+      return this.routingService.hrefForView(Views.MyOrders);
+    }
     const email = this.memberPrimaryEmail();
     if (email) {
       return this.routingService.hrefForView(Views.ManageOrders, {
@@ -667,6 +636,20 @@ export class MemberDetailsComponent {
       });
     }
     return this.routingService.hrefForView(Views.ManageOrders);
+  });
+
+  /** Href to Video Grants (MyVideoGrants on own profile, MemberVideoGrants for admin view). */
+  memberVideoGrantsLink = computed(() => {
+    if (this.isOwnProfile()) {
+      return this.routingService.hrefForView(Views.MyVideoGrants);
+    }
+    const m = this.editableMember();
+    const id = m.memberId || m.docId;
+    return id
+      ? this.routingService.hrefForView(Views.MemberVideoGrants, {
+          memberId: id,
+        })
+      : '';
   });
 
   /** Href to Manage Events filtered by leading instructor ID or owner docId / email. */
@@ -898,321 +881,6 @@ export class MemberDetailsComponent {
 
   // Error handling.
   asyncError = signal<Error | null>(null);
-
-  // VOD Video & Series Grants state (for admin inspection)
-  memberVideoGrants = signal<VideoGrant[]>([]);
-  isLoadingVideoGrants = signal<boolean>(false);
-  showVideoGrantsFold = signal<boolean>(true);
-  expandedSeriesIds = signal<Set<string>>(new Set());
-
-  toggleSeriesFold(seriesId: string, event?: Event) {
-    event?.stopPropagation();
-    this.expandedSeriesIds.update((current) => {
-      const next = new Set(current);
-      if (next.has(seriesId)) {
-        next.delete(seriesId);
-      } else {
-        next.add(seriesId);
-      }
-      return next;
-    });
-  }
-
-  isSeriesExpanded(seriesId: string): boolean {
-    return this.expandedSeriesIds().has(seriesId);
-  }
-
-  expandAllSeries() {
-    const allIds = this.groupedVideoGrants().map((g) => g.id);
-    this.expandedSeriesIds.set(new Set(allIds));
-  }
-
-  collapseAllSeries() {
-    this.expandedSeriesIds.set(new Set());
-  }
-
-  groupedVideoGrants = computed<GroupedSeriesGrant[]>(() => {
-    const grants = this.memberVideoGrants();
-    if (!grants || grants.length === 0) return [];
-
-    const seriesList =
-      typeof this.membersService.getVideoSeriesList === 'function'
-        ? this.membersService.getVideoSeriesList()
-        : [];
-    const allVideos = this.membersService.videos.entries();
-
-    const videoMap = new Map<string, VideoItem>();
-    for (const v of allVideos) {
-      if (v.docId) videoMap.set(v.docId, v);
-    }
-
-    const seriesMap = new Map<string, VideoSeries>();
-    for (const s of seriesList) {
-      if (s.seriesId) seriesMap.set(s.seriesId, s);
-    }
-
-    // Map each video to its enclosing series (if any)
-    const videoIdToSeriesMap = new Map<string, VideoSeries>();
-    for (const s of seriesList) {
-      for (const v of s.videos || []) {
-        if (v.docId) videoIdToSeriesMap.set(v.docId, s);
-      }
-    }
-    for (const v of allVideos) {
-      if (v.seriesId && seriesMap.has(v.seriesId) && v.docId) {
-        videoIdToSeriesMap.set(v.docId, seriesMap.get(v.seriesId)!);
-      }
-    }
-
-    const seriesGrantBuckets = new Map<
-      string,
-      {
-        series: VideoSeries;
-        directSeriesGrant?: VideoGrant;
-        videoGrants: Map<string, VideoGrant>;
-      }
-    >();
-
-    const standaloneGrants: VideoGrant[] = [];
-
-    for (const grant of grants) {
-      const targetId = grant.videoId || grant.docId;
-      if (!targetId) continue;
-
-      if (seriesMap.has(targetId)) {
-        const series = seriesMap.get(targetId)!;
-        let bucket = seriesGrantBuckets.get(series.seriesId);
-        if (!bucket) {
-          bucket = { series, videoGrants: new Map() };
-          seriesGrantBuckets.set(series.seriesId, bucket);
-        }
-        bucket.directSeriesGrant = grant;
-      } else if (videoIdToSeriesMap.has(targetId)) {
-        const series = videoIdToSeriesMap.get(targetId)!;
-        let bucket = seriesGrantBuckets.get(series.seriesId);
-        if (!bucket) {
-          bucket = { series, videoGrants: new Map() };
-          seriesGrantBuckets.set(series.seriesId, bucket);
-        }
-        bucket.videoGrants.set(targetId, grant);
-      } else {
-        standaloneGrants.push(grant);
-      }
-    }
-
-    const result: GroupedSeriesGrant[] = [];
-
-    // Process series buckets
-    for (const [, bucket] of seriesGrantBuckets) {
-      const { series, directSeriesGrant, videoGrants } = bucket;
-      const isDirectSeriesGrant = !!directSeriesGrant;
-
-      const constituentVideos = series.videos || [];
-      const itemMap = new Map<string, GroupedGrantItem>();
-
-      for (let i = 0; i < constituentVideos.length; i++) {
-        const v = constituentVideos[i];
-        const vGrant = videoGrants.get(v.docId);
-        const isGranted = isDirectSeriesGrant || !!vGrant;
-        const grantObj = vGrant || directSeriesGrant;
-
-        itemMap.set(v.docId, {
-          videoId: v.docId,
-          title: v.title,
-          partIndex: v.seriesPartIndex ?? i + 1,
-          durationSeconds: v.durationSeconds,
-          isGranted,
-          grant: grantObj,
-          grantKind: grantObj?.grantKind || 'admin_grant',
-          grantedAt: grantObj?.grantedAt,
-          notes: grantObj?.notes,
-          videoItem: v,
-        });
-      }
-
-      // Extra video grants not in series.videos:
-      for (const [vId, vGrant] of videoGrants) {
-        if (!itemMap.has(vId)) {
-          const v = videoMap.get(vId);
-          itemMap.set(vId, {
-            videoId: vId,
-            title: v?.title || vId,
-            partIndex: v?.seriesPartIndex,
-            durationSeconds: v?.durationSeconds,
-            isGranted: true,
-            grant: vGrant,
-            grantKind: vGrant.grantKind || 'admin_grant',
-            grantedAt: vGrant.grantedAt,
-            notes: vGrant.notes,
-            videoItem: v,
-          });
-        }
-      }
-
-      const items = Array.from(itemMap.values()).sort((a, b) => {
-        const pA = a.partIndex ?? 9999;
-        const pB = b.partIndex ?? 9999;
-        if (pA !== pB) return pA - pB;
-        return a.title.localeCompare(b.title);
-      });
-
-      const totalVideosCount = Math.max(
-        series.videoCount || 0,
-        items.length,
-        1,
-      );
-      const grantedVideosCount = isDirectSeriesGrant
-        ? totalVideosCount
-        : items.filter((it) => it.isGranted).length;
-      const isFullSeriesGranted =
-        isDirectSeriesGrant ||
-        (grantedVideosCount >= totalVideosCount && totalVideosCount > 0);
-
-      const allDates = [
-        directSeriesGrant?.grantedAt,
-        ...Array.from(videoGrants.values()).map((g) => g.grantedAt),
-      ].filter(Boolean) as string[];
-      allDates.sort();
-      const latestGrantedAt = allDates[allDates.length - 1];
-
-      const grantKind =
-        directSeriesGrant?.grantKind ||
-        Array.from(videoGrants.values())[0]?.grantKind ||
-        'admin_grant';
-
-      const notes =
-        directSeriesGrant?.notes ||
-        Array.from(videoGrants.values()).find((g) => g.notes)?.notes;
-
-      result.push({
-        id: series.seriesId,
-        isSeries: true,
-        seriesId: series.seriesId,
-        title: series.title,
-        subtitle: isFullSeriesGranted
-          ? `All ${totalVideosCount} videos granted`
-          : `${grantedVideosCount} of ${totalVideosCount} videos granted`,
-        description: series.description,
-        totalVideosCount,
-        grantedVideosCount,
-        isFullSeriesGranted,
-        grantKind,
-        latestGrantedAt,
-        notes,
-        items,
-      });
-    }
-
-    // Process standalone / uncataloged grants
-    for (const grant of standaloneGrants) {
-      const targetId = grant.videoId || grant.docId;
-      const v = videoMap.get(targetId);
-
-      result.push({
-        id: targetId,
-        isSeries: false,
-        seriesId: undefined,
-        title: v?.title || targetId,
-        subtitle: v ? 'Single Video' : 'Target ID Grant',
-        description: v?.description,
-        totalVideosCount: 1,
-        grantedVideosCount: 1,
-        isFullSeriesGranted: true,
-        grantKind: grant.grantKind || 'admin_grant',
-        latestGrantedAt: grant.grantedAt,
-        notes: grant.notes,
-        items: [
-          {
-            videoId: targetId,
-            title: v?.title || targetId,
-            partIndex: v?.seriesPartIndex,
-            durationSeconds: v?.durationSeconds,
-            isGranted: true,
-            grant,
-            grantKind: grant.grantKind || 'admin_grant',
-            grantedAt: grant.grantedAt,
-            notes: grant.notes,
-            videoItem: v,
-          },
-        ],
-      });
-    }
-
-    return result.sort((a, b) => {
-      const dateA = a.latestGrantedAt || '';
-      const dateB = b.latestGrantedAt || '';
-      if (dateA !== dateB) return dateB.localeCompare(dateA);
-      return a.title.localeCompare(b.title);
-    });
-  });
-
-  totalGrantedVideosCount = computed<number>(() => {
-    return this.groupedVideoGrants().reduce(
-      (sum, g) => sum + g.grantedVideosCount,
-      0,
-    );
-  });
-
-  formatDuration(seconds?: number): string {
-    if (!seconds || seconds <= 0) return '0 min';
-    const hours = Math.floor(seconds / 3600);
-    const mins = Math.floor((seconds % 3600) / 60);
-    const secs = Math.floor(seconds % 60);
-    if (hours > 0) {
-      return `${hours}h ${mins > 0 ? mins + 'm' : ''}`.trim();
-    }
-    if (mins > 0) {
-      return `${mins}m${secs > 0 && mins < 5 ? ` ${secs}s` : ''}`;
-    }
-    return `${secs}s`;
-  }
-
-  getGrantDisplayTitle(grant: VideoGrant): {
-    title: string;
-    subtitle?: string;
-    isSeries: boolean;
-  } {
-    const targetId = grant.videoId || grant.docId;
-    const seriesList =
-      typeof this.membersService.getVideoSeriesList === 'function'
-        ? this.membersService.getVideoSeriesList()
-        : [];
-    const matchedSeries = seriesList.find((s) => s.seriesId === targetId);
-    if (matchedSeries) {
-      return {
-        title: matchedSeries.title,
-        subtitle: `Series (${matchedSeries.videoCount} parts)`,
-        isSeries: true,
-      };
-    }
-
-    const allVideos = this.membersService.videos.entries();
-    const matchedVideo = allVideos.find((v) => v.docId === targetId);
-    if (matchedVideo) {
-      const part = matchedVideo.seriesPartIndex
-        ? `Part ${matchedVideo.seriesPartIndex}: `
-        : '';
-      const seriesInfo = matchedVideo.seriesTitle
-        ? `Series: ${matchedVideo.seriesTitle}`
-        : '';
-      return {
-        title: `${part}${matchedVideo.title}`,
-        subtitle: seriesInfo || 'Individual Video',
-        isSeries: false,
-      };
-    }
-
-    return {
-      title: targetId,
-      subtitle: 'Target ID',
-      isSeries: false,
-    };
-  }
-
-  formatGrantDate(isoDate?: string): string {
-    if (!isoDate) return '';
-    return isoDate.split('T')[0] || isoDate;
-  }
 
   openEmailMenuIndex = signal<number | null>(null);
 
@@ -1482,34 +1150,6 @@ export class MemberDetailsComponent {
         this.studentsToUpdateCount.set(count);
       } else {
         this.studentsToUpdateCount.set(0);
-      }
-    });
-
-    let lastLoadedGrantsDocId: string | null = null;
-    effect(async () => {
-      const docId = this.member()?.docId;
-      const isAuthReady = this.firebaseState.isAuthReady();
-      if (!isAuthReady) {
-        return;
-      }
-      if (docId === lastLoadedGrantsDocId) {
-        return;
-      }
-      lastLoadedGrantsDocId = docId || null;
-      if (docId && this.userIsAdmin()) {
-        this.isLoadingVideoGrants.set(true);
-        try {
-          const grants = await this.membersService.getMemberVideoGrants(docId);
-          this.memberVideoGrants.set(grants);
-        } catch (err) {
-          console.error('Failed to load member video grants:', err);
-          lastLoadedGrantsDocId = null;
-          this.memberVideoGrants.set([]);
-        } finally {
-          this.isLoadingVideoGrants.set(false);
-        }
-      } else {
-        this.memberVideoGrants.set([]);
       }
     });
   }
@@ -1830,18 +1470,6 @@ export class MemberDetailsComponent {
     this.memberFormModel.set(structuredClone(res.mergedMember));
     this.instructorIdAssignment.set(this.initInstructorIdAssignment(res.mergedMember));
     this.memberIdAssignment.set(this.initMemberIdAssignment(res.mergedMember));
-
-    if (res.keptMemberDocId && this.userIsAdmin()) {
-      this.isLoadingVideoGrants.set(true);
-      try {
-        const grants = await this.membersService.getMemberVideoGrants(res.keptMemberDocId);
-        this.memberVideoGrants.set(grants);
-      } catch (err) {
-        console.error('Failed to reload video grants after merge:', err);
-      } finally {
-        this.isLoadingVideoGrants.set(false);
-      }
-    }
 
     const parts: string[] = [];
     if (res.stats.videoGrantsTotal > 0) {

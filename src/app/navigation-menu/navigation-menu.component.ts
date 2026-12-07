@@ -82,6 +82,7 @@ export class NavigationMenuComponent {
     // Me views:
     if (
       view === Views.MyProfile ||
+      view === Views.MyVideoGrants ||
       view === Views.MemberGradings ||
       view === Views.MyEvents ||
       view === Views.MyEventView ||
@@ -167,6 +168,8 @@ export class NavigationMenuComponent {
       case Views.ImportExport: return 'Import/Export';
       case Views.Home: return 'Home';
       case Views.MyProfile: return 'Profile';
+      case Views.MyVideoGrants:
+      case Views.MemberVideoGrants: return 'Video Grants';
       case Views.Notifications: return 'Notifications';
       case Views.MyStudents: return 'Students';
       case Views.MyEvents: return 'Events';
