@@ -108,6 +108,134 @@ export function buildAuthCompleteActionUrl(
   return actionUrl.toString();
 }
 
+export const PENDING_LOGIN_REDIRECT_KEY = 'ilc_pending_login_redirect';
+const PENDING_LOGIN_REDIRECT_TTL_MS = 30 * 60 * 1000;
+
+interface StoredPendingRedirect {
+  path: string;
+  savedAt: number;
+}
+
+/**
+ * Extracts a safe internal return path from a full URL string, checking
+ * `returnTo`, `returnUrl`, and (as fallback) a nested `continueUrl` query param
+ * such as those produced by Firebase's hosted email-link handler.
+ */
+export function extractReturnPathFromUrl(rawHref: string | null | undefined): string {
+  if (!rawHref) return '';
+  let url: URL;
+  try {
+    url = new URL(rawHref);
+  } catch {
+    return '';
+  }
+
+  const direct =
+    sanitizeInternalReturnPath(url.searchParams.get('returnTo')) ||
+    sanitizeInternalReturnPath(url.searchParams.get('returnUrl'));
+  if (direct) return direct;
+
+  const continueUrlRaw = url.searchParams.get('continueUrl');
+  if (continueUrlRaw) {
+    try {
+      const nested = new URL(continueUrlRaw);
+      const nestedParam =
+        sanitizeInternalReturnPath(nested.searchParams.get('returnTo')) ||
+        sanitizeInternalReturnPath(nested.searchParams.get('returnUrl'));
+      if (nestedParam) return nestedParam;
+      const nestedPath = sanitizeInternalReturnPath(`${nested.pathname}${nested.search}`);
+      if (nestedPath) return nestedPath;
+    } catch {
+      // Ignore malformed continueUrl
+    }
+  }
+  return '';
+}
+
+/**
+ * Remembers the restricted page a logged-out user tried to open so that any
+ * login path (inline auth, /login, or /auth/complete email link) returns them
+ * to their intended page instead of falling back to Home.
+ */
+export function savePendingLoginRedirect(rawPath: string | null | undefined): void {
+  const sanitized = sanitizeInternalReturnPath(rawPath);
+  if (!sanitized) return;
+  const payload: StoredPendingRedirect = {
+    path: sanitized,
+    savedAt: Date.now(),
+  };
+  const serialized = JSON.stringify(payload);
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.setItem(PENDING_LOGIN_REDIRECT_KEY, serialized);
+    }
+  } catch {
+    // Ignore storage quota/privacy errors
+  }
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(PENDING_LOGIN_REDIRECT_KEY, serialized);
+    }
+  } catch {
+    // Ignore storage quota/privacy errors
+  }
+}
+
+/** Reads a non-expired pending login redirect path without clearing it. */
+export function readPendingLoginRedirect(): string {
+  const readFrom = (storage: Storage | undefined): StoredPendingRedirect | null => {
+    if (!storage) return null;
+    try {
+      const raw = storage.getItem(PENDING_LOGIN_REDIRECT_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as Partial<StoredPendingRedirect>;
+      if (typeof parsed.path !== 'string' || typeof parsed.savedAt !== 'number') {
+        return null;
+      }
+      if (Date.now() - parsed.savedAt > PENDING_LOGIN_REDIRECT_TTL_MS) {
+        storage.removeItem(PENDING_LOGIN_REDIRECT_KEY);
+        return null;
+      }
+      const clean = sanitizeInternalReturnPath(parsed.path);
+      return clean ? { path: clean, savedAt: parsed.savedAt } : null;
+    } catch {
+      return null;
+    }
+  };
+
+  const sessionVal = readFrom(typeof sessionStorage !== 'undefined' ? sessionStorage : undefined);
+  if (sessionVal) return sessionVal.path;
+  const localVal = readFrom(typeof localStorage !== 'undefined' ? localStorage : undefined);
+  return localVal ? localVal.path : '';
+}
+
+/** Clears any remembered post-login redirect path. */
+export function clearPendingLoginRedirect(): void {
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.removeItem(PENDING_LOGIN_REDIRECT_KEY);
+    }
+  } catch {
+    // Ignore
+  }
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem(PENDING_LOGIN_REDIRECT_KEY);
+    }
+  } catch {
+    // Ignore
+  }
+}
+
+/** Reads and clears any remembered post-login redirect path in one step. */
+export function consumePendingLoginRedirect(): string {
+  const target = readPendingLoginRedirect();
+  if (target) {
+    clearPendingLoginRedirect();
+  }
+  return target;
+}
+
 /**
  * Rewrites an incoming legacy email sign-in link (e.g. `/login?oobCode=...&mode=signIn`
  * or `/become-a-member?oobCode=...&mode=signIn` sent before `/auth/complete`
@@ -145,6 +273,9 @@ export function upgradeLegacyEmailLinkUrl(currentHref: string): string | null {
     returnTo = sanitizeInternalReturnPath(destCandidate.searchParams.get('returnUrl'));
   } else if (cleanPathname !== '/') {
     returnTo = sanitizeInternalReturnPath(`${cleanPathname}${destCandidate.search}`);
+  }
+  if (!returnTo) {
+    returnTo = extractReturnPathFromUrl(currentHref);
   }
 
   const upgraded = new URL('/auth/complete', url.origin);

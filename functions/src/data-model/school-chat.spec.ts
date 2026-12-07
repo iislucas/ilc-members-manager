@@ -8,6 +8,7 @@ import {
   SchoolChatAuthorRole,
   SchoolChatChannelKind,
   SchoolChatPostingPolicy,
+  buildDirectDmChannelId,
   buildSchoolChatNotificationDocId,
   buildStudentDmChannelId,
   buildThreadReadKey,
@@ -17,6 +18,7 @@ import {
   firestoreDocToSchoolChatThread,
   formatSchoolChatNotificationMarkdown,
   formatSchoolChatPushTitle,
+  getDmCounterpartName,
   isChannelSubscribed,
   isChannelUnread,
   isThreadUnread,
@@ -32,8 +34,30 @@ describe('School Chat data-model helpers', () => {
     expect(slugifyChannelName('---')).toBe('');
   });
 
-  it('builds deterministic DM, thread read key, and notification IDs', () => {
+  it('builds deterministic 1:1 DM, thread read key, and notification IDs', () => {
     expect(buildStudentDmChannelId('mem_123')).toBe('dm_mem_123');
+    expect(buildDirectDmChannelId('mem_b', 'mem_a')).toBe('dm_mem_a__mem_b');
+    expect(buildDirectDmChannelId('mem_a', 'mem_b')).toBe('dm_mem_a__mem_b');
+    expect(
+      getDmCounterpartName(
+        {
+          name: 'Alice & Lucas',
+          participantMemberDocIds: ['m_alice', 'm_lucas'],
+          participantNames: { m_alice: 'Alice', m_lucas: 'Lucas Dixon' },
+        },
+        ['m_alice'],
+      ),
+    ).toBe('Lucas Dixon');
+    expect(
+      getDmCounterpartName(
+        {
+          name: 'Alice & Lucas',
+          participantMemberDocIds: ['m_alice', 'm_lucas'],
+          participantNames: { m_alice: 'Alice', m_lucas: 'Lucas Dixon' },
+        },
+        ['m_lucas'],
+      ),
+    ).toBe('Alice');
     expect(buildThreadReadKey('class-updates', 'thr_1')).toBe('class-updates/thr_1');
     expect(buildSchoolChatNotificationDocId('sch_1', 'class-updates', 'thr_1')).toBe(
       'sch_1_class-updates_thr_1_school_chat',
@@ -123,7 +147,7 @@ describe('School Chat data-model helpers', () => {
     expect(r4.reactions).toEqual({ '👍': [alice, bob] });
   });
 
-  it('formats channel, thread, and DM push titles & notification markdown clearly', () => {
+  it('formats channel, thread, and 1:1 DM push titles & notification markdown clearly', () => {
     expect(
       formatSchoolChatPushTitle({
         schoolName: 'Paris ILC',
@@ -135,20 +159,20 @@ describe('School Chat data-model helpers', () => {
     expect(
       formatSchoolChatPushTitle({
         schoolName: 'Paris ILC',
-        channelName: 'Alice',
+        channelName: 'Alice & Lucas',
         channelKind: SchoolChatChannelKind.StudentDm,
-        isRecipientStudent: false,
+        authorName: 'Alice',
       }),
-    ).toBe('Paris ILC · DM (Alice)');
+    ).toBe('Paris ILC · DM from Alice');
 
     expect(
       formatSchoolChatPushTitle({
         schoolName: 'Paris ILC',
-        channelName: 'Alice',
+        channelName: 'Alice & Lucas',
         channelKind: SchoolChatChannelKind.StudentDm,
-        isRecipientStudent: true,
+        authorName: 'Lucas Dixon',
       }),
-    ).toBe('Paris ILC · Message from Instructors');
+    ).toBe('Paris ILC · DM from Lucas Dixon');
 
     const md = formatSchoolChatNotificationMarkdown({
       schoolDocId: 'sch_paris',

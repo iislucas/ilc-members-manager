@@ -8,6 +8,12 @@ import { ImportExportComponent } from './import-export/import-export';
 import { SpinnerComponent } from './spinner/spinner.component';
 import { RoutingService } from './routing.service';
 import { AppPathPatterns, Views, PUBLIC_VIEWS } from './app.config';
+import {
+  clearPendingLoginRedirect,
+  consumePendingLoginRedirect,
+  sanitizeInternalReturnPath,
+  savePendingLoginRedirect,
+} from './inline-auth/auth-link-return';
 import { FindAnInstructorComponent } from './find-an-instructor/find-an-instructor';
 import { InstructorViewComponent } from './instructor-view/instructor-view';
 import { FindInstructorsService } from './find-instructors.service';
@@ -271,6 +277,8 @@ export class App {
    * Chat conversation views lock the outer shell to `100dvh` with no page footer
    * or extra mobile bottom padding so the message timeline scrolls cleanly inside
    * the viewport and the composer stays pinned flush to the bottom.
+   * Only active when signed in so the logged-out login screen on `/chat/...` or
+   * `/support/...` stays freely scrollable and is never clipped.
    */
   public isChatViewportView = computed(() => {
     if (!this.firebaseService.user()) {
@@ -284,6 +292,51 @@ export class App {
       view === Views.MySupportThread ||
       view === Views.AdminSupportThread
     );
+  });
+
+  /**
+   * Keeps a single `<app-school-chat>` instance mounted across `/chat`,
+   * `/chat/:schoolDocId/:channelId`, and `/chat/:schoolDocId/:channelId/:threadId`
+   * so switching channels or threads never destroys Firestore listeners or
+   * flashes the `@defer` loading spinner.
+   */
+  public isSchoolChatView = computed(() => {
+    const view = this.currentView();
+    return (
+      view === Views.SchoolChat ||
+      view === Views.SchoolChatChannel ||
+      view === Views.SchoolChatThread
+    );
+  });
+
+  public schoolChatRouteSchoolDocId = computed(() => {
+    const view = this.currentView();
+    if (view === Views.SchoolChatChannel) {
+      return this.routingService.signals[Views.SchoolChatChannel].pathVars.schoolDocId();
+    }
+    if (view === Views.SchoolChatThread) {
+      return this.routingService.signals[Views.SchoolChatThread].pathVars.schoolDocId();
+    }
+    return '';
+  });
+
+  public schoolChatRouteChannelId = computed(() => {
+    const view = this.currentView();
+    if (view === Views.SchoolChatChannel) {
+      return this.routingService.signals[Views.SchoolChatChannel].pathVars.channelId();
+    }
+    if (view === Views.SchoolChatThread) {
+      return this.routingService.signals[Views.SchoolChatThread].pathVars.channelId();
+    }
+    return '';
+  });
+
+  public schoolChatRouteThreadId = computed(() => {
+    const view = this.currentView();
+    if (view === Views.SchoolChatThread) {
+      return this.routingService.signals[Views.SchoolChatThread].pathVars.threadId();
+    }
+    return '';
   });
 
   onEventTitleLoaded(title: string) {
@@ -445,15 +498,17 @@ export class App {
     return '';
   });
 
+  private sawLoggedOutSession = false;
+
   constructor() {
     this.analyticsService.setAppVersion(this.appVersion);
 
     effect(() => {
-      const isLoggedOut =
-        this.firebaseService.loginStatus() === LoginStatus.SignedOut;
-      const isLoggedIn =
-        this.firebaseService.loginStatus() === LoginStatus.SignedIn;
+      const loginStatus = this.firebaseService.loginStatus();
+      const isLoggedOut = loginStatus === LoginStatus.SignedOut;
+      const isLoggedIn = loginStatus === LoginStatus.SignedIn;
       const view = this.routingService.matchedPatternId();
+      const currentHref = this.routingService.currentUrl();
 
       if (view === Views.Articles) {
         this.routingService.navigateToParts(['articles', 'category', 'All']);
@@ -461,29 +516,66 @@ export class App {
       }
 
       const isOnPublicPage = !!view && PUBLIC_VIEWS.has(view);
-      if (
-        isLoggedOut &&
-        (view === Views.Home || view === Views.Login || isOnPublicPage || !view)
-      ) {
-        // Stay on current page — root / renders login & site discovery cards without URL rewrite
+      if (isLoggedOut) {
+        this.sawLoggedOutSession = true;
+        if (view && !isOnPublicPage && view !== Views.Home && view !== Views.Login) {
+          // Remember the exact restricted page the logged-out user tried to visit
+          // so any login path (inline auth, /login, or /auth/complete) returns them here.
+          let targetPath = '';
+          if (currentHref) {
+            try {
+              const parsed = new URL(currentHref);
+              targetPath = `${parsed.pathname}${parsed.search}`;
+            } catch {
+              targetPath = currentHref;
+            }
+          } else if (typeof window !== 'undefined') {
+            targetPath = `${window.location.pathname}${window.location.search}`;
+          }
+          if (targetPath) {
+            savePendingLoginRedirect(targetPath);
+          }
+        } else if (isOnPublicPage && view !== Views.AuthComplete) {
+          // User intentionally browsed to a public discovery page; drop any earlier restricted redirect.
+          clearPendingLoginRedirect();
+        }
       } else if (isLoggedIn) {
+        const justSignedIn = this.sawLoggedOutSession;
+        this.sawLoggedOutSession = false;
+
         if (view === Views.Login) {
           // After login, redirect to the returnUrl if one was provided
-          // (e.g., the user came from a public page), otherwise go Home.
+          // (or any remembered restricted page), otherwise go Home.
           // Note: we do NOT clear returnUrl here — mutating a signal inside
-          // an effect would re-trigger it before the hash navigation completes,
-          // causing a fallthrough to the Home redirect. The signal is naturally
-          // overwritten from the URL the next time the login route is visited.
-          const returnUrl = this.routingService.signals[Views.Login].urlParams.returnUrl();
-          if (returnUrl) {
-            this.routingService.navigateTo(returnUrl, { clearUrlParams: true });
+          // an effect would re-trigger it before the navigation completes.
+          const rawReturnUrl = this.routingService.signals[Views.Login].urlParams.returnUrl();
+          const sanitizedReturnUrl = sanitizeInternalReturnPath(rawReturnUrl);
+          const pendingRedirect = consumePendingLoginRedirect();
+          const target = sanitizedReturnUrl || pendingRedirect;
+          if (target) {
+            this.routingService.navigateTo(target, { clearUrlParams: true });
           } else {
             this.routingService.navigateToParts(['']);
           }
+        } else if (view === Views.Home && justSignedIn) {
+          // If the user landed on Home right after signing in from a restricted deep link
+          // (e.g. a login bounce or link flow that omitted returnUrl), restore their intended page.
+          const pendingRedirect = consumePendingLoginRedirect();
+          if (pendingRedirect) {
+            this.routingService.navigateTo(pendingRedirect, {
+              clearUrlParams: true,
+              replaceState: true,
+            });
+          }
         } else if (view === Views.MembersArea) {
+          clearPendingLoginRedirect();
           this.routingService.navigateToParts(['members-area', 'category', 'All']);
         } else if (view === Views.InstructorsArea) {
+          clearPendingLoginRedirect();
           this.routingService.navigateToParts(['instructors-area', 'category', 'All']);
+        } else if (view && view !== Views.AuthComplete) {
+          // Already landed on the requested destination (e.g. inline login right on `/chat/...`).
+          clearPendingLoginRedirect();
         }
       }
     });
@@ -533,6 +625,7 @@ export class App {
 
   public async logout() {
     this.dismissMessages();
+    clearPendingLoginRedirect();
     this.routingService.navigateTo('', { clearUrlParams: true });
     const result = await this.firebaseService.logout();
     if (!result.success) {

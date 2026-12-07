@@ -116,21 +116,21 @@
               }
             </div>
 
-            @if (!isManagerOrAdmin()) {
+            @for (item of instructorDmItems(); track item.instructor.memberDocId) {
               <button
                 type="button"
                 class="channel-row"
-                [class.active]="myStudentDmChannel() && activeChannel()?.docId === myStudentDmChannel()?.docId"
-                [class.unread]="myStudentDmChannel() ? isChannelUnreadForMe(myStudentDmChannel()!) : false"
+                [class.active]="item.channel && activeChannel()?.docId === item.channel.docId"
+                [class.unread]="item.channel ? isChannelUnreadForMe(item.channel) : false"
                 [disabled]="isStartingDm()"
-                (click)="openMyInstructorsDm()"
+                (click)="openDmWithInstructor(item.instructor, item.channel)"
               >
                 <span class="channel-row-main">
-                  <app-icon name="mail" width="16px" height="16px"></app-icon>
-                  <span class="channel-row-name">Message Instructors</span>
+                  <app-icon name="person" width="16px" height="16px"></app-icon>
+                  <span class="channel-row-name">{{ item.instructor.name }}</span>
                 </span>
                 <span class="channel-row-badges">
-                  @if (myStudentDmChannel(); as dm) {
+                  @if (item.channel; as dm) {
                     @if (!isChannelSubscribedForMe(dm)) {
                       <app-icon name="notifications_off" width="14px" height="14px" class="muted-icon"></app-icon>
                     }
@@ -140,33 +140,39 @@
                   }
                 </span>
               </button>
-            } @else {
-              @if (dmChannels().length === 0) {
-                <p class="sidebar-empty-hint">No student DMs yet. Click + to message a student.</p>
-              } @else {
-                @for (dm of dmChannels(); track dm.docId) {
-                  <button
-                    type="button"
-                    class="channel-row"
-                    [class.active]="activeChannel()?.docId === dm.docId"
-                    [class.unread]="isChannelUnreadForMe(dm)"
-                    (click)="selectChannel(dm)"
-                  >
-                    <span class="channel-row-main">
-                      <app-icon name="person" width="16px" height="16px"></app-icon>
-                      <span class="channel-row-name">{{ dm.studentMemberName || dm.name }}</span>
-                    </span>
-                    <span class="channel-row-badges">
-                      @if (!isChannelSubscribedForMe(dm)) {
-                        <app-icon name="notifications_off" width="14px" height="14px" class="muted-icon"></app-icon>
-                      }
-                      @if (isChannelUnreadForMe(dm)) {
-                        <span class="unread-dot" aria-label="Unread message"></span>
-                      }
-                    </span>
-                  </button>
+            }
+
+            @for (dm of otherDmChannels(); track dm.docId) {
+              <button
+                type="button"
+                class="channel-row"
+                [class.active]="activeChannel()?.docId === dm.docId"
+                [class.unread]="isChannelUnreadForMe(dm)"
+                (click)="selectChannel(dm)"
+              >
+                <span class="channel-row-main">
+                  <app-icon name="person" width="16px" height="16px"></app-icon>
+                  <span class="channel-row-name">{{ channelDisplayTitle(dm) }}</span>
+                </span>
+                <span class="channel-row-badges">
+                  @if (!isChannelSubscribedForMe(dm)) {
+                    <app-icon name="notifications_off" width="14px" height="14px" class="muted-icon"></app-icon>
+                  }
+                  @if (isChannelUnreadForMe(dm)) {
+                    <span class="unread-dot" aria-label="Unread message"></span>
+                  }
+                </span>
+              </button>
+            }
+
+            @if (instructorDmItems().length === 0 && otherDmChannels().length === 0) {
+              <p class="sidebar-empty-hint">
+                @if (isManagerOrAdmin()) {
+                  No direct messages yet. Click + to message a student.
+                } @else {
+                  No instructors listed for direct messages yet.
                 }
-              }
+              </p>
             }
           </section>
         </div>
@@ -204,12 +210,14 @@
             <div class="chat-header-titles">
               <div class="chat-header-title-row">
                 <app-icon
-                  [name]="ch.kind === SchoolChatChannelKind.StudentDm ? 'mail' : (ch.postingPolicy === SchoolChatPostingPolicy.ManagersOnly ? 'campaign' : 'tag')"
+                  [name]="ch.kind === SchoolChatChannelKind.StudentDm ? 'person' : (ch.postingPolicy === SchoolChatPostingPolicy.ManagersOnly ? 'campaign' : 'tag')"
                   width="18px"
                   height="18px"
                 ></app-icon>
                 <h2 class="chat-header-title">{{ channelDisplayTitle(ch) }}</h2>
-                @if (ch.kind === SchoolChatChannelKind.Channel && ch.postingPolicy === SchoolChatPostingPolicy.ManagersOnly) {
+                @if (ch.kind === SchoolChatChannelKind.StudentDm) {
+                  <span class="identifier-chip">Direct Message</span>
+                } @else if (ch.postingPolicy === SchoolChatPostingPolicy.ManagersOnly) {
                   <span class="identifier-chip">Announcements</span>
                 }
               </div>
@@ -269,19 +277,24 @@
           } @else if (threads().length === 0) {
             <div class="chat-center-empty">
               <app-icon name="forum" width="32px" height="32px" class="empty-icon"></app-icon>
-              <h3>No topics in {{ channelDisplayTitle(ch) }} yet</h3>
-              <p>
+              @if (ch.kind === SchoolChatChannelKind.StudentDm) {
+                <h3>Start a direct message with {{ channelDisplayTitle(ch) }}</h3>
+                <p>Write your message below to start a private conversation.</p>
+              } @else {
+                <h3>No topics in {{ channelDisplayTitle(ch) }} yet</h3>
+                <p>
+                  @if (canPostInActiveChannel()) {
+                    Start a new topic to kick off a conversation with your school.
+                  } @else {
+                    Instructors and managers will post announcements here.
+                  }
+                </p>
                 @if (canPostInActiveChannel()) {
-                  Start a new topic to kick off a conversation with your school.
-                } @else {
-                  Instructors and managers will post announcements here.
+                  <button type="button" class="primary-button" (click)="openNewTopicModal()">
+                    <app-icon name="add" width="16px" height="16px"></app-icon>
+                    <span>Start a Topic</span>
+                  </button>
                 }
-              </p>
-              @if (canPostInActiveChannel()) {
-                <button type="button" class="primary-button" (click)="openNewTopicModal()">
-                  <app-icon name="add" width="16px" height="16px"></app-icon>
-                  <span>Start a Topic</span>
-                </button>
               }
             </div>
           } @else {
@@ -319,6 +332,26 @@
             </div>
           }
         </div>
+
+        @if (ch.kind === SchoolChatChannelKind.StudentDm && !isLoadingThreads() && threads().length === 0 && canPostInActiveChannel()) {
+          <app-chat-composer
+            [resetKey]="draftResetKey()"
+            [enabledFeatures]="editorFeatures"
+            [placeholder]="'Message ' + channelDisplayTitle(ch) + '...'"
+            sendLabel="Send"
+            [sendDisabled]="!draftText().trim() && pendingAttachments().length === 0"
+            [isWorking]="isSending() || isUploading()"
+            [workingLabel]="isUploading() ? 'Uploading photo...' : 'Sending message...'"
+            [isUploading]="isUploading()"
+            attachmentAccept="image/png,image/jpeg,image/webp,image/gif"
+            attachmentTitle="Attach photo"
+            [attachments]="pendingAttachments()"
+            (draftChange)="draftText.set($event)"
+            (filesSelected)="onFilesSelected($event)"
+            (removeAttachment)="removePendingAttachment($event)"
+            (sendSubmit)="sendFirstDmMessage()"
+          ></app-chat-composer>
+        }
       } @else {
         <!-- LEVEL 3: Active Thread Conversation (unified with Support Chat thread view) -->
         @let ch = activeChannel()!;

@@ -562,8 +562,30 @@ describe('School Chat 3-level Cloud Function handlers', () => {
     expect(deletedDoc?.['bodyText']).toBe('');
   });
 
-  it('supports private student-to-managers DMs with threads and custom channels', async () => {
+  it('supports private 1:1 DMs per unique school instructor/manager with participant privacy and custom channels', async () => {
     const { db, store } = seedBaseSchoolFixture();
+    // Add a second school manager/instructor to verify 1:1 DM isolation between instructors
+    store.set('schools/sch_paris', {
+      schoolId: 'FR_PARIS',
+      schoolName: 'Paris ILC',
+      ownerInstructorId: '15',
+      ownerMemberDocId: 'm_mgr',
+      managerInstructorIds: ['22'],
+      chatEnabled: false,
+    });
+    store.set('acl/manager2@example.com', {
+      isAdmin: false,
+      memberDocIds: ['m_mgr2'],
+      instructorIds: ['22'],
+      schoolDocIds: ['sch_paris'],
+    });
+    store.set('members/m_mgr2', {
+      name: 'Claire Instructor',
+      instructorId: '22',
+      primarySchoolId: 'FR_PARIS',
+      primarySchoolDocId: 'sch_paris',
+    });
+
     await setSchoolChatEnabledCore(db, makeAuth('manager@example.com'), {
       schoolDocId: 'sch_paris',
       enabled: true,
@@ -580,14 +602,20 @@ describe('School Chat 3-level Cloud Function handlers', () => {
     expect(custom.channel.docId).toBe('workshop-carpool');
     expect(custom.channel.defaultSubscribed).toBe(false);
 
-    // Alice opens her private Message Instructors DM
+    // Alice opens a 1:1 DM specifically with Lucas Manager (m_mgr)
     const dmRes = await ensureSchoolStudentDmCore(db, makeAuth('alice@example.com'), {
       schoolDocId: 'sch_paris',
+      instructorMemberDocId: 'm_mgr',
     });
     expect(dmRes.channel.kind).toBe(SchoolChatChannelKind.StudentDm);
-    expect(dmRes.channel.docId).toBe('dm_m_alice');
+    expect(dmRes.channel.docId).toBe('dm_m_alice__m_mgr');
+    expect(dmRes.channel.participantMemberDocIds).toEqual(['m_alice', 'm_mgr']);
+    expect(dmRes.channel.participantNames).toEqual({
+      m_alice: 'Alice Student',
+      m_mgr: 'Lucas Manager',
+    });
 
-    // Alice starts a private DM topic -> Manager notified, Bob NOT notified & cannot post in Alice's DM
+    // Alice starts a private DM topic -> ONLY Lucas Manager notified; Claire & Bob NOT notified and cannot post
     const dmThread = await createSchoolChatThreadCore(db, makeAuth('alice@example.com'), {
       schoolDocId: 'sch_paris',
       channelId: dmRes.channel.docId,
@@ -597,12 +625,14 @@ describe('School Chat 3-level Cloud Function handlers', () => {
     expect(dmThread.notifiedCount).toBe(1);
     const dmNotifId = buildSchoolChatNotificationDocId(
       'sch_paris',
-      'dm_m_alice',
+      'dm_m_alice__m_mgr',
       dmThread.thread.docId,
     );
     expect(store.get(`members/m_mgr/notifications/${dmNotifId}`)).toBeDefined();
+    expect(store.get(`members/m_mgr2/notifications/${dmNotifId}`)).toBeUndefined();
     expect(store.get(`members/m_bob/notifications/${dmNotifId}`)).toBeUndefined();
 
+    // Non-participating student Bob cannot post in Alice <-> Lucas DM
     await expect(
       sendSchoolChatMessageCore(db, makeAuth('bob@example.com'), {
         schoolDocId: 'sch_paris',
@@ -611,5 +641,22 @@ describe('School Chat 3-level Cloud Function handlers', () => {
         bodyText: 'Snooping!',
       }),
     ).rejects.toThrow('do not have access to this direct message');
+
+    // Non-participating instructor Claire cannot post in Alice <-> Lucas DM
+    await expect(
+      sendSchoolChatMessageCore(db, makeAuth('manager2@example.com'), {
+        schoolDocId: 'sch_paris',
+        channelId: dmRes.channel.docId,
+        threadId: dmThread.thread.docId,
+        bodyText: 'Also snooping!',
+      }),
+    ).rejects.toThrow('do not have access to this direct message');
+
+    // Lucas Manager opening the DM with Alice resolves the EXACT same channel ID
+    const mgrDmRes = await ensureSchoolStudentDmCore(db, makeAuth('manager@example.com'), {
+      schoolDocId: 'sch_paris',
+      studentMemberDocId: 'm_alice',
+    });
+    expect(mgrDmRes.channel.docId).toBe('dm_m_alice__m_mgr');
   });
 });

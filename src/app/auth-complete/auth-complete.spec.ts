@@ -186,4 +186,24 @@ describe('AuthCompleteComponent', () => {
     });
     expect(el.querySelector('#auth-complete-resent')?.textContent).toContain('monika@example.com');
   });
+
+  it('falls back to saved pending restricted redirect when returnTo is absent', async () => {
+    const { savePendingLoginRedirect, clearPendingLoginRedirect } = await import(
+      '../inline-auth/auth-link-return'
+    );
+    clearPendingLoginRedirect();
+    savePendingLoginRedirect('/chat/sch_paris/general');
+
+    const navSpy = vi.spyOn(routingService, 'navigateTo');
+    firebaseService.user.set(signedInDetails);
+    firebaseService.loginStatus.set(LoginStatus.SignedIn);
+    mount();
+    await fixture.whenStable();
+
+    expect(navSpy).toHaveBeenCalledWith('chat/sch_paris/general', {
+      clearUrlParams: true,
+      replaceState: true,
+    });
+    clearPendingLoginRedirect();
+  });
 });

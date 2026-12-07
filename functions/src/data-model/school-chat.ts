@@ -24,7 +24,7 @@ import { GenericFsDoc } from './base';
 export enum SchoolChatChannelKind {
   /** Shared channel visible to all students and managers of the school. */
   Channel = 'channel',
-  /** Private 1-to-managers conversation space between one student and school instructors/managers. */
+  /** Private 1:1 direct message space between two school members (e.g. student <-> instructor/manager). */
   StudentDm = 'student_dm',
 }
 
@@ -71,7 +71,7 @@ export interface SchoolChatChannel {
   schoolId: string;
   schoolName: string;
   kind: SchoolChatChannelKind;
-  /** Channel slug/name (e.g. 'class-updates', 'general') or student name for student_dm. */
+  /** Channel slug/name (e.g. 'class-updates', 'general') or fallback label for student_dm. */
   name: string;
   description: string;
   postingPolicy: SchoolChatPostingPolicy;
@@ -79,7 +79,13 @@ export interface SchoolChatChannel {
   defaultSubscribed: boolean;
   sortOrder: number;
   archived: boolean;
-  // Populated when kind === SchoolChatChannelKind.StudentDm
+  // Populated when kind === SchoolChatChannelKind.StudentDm (1:1 DM)
+  /** Sorted 2-element array of participating member docIds (used by Firestore rules & queries). */
+  participantMemberDocIds?: string[];
+  /** Display name keyed by memberDocId for both participants in the 1:1 DM. */
+  participantNames?: Record<string, string>;
+  instructorMemberDocId?: string;
+  instructorName?: string;
   studentMemberDocId?: string;
   studentMemberName?: string;
   studentMemberId?: string;
@@ -223,9 +229,58 @@ export function slugifyChannelName(raw: string): string {
     .slice(0, 50);
 }
 
-/** Deterministic channel document ID for a student's private 1-to-managers DM space. */
+/** Legacy deterministic channel ID for a single student-to-managers DM space. */
 export function buildStudentDmChannelId(studentMemberDocId: string): string {
   return `dm_${(studentMemberDocId || '').trim()}`;
+}
+
+/**
+ * Deterministic canonical channel ID for a private 1:1 DM between two members
+ * (e.g. a student and a specific school instructor/manager, or two instructors).
+ */
+export function buildDirectDmChannelId(memberDocIdA: string, memberDocIdB: string): string {
+  const pair = [(memberDocIdA || '').trim(), (memberDocIdB || '').trim()].sort();
+  return `dm_${pair[0]}__${pair[1]}`;
+}
+
+/**
+ * Resolves the display name of the other participant in a 1:1 DM channel for
+ * the viewing user (whose profiles are `myMemberDocIds`).
+ */
+export function getDmCounterpartName(
+  channel: Pick<
+    SchoolChatChannel,
+    | 'name'
+    | 'participantMemberDocIds'
+    | 'participantNames'
+    | 'instructorMemberDocId'
+    | 'instructorName'
+    | 'studentMemberDocId'
+    | 'studentMemberName'
+  >,
+  myMemberDocIds: readonly string[],
+): string {
+  const mySet = new Set(myMemberDocIds.filter(Boolean));
+  if (Array.isArray(channel.participantMemberDocIds) && channel.participantMemberDocIds.length > 0) {
+    const otherId = channel.participantMemberDocIds.find((id) => !mySet.has(id));
+    if (otherId) {
+      const mappedName = channel.participantNames?.[otherId]?.trim();
+      if (mappedName) return mappedName;
+      if (otherId === channel.instructorMemberDocId && channel.instructorName?.trim()) {
+        return channel.instructorName.trim();
+      }
+      if (otherId === channel.studentMemberDocId && channel.studentMemberName?.trim()) {
+        return channel.studentMemberName.trim();
+      }
+    }
+  }
+  if (channel.studentMemberDocId && mySet.has(channel.studentMemberDocId)) {
+    return channel.instructorName?.trim() || channel.name || 'Instructor';
+  }
+  if (channel.instructorMemberDocId && mySet.has(channel.instructorMemberDocId)) {
+    return channel.studentMemberName?.trim() || channel.name || 'Student';
+  }
+  return channel.studentMemberName?.trim() || channel.instructorName?.trim() || channel.name || 'Direct Message';
 }
 
 /** Map key for `lastReadAtByThread` in `SchoolChatMemberState`. */
@@ -343,13 +398,13 @@ export function formatSchoolChatPushTitle(params: {
   schoolName: string;
   channelName: string;
   channelKind: SchoolChatChannelKind;
+  authorName?: string;
   isRecipientStudent?: boolean;
 }): string {
   const school = params.schoolName || 'School Chat';
   if (params.channelKind === SchoolChatChannelKind.StudentDm) {
-    return params.isRecipientStudent
-      ? `${school} · Message from Instructors`
-      : `${school} · DM (${params.channelName})`;
+    const sender = params.authorName?.trim() || params.channelName;
+    return `${school} · DM from ${sender}`;
   }
   return `${school} · #${params.channelName}`;
 }
@@ -373,9 +428,7 @@ export function formatSchoolChatNotificationMarkdown(params: {
     : `/chat/${encodeURIComponent(params.schoolDocId)}/${encodeURIComponent(params.channelId)}`;
   const channelLabel =
     params.channelKind === SchoolChatChannelKind.StudentDm
-      ? params.isRecipientStudent
-        ? 'Message Instructors'
-        : `Direct Message (${params.channelName})`
+      ? `Direct Message (${params.authorName || params.channelName})`
       : `#${params.channelName}`;
   const topicPart = params.threadTitle ? ` · ${params.threadTitle}` : '';
   const extra = params.unreadCount > 1 ? ` (${params.unreadCount} new messages)` : '';
@@ -423,6 +476,13 @@ export function toggleReactionInMap(
 
 export function firestoreDocToSchoolChatChannel(doc: GenericFsDoc): SchoolChatChannel {
   const data = (doc.data() || {}) as Partial<SchoolChatChannel>;
+  const participantMemberDocIds = Array.isArray(data.participantMemberDocIds)
+    ? data.participantMemberDocIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+    : undefined;
+  const participantNames =
+    data.participantNames && typeof data.participantNames === 'object'
+      ? { ...data.participantNames }
+      : undefined;
   return {
     docId: doc.id,
     schoolDocId: data.schoolDocId || '',
@@ -441,6 +501,10 @@ export function firestoreDocToSchoolChatChannel(doc: GenericFsDoc): SchoolChatCh
     defaultSubscribed: data.defaultSubscribed !== false,
     sortOrder: typeof data.sortOrder === 'number' ? data.sortOrder : 100,
     archived: data.archived === true,
+    ...(participantMemberDocIds ? { participantMemberDocIds } : {}),
+    ...(participantNames ? { participantNames } : {}),
+    instructorMemberDocId: data.instructorMemberDocId,
+    instructorName: data.instructorName,
     studentMemberDocId: data.studentMemberDocId,
     studentMemberName: data.studentMemberName,
     studentMemberId: data.studentMemberId,
@@ -594,8 +658,12 @@ export interface SaveSchoolChatChannelResponse {
 
 export interface EnsureSchoolStudentDmRequest {
   schoolDocId: string;
-  /** Optional for a student (defaults to their own memberDocId); required for managers starting a DM. */
+  /** Target school instructor/manager memberDocId (used when a student or fellow instructor opens a 1:1 DM). */
+  instructorMemberDocId?: string;
+  /** Target student memberDocId (used when a school instructor/manager starts a 1:1 DM with a student). */
   studentMemberDocId?: string;
+  /** Caller's active memberDocId (optional disambiguation when user has multiple profiles). */
+  memberDocId?: string;
 }
 
 export interface EnsureSchoolStudentDmResponse {

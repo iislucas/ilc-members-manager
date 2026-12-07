@@ -60,6 +60,8 @@ describe('App', () => {
         },
       ],
     }).compileComponents();
+    sessionStorage.clear();
+    localStorage.clear();
   });
 
   it('should create the app', async () => {
@@ -765,6 +767,16 @@ describe('App', () => {
       const fixture = TestBed.createComponent(App);
       const app = fixture.componentInstance;
 
+      firebaseStateServiceMock.loginStatus!.set(LoginStatus.SignedIn);
+      firebaseStateServiceMock.user!.set({
+        member: {
+          membershipType: 'Annual',
+          name: 'Test Member',
+          dateOfBirth: '1990-01-01',
+          country: 'France',
+        },
+        firebaseUser: { photoURL: null },
+      } as unknown as UserDetails);
       app.routingService.matchedPatternId.set(Views.SchoolChat);
       fixture.detectChanges();
       await fixture.whenStable();
@@ -777,6 +789,42 @@ describe('App', () => {
       app.routingService.matchedPatternId.set(Views.SchoolChatChannel);
       fixture.detectChanges();
       expect(compiled.querySelector('.share-page-link')).toBeTruthy();
+    });
+  });
+
+  describe('Logged-out deep-link preservation & chat viewport guard', () => {
+    it('does not lock chat-viewport-mode while logged out and redirects back to the visited School Chat link after login', async () => {
+      const fixture = TestBed.createComponent(App);
+      const app = fixture.componentInstance;
+
+      // 1. Logged-out user visits a specific School Chat channel link
+      firebaseStateServiceMock.loginStatus!.set(LoginStatus.SignedOut);
+      firebaseStateServiceMock.user!.set(null);
+      app.routingService.navigateTo('/chat/sch_paris/general');
+      fixture.detectChanges();
+      await fixture.whenStable();
+
+      expect(app.isChatViewportView()).toBe(false);
+
+      // 2. Suppose login completes on /login without an explicit returnUrl (or bounces to Home)
+      const navigateSpy = vi.spyOn(app.routingService, 'navigateTo');
+      app.routingService.matchedPatternId.set(Views.Login);
+      firebaseStateServiceMock.user!.set({
+        member: {
+          membershipType: 'Annual',
+          name: 'Test Member',
+          dateOfBirth: '1990-01-01',
+          country: 'France',
+        },
+        firebaseUser: { photoURL: null },
+      } as unknown as UserDetails);
+      firebaseStateServiceMock.loginStatus!.set(LoginStatus.SignedIn);
+      fixture.detectChanges();
+      await fixture.whenStable();
+
+      expect(navigateSpy).toHaveBeenCalledWith('chat/sch_paris/general', {
+        clearUrlParams: true,
+      });
     });
   });
 });
