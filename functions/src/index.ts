@@ -198,6 +198,10 @@ lazy(
   () => require('./vod/create-vod-checkout-session') as typeof import('./vod/create-vod-checkout-session'),
   'createVodCheckoutSession',
 );
+lazy(
+  () => require('./vod/refund-vod-order') as typeof import('./vod/refund-vod-order'),
+  'refundVodStripeOrder',
+);
 
 lazyAll(() => require('./event-digest-scheduler') as typeof import('./event-digest-scheduler'), [
   'sendWeeklyEventDigest',

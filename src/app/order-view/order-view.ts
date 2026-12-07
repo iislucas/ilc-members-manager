@@ -1,7 +1,17 @@
 import { Component, effect, inject, signal, computed, output } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { DataManagerService } from '../data-manager.service';
-import { Order, OrderStatus, OrderKind, SquarespaceFulfillmentStatus, SquareSpaceOrder } from '../../../functions/src/data-model/orders';
+import {
+  Order,
+  OrderStatus,
+  OrderKind,
+  SquarespaceFulfillmentStatus,
+  SquareSpaceOrder,
+  StripeOrder,
+  StripePaymentStatus,
+  isRefundableVodStripeOrder,
+} from '../../../functions/src/data-model/orders';
+import { RefundVodOrderResult } from '../../../functions/src/stripe-types';
 import { RoutingService } from '../routing.service';
 import { AppPathPatterns, Views } from '../app.config';
 import { IconComponent } from '../icons/icon.component';
@@ -9,18 +19,29 @@ import { SpinnerComponent } from '../spinner/spinner.component';
 import { SquarespaceOrderView } from './squarespace-order-view/squarespace-order-view';
 import { SheetOrderView } from './sheet-order-view/sheet-order-view';
 import { StripeOrderView } from './stripe-order-view/stripe-order-view';
+import { RefundVodOrderModalComponent } from './refund-vod-order-modal/refund-vod-order-modal';
 import { FormsModule } from '@angular/forms';
 
 @Component({
   selector: 'app-order-view',
   standalone: true,
-  imports: [CommonModule, IconComponent, SpinnerComponent, SquarespaceOrderView, SheetOrderView, StripeOrderView, FormsModule],
+  imports: [
+    CommonModule,
+    IconComponent,
+    SpinnerComponent,
+    SquarespaceOrderView,
+    SheetOrderView,
+    StripeOrderView,
+    RefundVodOrderModalComponent,
+    FormsModule,
+  ],
   templateUrl: './order-view.html',
   styleUrl: './order-view.scss',
 })
 export class OrderView {
   protected readonly OrderKind = OrderKind;
   protected readonly OrderStatus = OrderStatus;
+  protected readonly StripePaymentStatus = StripePaymentStatus;
   private dataService = inject(DataManagerService);
   public routingService = inject(RoutingService<AppPathPatterns>);
 
@@ -33,6 +54,25 @@ export class OrderView {
   public notesInput = signal<string | undefined>(undefined);
   public savingNotes = signal(false);
   public menuOpen = signal(false);
+  public refundModalOpen = signal(false);
+  public refundNotice = signal<string | null>(null);
+
+  public canRefundVodOrder = computed(() =>
+    isRefundableVodStripeOrder(this.order()),
+  );
+
+  public refundableStripeOrder = computed<StripeOrder | null>(() => {
+    const o = this.order();
+    return isRefundableVodStripeOrder(o) ? o : null;
+  });
+
+  public isRefundedStripeOrder = computed(() => {
+    const o = this.order();
+    return (
+      o?.ilcAppOrderKind === OrderKind.Stripe &&
+      (o.paymentStatus === StripePaymentStatus.Refunded || Boolean(o.refundId))
+    );
+  });
 
   public notesChanged = computed(() => {
     const input = this.notesInput();
@@ -174,5 +214,27 @@ export class OrderView {
     } catch (e: unknown) {
       alert(`Error marking as fulfilled: ${(e as Error).message}`);
     }
+  }
+
+  openRefundModal() {
+    if (!this.canRefundVodOrder()) return;
+    this.refundNotice.set(null);
+    this.refundModalOpen.set(true);
+  }
+
+  async onOrderRefunded(result: RefundVodOrderResult) {
+    this.refundModalOpen.set(false);
+    const amount = `${(result.refundedAmount / 100).toFixed(2)} ${result.currency.toUpperCase()}`;
+    const revokedSuffix =
+      result.revokedVideoGrantIds.length > 0
+        ? ` Revoked ${result.revokedVideoGrantIds.length} video grant(s).`
+        : '';
+    this.refundNotice.set(
+      result.alreadyRefundedInStripe
+        ? `Synced existing Stripe refund (${result.refundId}) for ${amount}.${revokedSuffix}`
+        : `Refunded ${amount} via Stripe (${result.refundId}).${revokedSuffix}`,
+    );
+    this.notesInput.set(undefined);
+    await this.fetchOrder(this.orderId());
   }
 }

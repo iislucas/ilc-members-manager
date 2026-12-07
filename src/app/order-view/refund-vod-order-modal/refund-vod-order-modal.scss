@@ -1,0 +1,233 @@
+@use "../../../scss_variables.scss" as v;
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: v.$modal-backdrop-bg;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: v.$modal-z-index;
+  padding: 16px;
+  backdrop-filter: v.$modal-backdrop-filter;
+  -webkit-backdrop-filter: v.$modal-backdrop-filter;
+}
+
+.refund-modal-dialog {
+  background: v.$theme-bg-color;
+  border-radius: v.$modal-border-radius;
+  border: 1px solid v.$border-color-light;
+  width: 100%;
+  max-width: 520px;
+  max-height: v.$modal-max-height;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.22);
+}
+
+.modal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px;
+  border-bottom: 1px solid v.$border-color-light;
+
+  .header-title-group {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+
+    .refund-icon-wrapper {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      background-color: #ffebee;
+      color: #c62828;
+      flex-shrink: 0;
+    }
+
+    h3 {
+      margin: 0;
+      font-size: 1.1rem;
+      font-weight: 600;
+      color: v.$text-primary;
+    }
+
+    .header-subtitle {
+      margin: 2px 0 0;
+      font-size: 0.85rem;
+      color: v.$text-secondary;
+    }
+  }
+}
+
+.modal-body {
+  padding: 18px 20px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.order-summary-card {
+  background: #f8f9fa;
+  border: 1px solid v.$border-color-light;
+  border-radius: 8px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+
+  .summary-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 12px;
+    font-size: 0.9rem;
+  }
+
+  .summary-label {
+    color: v.$text-secondary;
+    font-size: 0.8rem;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    flex-shrink: 0;
+  }
+
+  .summary-value {
+    text-align: right;
+    color: v.$text-primary;
+    word-break: break-word;
+
+    &.amount-highlight {
+      font-weight: 700;
+      color: #c62828;
+      font-variant-numeric: tabular-nums;
+    }
+
+    &.mono {
+      font-family: monospace;
+      font-size: 0.8rem;
+      color: v.$text-secondary;
+    }
+  }
+
+  .summary-muted {
+    color: v.$text-secondary;
+    font-size: 0.85rem;
+  }
+}
+
+.form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+
+  label {
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: v.$text-secondary;
+  }
+
+  select,
+  textarea {
+    width: 100%;
+    padding: 8px 10px;
+    border: 1px solid #d0d5dd;
+    border-radius: 6px;
+    font-size: 0.92rem;
+    font-family: inherit;
+    box-sizing: border-box;
+    background: #fff;
+  }
+
+  textarea {
+    resize: vertical;
+  }
+}
+
+.checkbox-field {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  cursor: pointer;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid v.$border-color-light;
+  background: #fff;
+
+  input[type="checkbox"] {
+    margin-top: 3px;
+    flex-shrink: 0;
+  }
+
+  .checkbox-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-size: 0.9rem;
+    color: v.$text-primary;
+  }
+
+  .checkbox-hint {
+    font-size: 0.8rem;
+    color: v.$text-secondary;
+    line-height: 1.35;
+  }
+}
+
+.error-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: #ffebee;
+  border-left: 3px solid #c62828;
+  color: #b71c1c;
+  font-size: 0.88rem;
+}
+
+.modal-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 20px 10px;
+  border-top: 1px solid v.$border-color-light;
+  background: #fafafa;
+
+  .footer-buttons {
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  .danger-button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: #c62828;
+    color: #fff;
+    border: none;
+    border-radius: 6px;
+    padding: 8px 14px;
+    font-size: 0.9rem;
+    font-weight: 600;
+    cursor: pointer;
+
+    &:hover:not(:disabled) {
+      background: #b71c1c;
+    }
+
+    &:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+  }
+}

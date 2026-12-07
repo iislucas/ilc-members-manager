@@ -158,6 +158,7 @@ export enum StripePaymentStatus {
   NoPaymentRequired = 'no_payment_required',
   Paid = 'paid',
   Unpaid = 'unpaid',
+  Refunded = 'refunded',
 }
 
 // A single purchased line, mapped from a Checkout Session line item or an
@@ -214,9 +215,71 @@ export type StripeOrder = BaseOrder & {
   clientReferenceId?: string | null;
   receiptUrl?: string;
   lineItems: StripeOrderLineItem[];
+  // Refund metadata populated when an admin refunds this Stripe order.
+  refundId?: string;
+  refundedAt?: string; // ISO timestamp
+  refundedAmount?: number; // minor unit (e.g. cents)
+  refundedByEmail?: string;
+  refundReason?: string;
+  revokedVideoGrantIds?: string[];
 };
 
 export type Order = SheetsImportOrder | SquareSpaceOrder | StripeOrder;
+
+/**
+ * Returns true if the order is a paid, non-refunded one-time Stripe checkout
+ * order for a Video on Demand (VOD) video or series that can be refunded from
+ * the Orders UI. Excludes subscriptions and event registrations (even when
+ * event registrations bundle video access).
+ */
+export function isRefundableVodStripeOrder(
+  order: Order | null | undefined,
+): order is StripeOrder {
+  if (!order || order.ilcAppOrderKind !== OrderKind.Stripe) {
+    return false;
+  }
+  if (order.stripeOrderType !== StripeOrderType.Checkout) {
+    return false;
+  }
+  if (order.mode === StripeCheckoutMode.Subscription) {
+    return false;
+  }
+  if (order.paymentStatus !== StripePaymentStatus.Paid || Boolean(order.refundId)) {
+    return false;
+  }
+  if (typeof order.amountTotal !== 'number' || order.amountTotal <= 0) {
+    return false;
+  }
+  if (!order.paymentIntentId && !order.checkoutSessionId) {
+    return false;
+  }
+
+  const meta = order.metadata || {};
+  const metaOrderType = (meta['orderType'] || '').toLowerCase();
+  const metaCategory = (meta['category'] || '').toLowerCase();
+  if (metaOrderType === 'event_registration' || Boolean(meta['eventDocId'])) {
+    return false;
+  }
+  if (
+    metaOrderType === 'vod' ||
+    metaCategory === 'vod' ||
+    Boolean(meta['videoId']) ||
+    Boolean(meta['seriesId'])
+  ) {
+    return true;
+  }
+
+  return (order.lineItems || []).some((item) => {
+    const desc = (item.description || '').toLowerCase();
+    const prod = (item.productId ?? '').toLowerCase();
+    return (
+      desc.includes('vod') ||
+      desc.includes('on demand') ||
+      prod.startsWith('vod_') ||
+      prod.startsWith('prod_vod')
+    );
+  });
+}
 
 export type SheetsImportOrderFsDoc = Omit<SheetsImportOrder, 'lastUpdated' | 'docId'> & {
   lastUpdated: FsTimestamp;

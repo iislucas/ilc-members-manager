@@ -414,3 +414,27 @@ export interface AdminUpdateEventRegistrationResult {
   success: boolean;
   registration: EventRegistration;
 }
+
+export type StripeRefundReason =
+  | 'requested_by_customer'
+  | 'duplicate'
+  | 'fraudulent';
+
+export interface RefundVodOrderRequest {
+  orderDocId: string;
+  reason?: StripeRefundReason;
+  note?: string;
+  /** Defaults to false: only revokes VideoGrants created by this order when explicitly requested. */
+  revokeAccess?: boolean;
+}
+
+export interface RefundVodOrderResult {
+  success: boolean;
+  orderDocId: string;
+  refundId: string;
+  refundedAmount: number;
+  currency: string;
+  refundedAt: string;
+  revokedVideoGrantIds: string[];
+  alreadyRefundedInStripe: boolean;
+}

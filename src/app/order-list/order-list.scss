@@ -200,6 +200,11 @@
             color: #2e7d32;
           }
 
+          &.refunded {
+            background-color: #ffebee;
+            color: #c62828;
+          }
+
           &.app-status {
             background-color: #fce4ec;
             color: #c2185b;
@@ -314,6 +319,19 @@
     &.right-aligned {
       left: auto;
       right: 0;
+    }
+
+    .menu-divider {
+      height: 1px;
+      background: v.$border-color-light;
+      margin: 0.3rem 0;
+    }
+
+    .menu-item.danger {
+      color: #c62828;
+      &:hover {
+        background-color: #ffebee;
+      }
     }
 
     .menu-item.disabled {

@@ -2,11 +2,22 @@ import { Component, computed, effect, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { DataManagerService } from '../data-manager.service';
-import { Order, SquareSpaceOrder, OrderKind, OrderStatus, SquarespaceFulfillmentStatus } from '../../../functions/src/data-model/orders';
+import {
+  Order,
+  SquareSpaceOrder,
+  OrderKind,
+  OrderStatus,
+  SquarespaceFulfillmentStatus,
+  StripeOrder,
+  StripePaymentStatus,
+  isRefundableVodStripeOrder,
+} from '../../../functions/src/data-model/orders';
+import { RefundVodOrderResult } from '../../../functions/src/stripe-types';
 import { RoutingService } from '../routing.service';
 import { AppPathPatterns, Views } from '../app.config';
 import { IconComponent } from '../icons/icon.component';
 import { SpinnerComponent } from '../spinner/spinner.component';
+import { RefundVodOrderModalComponent } from '../order-view/refund-vod-order-modal/refund-vod-order-modal';
 
 export enum SearchMode {
   Recent = 'recent',
@@ -67,7 +78,7 @@ function compareOrdersByDefault(a: Order, b: Order): number {
 @Component({
   selector: 'app-order-list',
   standalone: true,
-  imports: [CommonModule, FormsModule, IconComponent, SpinnerComponent],
+  imports: [CommonModule, FormsModule, IconComponent, SpinnerComponent, RefundVodOrderModalComponent],
   templateUrl: './order-list.html',
   styleUrl: './order-list.scss',
 })
@@ -75,10 +86,14 @@ export class OrderList {
   protected readonly OrderKind = OrderKind;
   protected readonly OrderStatus = OrderStatus;
   protected readonly SquarespaceFulfillmentStatus = SquarespaceFulfillmentStatus;
+  protected readonly StripePaymentStatus = StripePaymentStatus;
   protected readonly SearchMode = SearchMode;
+  protected readonly isRefundableVodStripeOrder = isRefundableVodStripeOrder;
   private dataService = inject(DataManagerService);
   private routingService: RoutingService<AppPathPatterns> = inject(RoutingService<AppPathPatterns>);
   private orderSignals = this.routingService.signals[Views.ManageOrders];
+
+  public refundTargetOrder = signal<StripeOrder | null>(null);
 
   public searchMode = signal<SearchMode>(SearchMode.Recent);
   public searchField = signal<SearchField>('email');
@@ -271,6 +286,39 @@ export class OrderList {
     const updatedOrder = { ...order, ilcAppOrderStatus: OrderStatus.NeedsManualProcessing };
     await this.dataService.updateOrder(order.docId, updatedOrder);
     this.rawOrders.update(orders => orders.map(o => o.docId === updatedOrder.docId ? updatedOrder : o));
+  }
+
+  openRefundModal(order: Order, event: Event) {
+    event.stopPropagation();
+    this.openMenuId.set(null);
+    if (!isRefundableVodStripeOrder(order)) return;
+    this.refundTargetOrder.set(order);
+  }
+
+  async onOrderRefunded(result: RefundVodOrderResult) {
+    this.refundTargetOrder.set(null);
+    const refreshed = await this.dataService.getOrderByIdOrRef(result.orderDocId);
+    if (refreshed) {
+      this.rawOrders.update((orders) =>
+        orders.map((o) => (o.docId === refreshed.docId ? refreshed : o)),
+      );
+    } else {
+      this.rawOrders.update((orders) =>
+        orders.map((o) =>
+          o.docId === result.orderDocId && o.ilcAppOrderKind === OrderKind.Stripe
+            ? {
+                ...o,
+                paymentStatus: StripePaymentStatus.Refunded,
+                refundId: result.refundId,
+                refundedAt: result.refundedAt,
+                refundedAmount: result.refundedAmount,
+                revokedVideoGrantIds: result.revokedVideoGrantIds,
+                ilcAppOrderStatus: OrderStatus.Processed,
+              }
+            : o,
+        ),
+      );
+    }
   }
 
   async setSearchMode(mode: SearchMode) {

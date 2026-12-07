@@ -67,4 +67,69 @@ describe('OrderView', () => {
     
     expect(titleLoadedSpy).toHaveBeenCalledWith('Order #REF123 - 2026-01-01 - John Doe');
   });
+
+  it('shows Refund video order in the ... menu only for paid one-time Stripe VOD orders', async () => {
+    const dataManagerService = TestBed.inject(DataManagerService);
+    const vodOrder = {
+      docId: 'ord_vod_1',
+      lastUpdated: '2026-10-20T13:39:04.000Z',
+      ilcAppOrderKind: 'stripe',
+      ilcAppOrderStatus: 'processed',
+      stripeOrderType: 'checkout',
+      stripeObjectId: 'cs_live_1',
+      checkoutSessionId: 'cs_live_1',
+      paymentIntentId: 'pi_live_1',
+      mode: 'payment',
+      status: 'complete',
+      paymentStatus: 'paid',
+      customerEmail: 'student@example.com',
+      customerName: 'Test Student',
+      amountTotal: 4999,
+      currency: 'usd',
+      created: '2026-10-20T13:39:04.000Z',
+      metadata: { orderType: 'vod', videoId: 'vid_1' },
+      lineItems: [
+        {
+          productId: 'prod_1',
+          priceId: 'price_1',
+          description: 'Part 2: Offering Hands',
+          quantity: 1,
+          amountTotal: 4999,
+          currency: 'usd',
+        },
+      ],
+    };
+    (dataManagerService.getOrderByIdOrRef as any).mockResolvedValue(vodOrder);
+
+    await component.fetchOrder('ord_vod_1');
+    component.menuOpen.set(true);
+    fixture.detectChanges();
+
+    expect(component.canRefundVodOrder()).toBe(true);
+    expect(fixture.nativeElement.textContent).toContain('Refund video order...');
+
+    // Once refunded, refund action disappears and Refunded badge appears
+    (dataManagerService.getOrderByIdOrRef as any).mockResolvedValue({
+      ...vodOrder,
+      paymentStatus: 'refunded',
+      refundId: 're_123',
+      refundedAmount: 4999,
+    });
+    await component.onOrderRefunded({
+      success: true,
+      orderDocId: 'ord_vod_1',
+      refundId: 're_123',
+      refundedAmount: 4999,
+      currency: 'usd',
+      refundedAt: '2026-12-07T08:00:00.000Z',
+      revokedVideoGrantIds: ['vid_1'],
+      alreadyRefundedInStripe: false,
+    });
+    fixture.detectChanges();
+
+    expect(component.canRefundVodOrder()).toBe(false);
+    expect(component.isRefundedStripeOrder()).toBe(true);
+    expect(component.refundNotice()).toContain('Refunded 49.99 USD via Stripe (re_123)');
+    expect(fixture.nativeElement.textContent).not.toContain('Refund video order...');
+  });
 });
