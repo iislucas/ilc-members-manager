@@ -45,9 +45,10 @@ describe('LoginComponent', () => {
     localStorage.clear();
   });
 
-  it('should render the shared sign-in flow', () => {
+  it('should render the shared sign-in flow centered', () => {
     const compiled = fixture.nativeElement as HTMLElement;
     expect(compiled.querySelector('app-inline-auth')).toBeTruthy();
+    expect(compiled.querySelector('.inline-auth-form.center-aligned')).toBeTruthy();
     expect(compiled.querySelector('#email-input')).toBeTruthy();
   });
 

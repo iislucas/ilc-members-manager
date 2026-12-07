@@ -253,6 +253,32 @@ describe('App', () => {
     expect(compiled.querySelector('.app-info')).toBeNull();
   });
 
+  it('should not apply chat-viewport-mode on chat routes when logged out', async () => {
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance;
+
+    firebaseStateServiceMock.loginStatus!.set(LoginStatus.SignedOut);
+    firebaseStateServiceMock.user!.set(null);
+    app.routingService.matchedPatternId.set(Views.SchoolChatChannel);
+
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    const container = (fixture.nativeElement as HTMLElement).querySelector('.app-container');
+    expect(app.isChatViewportView()).toBe(false);
+    expect(container?.classList.contains('chat-viewport-mode')).toBe(false);
+
+    // Once signed in, isChatViewportView activates for chat routes
+    firebaseStateServiceMock.user!.set({
+      firebaseUser: { uid: 'u1', email: 'member@example.com' } as any,
+      member: { docId: 'm1', emails: ['member@example.com'] } as any,
+      isAdmin: false,
+      memberProfiles: [],
+      schoolsManaged: [],
+    });
+    expect(app.isChatViewportView()).toBe(true);
+  });
+
   it('should show generic welcome and options above login on generic login page', async () => {
     const fixture = TestBed.createComponent(App);
     const app = fixture.componentInstance;

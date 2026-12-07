@@ -11,6 +11,49 @@
   flex-direction: column;
   gap: 0.75rem;
   width: 100%;
+
+  &.center-aligned {
+    align-items: center;
+    gap: 0.85rem;
+
+    .input-field {
+      align-items: center;
+      gap: 0.5rem;
+
+      label {
+        text-align: center;
+      }
+
+      input {
+        text-align: center;
+      }
+    }
+
+    .step-actions {
+      justify-content: center;
+      margin-top: 0.25rem;
+      width: 100%;
+    }
+
+    .email-chip {
+      align-self: center;
+    }
+
+    .google-signin-step {
+      align-items: center;
+      text-align: center;
+      width: 100%;
+    }
+
+    .step-guidance,
+    .help-text {
+      text-align: center;
+    }
+
+    .spinner-row {
+      justify-content: center;
+    }
+  }
 }
 
 .verification-box {
