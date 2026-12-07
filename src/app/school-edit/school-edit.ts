@@ -46,6 +46,8 @@ import {
 } from '../id-assignment/id-assignment';
 import { FirebaseStateService } from '../firebase-state.service';
 import { FeatureFlagsService } from '../feature-flags.service';
+import { SchoolChatService } from '../school-chat/school-chat.service';
+import { ActivityBarComponent } from '../activity-bar/activity-bar.component';
 
 @Component({
   selector: 'app-school-edit',
@@ -54,6 +56,7 @@ import { FeatureFlagsService } from '../feature-flags.service';
     FormField,
     IconComponent,
     SpinnerComponent,
+    ActivityBarComponent,
     AutocompleteComponent,
     IdAssignmentComponent,
     ImageUploadPreviewComponent,
@@ -68,6 +71,7 @@ export class SchoolEditComponent {
   membersService = inject(DataManagerService);
   stateService = inject(FirebaseStateService);
   protected featureFlags = inject(FeatureFlagsService);
+  private schoolChatService = inject(SchoolChatService);
   private firebaseApp = inject(FIREBASE_APP);
   private routingService: RoutingService<AppPathPatterns> =
     inject(RoutingService);
@@ -768,6 +772,40 @@ export class SchoolEditComponent {
         this.isDeleting.set(false);
         this.deleteProgress.set('');
       }
+    }
+  }
+
+  isTogglingChat = signal(false);
+  chatToggleError = signal<string | null>(null);
+
+  schoolChatHref = computed<string | null>(() => {
+    const s = this.editableSchool();
+    if (!s?.docId || !s.chatEnabled) return null;
+    return this.routingService.hrefForView(Views.SchoolChatChannel, {
+      schoolDocId: s.docId,
+      channelId: 'class-updates',
+    });
+  });
+
+  async onToggleSchoolChat(enabled: boolean): Promise<void> {
+    const s = this.editableSchool();
+    if (!s?.docId || this.isTogglingChat()) return;
+    this.isTogglingChat.set(true);
+    this.chatToggleError.set(null);
+    try {
+      await this.schoolChatService.setSchoolChatEnabled({
+        schoolDocId: s.docId,
+        enabled,
+      });
+      const updated: School = { ...s, chatEnabled: enabled };
+      this.schoolFormModel.set(updated);
+      this.membersService.schools.upsert(updated);
+    } catch (e: unknown) {
+      this.chatToggleError.set(
+        e instanceof Error ? e.message : 'Failed to update School Chat setting.',
+      );
+    } finally {
+      this.isTogglingChat.set(false);
     }
   }
 

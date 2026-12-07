@@ -240,3 +240,19 @@
     max-width: 100%;
   }
 }
+
+.chat-unread-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  margin-left: 0.4rem;
+  border-radius: 999px;
+  background: #1a73e8;
+  color: #ffffff;
+  font-size: 0.75rem;
+  font-weight: 700;
+  vertical-align: middle;
+}

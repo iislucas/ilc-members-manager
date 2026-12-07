@@ -62,6 +62,11 @@
                 <app-icon name="salut" /> Students
               </a>
             }
+            @if ((userIsAdmin() || userIsSchoolManager()) && schoolChatHref(); as chatHref) {
+              <a class="subtle-button" [href]="chatHref">
+                <app-icon name="chat" /> School Chat
+              </a>
+            }
             @if (licenseRenewalHref(); as href) {
               <a class="subtle-button" [href]="href">
                 <app-icon name="payments" />
@@ -338,6 +343,38 @@
           }
         </div>
       </div>
+
+      @if (!isNewSchool() && (userIsAdmin() || userIsSchoolManager())) {
+        <div class="form-section school-chat-section">
+          <div class="section-header-row">
+            <h3>School Chat</h3>
+            @if (schoolChatHref(); as chatHref) {
+              <a class="subtle-button" [href]="chatHref">
+                <app-icon name="chat" /> Open School Chat
+              </a>
+            }
+          </div>
+          <p class="note">
+            Opt in to enable real-time chat channels (<code>#class-updates</code>, <code>#general</code>, and custom channels) plus private 1:1 student-to-instructor messages. When enabled, all students in this school automatically get a <strong>Chat</strong> card in their <strong>Me</strong> tab.
+          </p>
+          <label>Enable Chat</label>
+          <div class="rhs school-chat-toggle-rhs">
+            <label class="chat-optin-label">
+              <input
+                type="checkbox"
+                [checked]="s.chatEnabled"
+                [disabled]="isTogglingChat()"
+                (change)="onToggleSchoolChat(!s.chatEnabled)"
+              />
+              <span>{{ s.chatEnabled ? 'Enabled for this school' : 'Disabled (opt-in)' }}</span>
+            </label>
+            <app-activity-bar [active]="isTogglingChat()" label="Updating School Chat setting…" />
+            @if (chatToggleError(); as chatErr) {
+              <div class="error-message">{{ chatErr }}</div>
+            }
+          </div>
+        </div>
+      }
 
       @if (userIsAdmin() || userIsSchoolManager()) {
         <div class="form-section">

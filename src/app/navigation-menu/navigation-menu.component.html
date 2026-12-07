@@ -214,6 +214,15 @@
               <span>Schools</span>
             </div>
           }
+          @if (schoolChatService.hasChatAccess()) {
+            <div class="menu-item submenu-item" (click)="onSelect(Views.SchoolChat)">
+              <app-icon name="chat" width="24px" height="24px"></app-icon>
+              <span>Chat</span>
+              @if (schoolChatService.unreadChatCount() > 0) {
+                <span class="nav-badge">{{ schoolChatService.unreadChatCount() }}</span>
+              }
+            </div>
+          }
           @if (featureFlags.supportChatEnabled()) {
             <div class="menu-item submenu-item" (click)="onSelect(Views.MySupport)">
               <app-icon name="mail" width="24px" height="24px"></app-icon>

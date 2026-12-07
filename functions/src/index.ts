@@ -264,6 +264,22 @@ lazy(
   'checkInManifest',
 );
 
+lazyAll(
+  () =>
+    require('./school-chat/school-chat-actions') as typeof import('./school-chat/school-chat-actions'),
+  [
+    'setSchoolChatEnabled',
+    'saveSchoolChatChannel',
+    'ensureSchoolStudentDm',
+    'sendSchoolChatMessage',
+    'editSchoolChatMessage',
+    'deleteSchoolChatMessage',
+    'toggleSchoolChatReaction',
+    'updateSchoolChatSubscription',
+    'markSchoolChatRead',
+  ],
+);
+
 Object.defineProperty(exports, 'actions', {
   enumerable: true,
   configurable: true,

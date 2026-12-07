@@ -44,6 +44,9 @@ export type School = {
   // School License
   schoolLicenseRenewalDate: string; // YYYY-MM-DD
   schoolLicenseExpires: string; // YYYY-MM-DD
+
+  // Opt-in School Chat feature (channels + student-to-managers DMs)
+  chatEnabled: boolean;
 };
 
 export type SchoolFsDoc = Omit<School, 'lastUpdated' | 'docId'> & {
@@ -78,6 +81,7 @@ export function initSchool(): School {
     managerEmails: [],
     schoolLicenseRenewalDate: '',
     schoolLicenseExpires: '',
+    chatEnabled: false,
   };
 }
 
@@ -114,6 +118,7 @@ export function firestoreDocToSchool(doc: GenericFsDoc): School {
     ownerMemberDocId,
     managerInstructorIds,
     ownerEmails,
+    chatEnabled: docData.chatEnabled === true,
     lastUpdated,
     docId: doc.id,
   };

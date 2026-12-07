@@ -461,6 +461,8 @@ export class NotificationSettingsComponent implements OnInit {
         return 'Reply from ILC Support Team';
       case NotificationKind.ClassCheckInUndone:
         return 'Student Undid Class Check-In';
+      case NotificationKind.SchoolChatMessage:
+        return 'School Chat Messages (Subscribed Channels & DMs)';
       default:
         return kind;
     }

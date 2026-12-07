@@ -72,6 +72,7 @@ export class NavigationTreeService {
   public loadedRegistrationTitle = signal<string | null>(null);
   public loadedSupportTitle = signal<string | null>(null);
   public loadedCheckInTitle = signal<string | null>(null);
+  public loadedChatTitle = signal<string | null>(null);
 
   /** The matched route, with the two "index" routes mapped to what they render. */
   public currentView = computed(() => {
@@ -98,6 +99,9 @@ export class NavigationTreeService {
       if (view !== Views.EventRegistrationView) this.loadedRegistrationTitle.set(null);
       if (view !== Views.MySupportThread && view !== Views.AdminSupportThread) {
         this.loadedSupportTitle.set(null);
+      }
+      if (view !== Views.SchoolChat && view !== Views.SchoolChatChannel) {
+        this.loadedChatTitle.set(null);
       }
       if (
         view !== Views.SchoolCalendarCheckIn &&
@@ -561,6 +565,8 @@ export class NavigationTreeService {
           },
         ];
       }
+      case Views.SchoolChatChannel:
+        return [this.node(Views.SchoolChat, 'School Chat')];
       case Views.SchoolCalendarCheckIn:
       case Views.InstructorCalendarCheckIn: {
         const rollout = this.featureFlags?.classCheckInRollout() ?? null;
@@ -1180,6 +1186,10 @@ export class NavigationTreeService {
         return 'Support Inbox';
       case Views.AdminSupportThread:
         return this.loadedSupportTitle() || 'Support Conversation';
+      case Views.SchoolChat:
+        return this.loadedChatTitle() || 'School Chat';
+      case Views.SchoolChatChannel:
+        return this.loadedChatTitle() || 'School Chat';
       case Views.ClassCheckIn:
         return 'Class Check-In';
       case Views.SchoolCalendarCheckIn: {

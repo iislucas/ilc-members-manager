@@ -1,0 +1,600 @@
+@let school = activeSchool();
+
+@if (!school) {
+  <div class="chat-empty-page card">
+    <app-icon name="chat" width="44px" height="44px" />
+    <h2>School Chat</h2>
+    <p>
+      None of your schools have School Chat enabled yet. Once your school turns on School Chat in its school settings, your channels and instructor messages will appear here.
+    </p>
+    <a class="secondary-button" [href]="routingService.hrefForView(Views.Home, { tab: 'me' })">
+      Back to Me
+    </a>
+  </div>
+} @else if (!school.chatEnabled) {
+  <div class="chat-empty-page card">
+    <app-icon name="chat" width="44px" height="44px" />
+    <h2>{{ school.schoolName }} Chat is not enabled</h2>
+    <p>
+      School Chat is currently turned off for {{ school.schoolName }}.
+      @if (isManagerOrAdmin()) {
+        You can enable it anytime in your school settings.
+      }
+    </p>
+    @if (isManagerOrAdmin()) {
+      <a
+        class="primary-button"
+        [href]="routingService.hrefForView(Views.MySchoolEdit, { schoolId: school.schoolId || school.docId })"
+      >
+        Open School Settings
+      </a>
+    }
+  </div>
+} @else {
+  <div class="school-chat-shell" [class.mobile-show-messages]="mobileShowingMessages()">
+    <!-- Left Sidebar: School switcher, Channels, and Direct Messages -->
+    <aside class="chat-sidebar" aria-label="Chat channels">
+      <div class="sidebar-school-header">
+        @if (accessibleSchools().length > 1) {
+          <label class="sr-only" for="schoolChatSelect">Select School</label>
+          <select
+            id="schoolChatSelect"
+            class="school-switcher-select"
+            [ngModel]="school.docId"
+            (ngModelChange)="onSelectSchool($event)"
+          >
+            @for (entry of accessibleSchools(); track entry.school.docId) {
+              <option [value]="entry.school.docId">{{ entry.school.schoolName }}</option>
+            }
+          </select>
+        } @else {
+          <div class="school-title-block">
+            <app-icon name="chat" width="18px" height="18px" />
+            <span class="school-title-name">{{ school.schoolName }}</span>
+          </div>
+        }
+      </div>
+
+      @if (channelsLoading()) {
+        <div class="sidebar-loading">
+          <app-spinner>Loading channels…</app-spinner>
+        </div>
+      } @else {
+        <!-- Shared School Channels -->
+        <div class="sidebar-section">
+          <div class="sidebar-section-header">
+            <span>Channels</span>
+            @if (isManagerOrAdmin()) {
+              <button
+                type="button"
+                class="sidebar-add-btn"
+                title="Create new channel"
+                (click)="openCreateChannelModal()"
+              >
+                <app-icon name="add" width="16px" height="16px" />
+                <span>New</span>
+              </button>
+            }
+          </div>
+
+          <ul class="channel-list">
+            @for (ch of sharedChannels(); track ch.docId) {
+              <li>
+                <button
+                  type="button"
+                  class="channel-row"
+                  [class.active]="activeChannel()?.docId === ch.docId"
+                  [class.unread]="isChannelUnreadForMe(ch)"
+                  [class.archived]="ch.archived"
+                  (click)="selectChannel(ch)"
+                >
+                  <app-icon
+                    [name]="ch.postingPolicy === SchoolChatPostingPolicy.ManagersOnly ? 'campaign' : 'tag'"
+                    width="16px"
+                    height="16px"
+                  />
+                  <span class="channel-row-name">{{ ch.name }}</span>
+                  @if (ch.archived) {
+                    <span class="archived-pill">archived</span>
+                  }
+                  @if (!isChannelSubscribedForMe(ch)) {
+                    <app-icon
+                      class="muted-icon"
+                      name="notifications_off"
+                      width="14px"
+                      height="14px"
+                      title="Notifications muted"
+                    />
+                  }
+                  @if (isChannelUnreadForMe(ch)) {
+                    <span class="unread-dot" aria-label="Unread messages"></span>
+                  }
+                </button>
+              </li>
+            }
+          </ul>
+
+          @if (isManagerOrAdmin() && archivedChannelCount() > 0) {
+            <button
+              type="button"
+              class="toggle-archived-btn"
+              (click)="showArchivedChannels.set(!showArchivedChannels())"
+            >
+              {{ showArchivedChannels() ? 'Hide' : 'Show' }} {{ archivedChannelCount() }} archived
+            </button>
+          }
+        </div>
+
+        <!-- Private Student <-> Managers Direct Messages -->
+        <div class="sidebar-section">
+          <div class="sidebar-section-header">
+            <span>Direct Messages</span>
+            @if (isManagerOrAdmin()) {
+              <button
+                type="button"
+                class="sidebar-add-btn"
+                title="Start a private message with a student"
+                (click)="openStudentDmPicker()"
+              >
+                <app-icon name="add" width="16px" height="16px" />
+                <span>New</span>
+              </button>
+            }
+          </div>
+
+          @if (isManagerOrAdmin()) {
+            @if (dmChannels().length === 0) {
+              <p class="sidebar-empty-hint">No student messages yet.</p>
+            } @else {
+              <ul class="channel-list">
+                @for (dm of dmChannels(); track dm.docId) {
+                  <li>
+                    <button
+                      type="button"
+                      class="channel-row"
+                      [class.active]="activeChannel()?.docId === dm.docId"
+                      [class.unread]="isChannelUnreadForMe(dm)"
+                      (click)="selectChannel(dm)"
+                    >
+                      <app-icon name="person" width="16px" height="16px" />
+                      <span class="channel-row-name">{{ dm.studentMemberName || dm.name }}</span>
+                      @if (!isChannelSubscribedForMe(dm)) {
+                        <app-icon
+                          class="muted-icon"
+                          name="notifications_off"
+                          width="14px"
+                          height="14px"
+                          title="Notifications muted"
+                        />
+                      }
+                      @if (isChannelUnreadForMe(dm)) {
+                        <span class="unread-dot" aria-label="Unread messages"></span>
+                      }
+                    </button>
+                  </li>
+                }
+              </ul>
+            }
+          } @else {
+            @let myDm = myStudentDmChannel();
+            <button
+              type="button"
+              class="channel-row dm-cta-row"
+              [class.active]="myDm && activeChannel()?.docId === myDm.docId"
+              [class.unread]="myDm ? isChannelUnreadForMe(myDm) : false"
+              [disabled]="startingDm()"
+              (click)="openMyInstructorDm()"
+            >
+              <app-icon name="lock" width="16px" height="16px" />
+              <span class="channel-row-name">Message Instructors</span>
+              @if (myDm && !isChannelSubscribedForMe(myDm)) {
+                <app-icon
+                  class="muted-icon"
+                  name="notifications_off"
+                  width="14px"
+                  height="14px"
+                  title="Notifications muted"
+                />
+              }
+              @if (myDm && isChannelUnreadForMe(myDm)) {
+                <span class="unread-dot" aria-label="Unread messages"></span>
+              }
+            </button>
+            <p class="sidebar-dm-note">Private 1:1 chat with your school's instructors &amp; managers.</p>
+          }
+        </div>
+      }
+    </aside>
+
+    <!-- Right Main Chat Workspace -->
+    <section class="chat-main" aria-label="Chat messages">
+      @if (activeChannel(); as ch) {
+        <header class="chat-main-header">
+          <button
+            type="button"
+            class="mobile-back-btn icon-only-button"
+            title="Back to channels"
+            aria-label="Back to channels"
+            (click)="backToChannelList()"
+          >
+            <app-icon name="arrow_back" width="20px" height="20px" />
+          </button>
+
+          <div class="chat-header-info">
+            <div class="chat-header-title-row">
+              @if (ch.kind === SchoolChatChannelKind.StudentDm) {
+                <app-icon name="lock" width="18px" height="18px" />
+                <h2>
+                  {{ isManagerOrAdmin() ? (ch.studentMemberName || ch.name) : 'Message Instructors' }}
+                </h2>
+                <span class="header-pill private-pill">Private</span>
+              } @else {
+                <app-icon
+                  [name]="ch.postingPolicy === SchoolChatPostingPolicy.ManagersOnly ? 'campaign' : 'tag'"
+                  width="18px"
+                  height="18px"
+                />
+                <h2>{{ ch.name }}</h2>
+                @if (ch.postingPolicy === SchoolChatPostingPolicy.ManagersOnly) {
+                  <span class="header-pill announcement-pill">Announcements</span>
+                }
+              }
+            </div>
+            @if (ch.description) {
+              <p class="chat-header-desc">{{ ch.description }}</p>
+            }
+          </div>
+
+          <div class="chat-header-actions">
+            <button
+              type="button"
+              class="sub-toggle-btn"
+              [class.subscribed]="activeChannelSubscribed()"
+              [disabled]="togglingSubscription()"
+              [title]="
+                activeChannelSubscribed()
+                  ? 'Subscribed to notifications for this channel — click to mute'
+                  : 'Notifications muted for this channel — click to subscribe'
+              "
+              (click)="toggleActiveChannelSubscription()"
+            >
+              <app-icon
+                [name]="activeChannelSubscribed() ? 'notifications' : 'notifications_off'"
+                width="16px"
+                height="16px"
+              />
+              <span>{{ activeChannelSubscribed() ? 'Subscribed' : 'Muted' }}</span>
+            </button>
+
+            @if (isManagerOrAdmin() && ch.kind === SchoolChatChannelKind.Channel) {
+              <button
+                type="button"
+                class="icon-only-button channel-settings-btn"
+                title="Channel settings"
+                aria-label="Channel settings"
+                (click)="openEditChannelModal(ch)"
+              >
+                <app-icon name="settings" width="18px" height="18px" />
+              </button>
+            }
+          </div>
+        </header>
+
+        @if (errorMessage(); as err) {
+          <div class="chat-error-banner" role="alert">
+            <span>{{ err }}</span>
+            <button type="button" class="icon-only-button" (click)="errorMessage.set(null)">
+              <app-icon name="close" width="16px" height="16px" />
+            </button>
+          </div>
+        }
+
+        <div class="chat-messages-scroll" #messagesScroll>
+          @if (messagesLoading()) {
+            <div class="messages-loading">
+              <app-spinner>Loading messages…</app-spinner>
+            </div>
+          } @else if (timelineEntries().length === 0) {
+            <div class="messages-empty">
+              <app-icon name="chat" width="36px" height="36px" />
+              @if (ch.kind === SchoolChatChannelKind.StudentDm) {
+                <h3>Private chat with {{ isManagerOrAdmin() ? (ch.studentMemberName || ch.name) : (school.schoolName + ' instructors') }}</h3>
+                <p>Messages here are only visible to the student and school instructors/managers.</p>
+              } @else {
+                <h3>Welcome to #{{ ch.name }}</h3>
+                <p>{{ ch.description || 'No messages yet — start the conversation below.' }}</p>
+              }
+            </div>
+          } @else {
+            <div class="messages-list">
+              @for (entry of timelineEntries(); track entry.message.docId) {
+                @if (entry.showDateDivider && entry.dateLabel) {
+                  <div class="date-divider">
+                    <span>{{ entry.dateLabel }}</span>
+                  </div>
+                }
+                <app-chat-message-item
+                  [message]="entry.message"
+                  [myMemberDocIds]="myMemberDocIds()"
+                  [isOwnMessage]="isOwnMessage(entry.message)"
+                  [canEdit]="canEditMessage(entry.message)"
+                  [canDelete]="canDeleteMessage(entry.message)"
+                  [isPending]="entry.isPending"
+                  [isSavingEdit]="savingEditMessageId() === entry.message.docId"
+                  [isDeleting]="deletingMessageId() === entry.message.docId"
+                  [attachmentUrls]="attachmentUrls()"
+                  (toggleReaction)="onToggleReaction($event)"
+                  (saveEdit)="onSaveMessageEdit($event)"
+                  (deleteMessage)="onDeleteMessage($event)"
+                  (openImage)="lightboxImage.set($event)"
+                />
+              }
+            </div>
+          }
+        </div>
+
+        <!-- Bottom Composer or Read-Only Notice -->
+        <footer class="chat-composer-area">
+          @if (canPostInActiveChannel()) {
+            @if (pendingUploads().length > 0) {
+              <div class="pending-attachments-row">
+                @for (att of pendingUploads(); track att.id) {
+                  <div class="pending-attachment-chip">
+                    @if (attachmentUrls()[att.storagePath]; as url) {
+                      <img [src]="url" [alt]="att.fileName" />
+                    }
+                    <span class="pending-att-name">{{ att.fileName }}</span>
+                    <button
+                      type="button"
+                      class="pending-att-remove"
+                      aria-label="Remove image"
+                      (click)="removePendingUpload(att.id)"
+                    >
+                      <app-icon name="close" width="14px" height="14px" />
+                    </button>
+                  </div>
+                }
+              </div>
+            }
+
+            <div class="composer-editor-wrap" (keydown)="onComposerKeydown($event)">
+              @for (k of [composerResetKey()]; track k) {
+                <app-markdown-editor
+                  [initialValue]="composerDraft()"
+                  [enabledFeatures]="composerFeatures"
+                  [bordered]="true"
+                  (changed)="composerDraft.set($event)"
+                ></app-markdown-editor>
+              }
+            </div>
+
+            <div class="composer-footer-row">
+              <div class="composer-left-tools">
+                <label class="attach-photo-btn" [class.disabled]="isUploadingImage() || pendingUploads().length >= 6">
+                  <app-icon name="image" width="18px" height="18px" />
+                  <span>{{ isUploadingImage() ? 'Uploading…' : 'Photo' }}</span>
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp,image/gif"
+                    multiple
+                    hidden
+                    [disabled]="isUploadingImage() || pendingUploads().length >= 6"
+                    (change)="onImageFilesSelected($event)"
+                  />
+                </label>
+                <span class="composer-hint">Ctrl+Enter to send</span>
+              </div>
+
+              <button
+                type="button"
+                class="primary-button send-btn"
+                [disabled]="!canSendNow()"
+                (click)="sendMessage()"
+              >
+                <app-icon name="send" width="16px" height="16px" />
+                <span>Send</span>
+              </button>
+            </div>
+
+            <app-activity-bar
+              [active]="isSending() || isUploadingImage()"
+              [label]="isUploadingImage() ? 'Uploading photo…' : 'Sending message…'"
+            />
+          } @else if (ch.archived) {
+            <div class="readonly-banner">
+              <app-icon name="info" width="18px" height="18px" />
+              <span>This channel is archived and read-only.</span>
+            </div>
+          } @else {
+            <div class="readonly-banner">
+              <app-icon name="campaign" width="18px" height="18px" />
+              <span>
+                Only {{ school.schoolName }} instructors and managers can post in <strong>#{{ ch.name }}</strong>. You can react with emoji or message instructors directly.
+              </span>
+              <button
+                type="button"
+                class="secondary-button compact-dm-btn"
+                [disabled]="startingDm()"
+                (click)="openMyInstructorDm()"
+              >
+                Message Instructors
+              </button>
+            </div>
+          }
+        </footer>
+      } @else {
+        <div class="messages-empty">
+          <app-icon name="chat" width="36px" height="36px" />
+          <p>Select a channel to start chatting.</p>
+        </div>
+      }
+    </section>
+  </div>
+}
+
+<!-- Create / Edit Channel Modal (School Managers & Admins) -->
+@if (channelModalOpen()) {
+  <div class="modal-backdrop" (click)="closeChannelModal()">
+    <div class="modal-dialog card" role="dialog" aria-modal="true" (click)="$event.stopPropagation()">
+      <header class="modal-header">
+        <h3>{{ editingChannelId() ? 'Channel Settings' : 'Create Channel' }}</h3>
+        <button type="button" class="icon-only-button" (click)="closeChannelModal()">
+          <app-icon name="close" width="18px" height="18px" />
+        </button>
+      </header>
+
+      <div class="modal-body">
+        <div class="modal-field">
+          <label for="chatChannelName">Channel Name</label>
+          <input
+            id="chatChannelName"
+            type="text"
+            class="text-input"
+            placeholder="e.g. class-updates, weekend-practice"
+            [ngModel]="channelNameInput()"
+            (ngModelChange)="channelNameInput.set($event)"
+          />
+        </div>
+
+        <div class="modal-field">
+          <label for="chatChannelDesc">Description (optional)</label>
+          <textarea
+            id="chatChannelDesc"
+            rows="2"
+            class="text-input"
+            placeholder="What is this channel for?"
+            [ngModel]="channelDescInput()"
+            (ngModelChange)="channelDescInput.set($event)"
+          ></textarea>
+        </div>
+
+        <div class="modal-field">
+          <label for="chatChannelPolicy">Who can post messages?</label>
+          <select
+            id="chatChannelPolicy"
+            class="text-input"
+            [ngModel]="channelPolicyInput()"
+            (ngModelChange)="channelPolicyInput.set($event)"
+          >
+            <option [value]="SchoolChatPostingPolicy.Everyone">
+              Everyone in the school (students &amp; instructors)
+            </option>
+            <option [value]="SchoolChatPostingPolicy.ManagersOnly">
+              Instructors &amp; managers only (students can read &amp; react)
+            </option>
+          </select>
+        </div>
+
+        <label class="checkbox-row">
+          <input
+            type="checkbox"
+            [ngModel]="channelDefaultSubInput()"
+            (ngModelChange)="channelDefaultSubInput.set($event)"
+          />
+          <span>Auto-subscribe school members to notifications by default</span>
+        </label>
+
+        @if (editingChannelId()) {
+          <label class="checkbox-row">
+            <input
+              type="checkbox"
+              [ngModel]="channelArchivedInput()"
+              (ngModelChange)="channelArchivedInput.set($event)"
+            />
+            <span>Archive this channel (read-only and hidden from default sidebar)</span>
+          </label>
+        }
+
+        @if (channelModalError(); as err) {
+          <div class="modal-error">{{ err }}</div>
+        }
+      </div>
+
+      <footer class="modal-footer">
+        <button type="button" class="secondary-button" (click)="closeChannelModal()">Cancel</button>
+        <button
+          type="button"
+          class="primary-button"
+          [disabled]="isSavingChannel()"
+          (click)="saveChannelModal()"
+        >
+          {{ editingChannelId() ? 'Save Changes' : 'Create Channel' }}
+        </button>
+      </footer>
+      <app-activity-bar [active]="isSavingChannel()" label="Saving channel…" />
+    </div>
+  </div>
+}
+
+<!-- Manager "+ New DM" Student Picker Modal -->
+@if (dmPickerOpen()) {
+  <div class="modal-backdrop" (click)="closeStudentDmPicker()">
+    <div class="modal-dialog card" role="dialog" aria-modal="true" (click)="$event.stopPropagation()">
+      <header class="modal-header">
+        <h3>Message a Student</h3>
+        <button type="button" class="icon-only-button" (click)="closeStudentDmPicker()">
+          <app-icon name="close" width="18px" height="18px" />
+        </button>
+      </header>
+      <div class="modal-body">
+        <input
+          type="search"
+          class="text-input"
+          placeholder="Search students by name, ID, or email…"
+          [ngModel]="studentFilterQuery()"
+          (ngModelChange)="studentFilterQuery.set($event)"
+        />
+        @if (loadingStudents()) {
+          <div class="picker-loading">
+            <app-spinner>Loading students…</app-spinner>
+          </div>
+        } @else if (filteredStudents().length === 0) {
+          <p class="picker-empty">No matching students found in this school.</p>
+        } @else {
+          <ul class="student-picker-list">
+            @for (st of filteredStudents(); track st.docId) {
+              <li>
+                <button
+                  type="button"
+                  class="student-picker-row"
+                  (click)="startDmWithStudent(st)"
+                >
+                  <app-icon name="person" width="18px" height="18px" />
+                  <span class="student-name">{{ st.name }}</span>
+                  @if (st.memberId) {
+                    <span class="student-id">{{ st.memberId }}</span>
+                  }
+                </button>
+              </li>
+            }
+          </ul>
+        }
+      </div>
+    </div>
+  </div>
+}
+
+<!-- Image Attachment Lightbox -->
+@if (lightboxImage(); as img) {
+  <div class="lightbox-backdrop" (click)="lightboxImage.set(null)">
+    <div class="lightbox-content" (click)="$event.stopPropagation()">
+      <div class="lightbox-toolbar">
+        <span class="lightbox-title">{{ img.fileName }}</span>
+        <div class="lightbox-actions">
+          <a
+            class="secondary-button"
+            [href]="img.url"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Open original
+          </a>
+          <button type="button" class="icon-only-button" (click)="lightboxImage.set(null)">
+            <app-icon name="close" width="20px" height="20px" />
+          </button>
+        </div>
+      </div>
+      <img [src]="img.url" [alt]="img.fileName" class="lightbox-img" />
+    </div>
+  </div>
+}

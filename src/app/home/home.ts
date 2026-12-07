@@ -4,6 +4,7 @@ import { CommonModule } from '@angular/common';
 import { RoutingService } from '../routing.service';
 import { FirebaseStateService } from '../firebase-state.service';
 import { FeatureFlagsService } from '../feature-flags.service';
+import { SchoolChatService } from '../school-chat/school-chat.service';
 import { NotificationsListComponent } from '../notifications-list/notifications-list';
 import { AppPathPatterns, Views } from '../app.config';
 import { IconComponent } from '../icons/icon.component';
@@ -24,8 +25,20 @@ export class HomeComponent {
   protected routingService: RoutingService<AppPathPatterns> = inject(RoutingService);
   private firebaseService = inject(FirebaseStateService);
   protected featureFlags = inject(FeatureFlagsService);
+  protected schoolChat = inject(SchoolChatService);
   protected user = this.firebaseService.user;
   protected Views = Views;
+
+  protected chatCardSubtitle = computed(() => {
+    const schools = this.schoolChat.accessibleChatSchools();
+    if (schools.length === 1) {
+      return `${schools[0].school.schoolName} channels & instructor messages`;
+    }
+    if (schools.length > 1) {
+      return `Channels & instructor messages across ${schools.length} schools`;
+    }
+    return 'Real-time channels & messages with your school';
+  });
 
   protected links = environment.links;
 

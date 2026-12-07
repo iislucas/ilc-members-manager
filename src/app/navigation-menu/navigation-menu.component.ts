@@ -7,6 +7,7 @@ import { AppPathPatterns, Views } from '../app.config';
 import { IconComponent } from '../icons/icon.component';
 import { FindInstructorsService } from '../find-instructors.service';
 import { SupportService } from '../support/support.service';
+import { SchoolChatService } from '../school-chat/school-chat.service';
 import { FeatureFlagsService } from '../feature-flags.service';
 import { ExpiryStatus, hasActiveMembership } from '../../../functions/src/data-model/members';
 import { getMemberExpiryStatus, getInstructorExpiryStatus } from '../member-tags';
@@ -25,6 +26,7 @@ export class NavigationMenuComponent {
   public routingService: RoutingService<AppPathPatterns> = inject(RoutingService);
   public findInstructorsService = inject(FindInstructorsService);
   public supportService = inject(SupportService);
+  public schoolChatService = inject(SchoolChatService);
   public featureFlags = inject(FeatureFlagsService);
 
   public closeMenu = output<void>();
@@ -93,7 +95,9 @@ export class NavigationMenuComponent {
       view === Views.Notifications ||
       view === Views.UserNotificationSettings ||
       view === Views.MySupport ||
-      view === Views.MySupportThread
+      view === Views.MySupportThread ||
+      view === Views.SchoolChat ||
+      view === Views.SchoolChatChannel
     ) {
       return 'me';
     }
@@ -203,6 +207,9 @@ export class NavigationMenuComponent {
       case Views.MySupport:
       case Views.MySupportThread:
         return 'Help & Support';
+      case Views.SchoolChat:
+      case Views.SchoolChatChannel:
+        return 'School Chat';
       case Views.AdminSupportInbox:
       case Views.AdminSupportThread:
         return 'Support Inbox';
