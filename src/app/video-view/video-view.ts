@@ -268,6 +268,11 @@ export class VideoViewComponent implements OnInit {
   canGiftVideo = computed(() => {
     const v = this.video();
     if (!v) return false;
+    const s = this.series();
+    // Do not offer single-episode gifting when the episode is priced at or above the full series bundle.
+    if (s?.priceCents && s.priceCents > 0 && (!v.priceCents || v.priceCents >= s.priceCents)) {
+      return false;
+    }
     const session = this.sessionState();
     return Boolean(
       this.isBuyable(v) &&

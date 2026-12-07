@@ -353,6 +353,64 @@ describe('VideoViewComponent', () => {
     );
   });
 
+  it('should render Buy Full Series and trigger series checkout on locked-video screen when multi-part series has no trailer', async () => {
+    const ep1: VideoItem = {
+      ...initVideoItem(),
+      docId: 'v100',
+      title: 'Part 1: Offering Hands - Morning',
+      seriesId: 'series-offering-hands',
+      seriesTitle: 'Offering Hands',
+      seriesPriceCents: 4999,
+      priceCents: 4999,
+      isBuyable: true,
+      isPublished: true,
+    };
+    const ep2: VideoItem = {
+      ...initVideoItem(),
+      docId: 'v101',
+      title: 'Part 2: Offering Hands - Afternoon',
+      seriesId: 'series-offering-hands',
+      seriesTitle: 'Offering Hands',
+      seriesPriceCents: 4999,
+      priceCents: 4999,
+      isBuyable: true,
+      isPublished: true,
+    };
+
+    mockDataService.videos.entries.set([ep1, ep2]);
+    mockDataService.getVideoById.mockResolvedValue(ep1);
+    mockDataService.getVideoPlaybackSession.mockResolvedValue({
+      authorized: false,
+      reason: 'purchase_required',
+      priceCents: 4999,
+      seriesId: 'series-offering-hands',
+      seriesPriceCents: 4999,
+    });
+
+    await component.ngOnInit();
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    const buyBtn = compiled.querySelector('.locked-video-screen .purchase-btn') as HTMLButtonElement;
+    expect(buyBtn).toBeTruthy();
+    expect(buyBtn.textContent).toContain('Buy Full Series ($49.99)');
+
+    // Single-episode gifting should not be offered at the same price as the full series
+    expect(component.canGiftSeries()).toBe(true);
+    expect(component.canGiftVideo()).toBe(false);
+
+    buyBtn.click();
+    await fixture.whenStable();
+
+    expect(mockStripeService.createVodCheckoutSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        seriesId: 'series-offering-hands',
+        videoId: 'v100',
+      }),
+    );
+  });
+
   it('should display inline purchaseError without calling window.alert when series checkout fails', async () => {
     await component.ngOnInit();
     await fixture.whenStable();

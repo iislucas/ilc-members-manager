@@ -39,6 +39,47 @@ function requireAllowedOrigin(origin: unknown): string {
   return origin;
 }
 
+async function loadSeriesVideos(
+  db: admin.firestore.Firestore,
+  seriesId: string,
+): Promise<VideoItem[]> {
+  let seriesSnap = await db
+    .collection(FirestoreCollection.Videos)
+    .where('seriesId', '==', seriesId)
+    .get();
+
+  if (seriesSnap.empty) {
+    seriesSnap = await db
+      .collection(FirestoreCollection.Videos)
+      .where('forVodPageId', '==', seriesId)
+      .get();
+  }
+
+  return seriesSnap.docs.map((doc) => firestoreDocToVideoItem(doc));
+}
+
+function resolveSeriesPublishedVideos(allSeriesDocs: VideoItem[]): {
+  nonTrailerVideos: VideoItem[];
+  publishedVideos: VideoItem[];
+  seriesPrice: number;
+} {
+  const nonTrailerVideos = allSeriesDocs
+    .filter((v) => !v.isTrailer)
+    .sort(
+      (a, b) =>
+        (typeof a.seriesPartIndex === 'number' ? a.seriesPartIndex : 9999) -
+        (typeof b.seriesPartIndex === 'number' ? b.seriesPartIndex : 9999),
+    );
+  const publishedVideos = nonTrailerVideos.filter((v) => v.isPublished !== false);
+  const seriesPrice =
+    publishedVideos.find((v) => typeof v.seriesPriceCents === 'number')
+      ?.seriesPriceCents ??
+    publishedVideos.find((v) => typeof v.priceCents === 'number')
+      ?.priceCents ??
+    0;
+  return { nonTrailerVideos, publishedVideos, seriesPrice };
+}
+
 export const createVodCheckoutSession = onCall<
   CreateVodCheckoutSessionRequest,
   Promise<CreateCheckoutSessionResult>
@@ -51,9 +92,9 @@ export const createVodCheckoutSession = onCall<
   const origin = requireAllowedOrigin(data.origin);
 
   const videoId = data.videoId?.trim();
-  const seriesId = data.seriesId?.trim();
+  let effectiveSeriesId = data.seriesId?.trim() || undefined;
 
-  if (!videoId && !seriesId) {
+  if (!videoId && !effectiveSeriesId) {
     throw new HttpsError(
       'invalid-argument',
       'Either videoId or seriesId must be specified.',
@@ -61,7 +102,6 @@ export const createVodCheckoutSession = onCall<
   }
 
   const db = admin.firestore();
-  const isSeries = Boolean(seriesId);
 
   let productName = '';
   let productDescription = '';
@@ -69,41 +109,62 @@ export const createVodCheckoutSession = onCall<
   let currency = 'usd';
   let thumbnailUrl: string | undefined;
 
-  if (seriesId) {
-    // 1a. Query videos belonging to this series
-    let seriesSnap = await db
+  let allSeriesDocs: VideoItem[] | null = null;
+  let standaloneVideo: VideoItem | null = null;
+
+  if (effectiveSeriesId) {
+    allSeriesDocs = await loadSeriesVideos(db, effectiveSeriesId);
+  } else if (videoId) {
+    const videoDoc = await db
       .collection(FirestoreCollection.Videos)
-      .where('seriesId', '==', seriesId)
+      .doc(videoId)
       .get();
 
-    if (seriesSnap.empty) {
-      seriesSnap = await db
-        .collection(FirestoreCollection.Videos)
-        .where('forVodPageId', '==', seriesId)
-        .get();
+    if (!videoDoc.exists) {
+      throw new HttpsError('not-found', 'Video not found.');
     }
 
-    if (seriesSnap.empty) {
+    const video = firestoreDocToVideoItem(videoDoc);
+    if (video.isPublished === false) {
+      throw new HttpsError(
+        'failed-precondition',
+        'This video is not currently published.',
+      );
+    }
+
+    // Server-side invariant: if a video belongs to a multi-part series and is not
+    // explicitly priced below the full series bundle, always sell the full series so
+    // a buyer can never be charged full series price for a single part.
+    const candidateSeriesId = (video.seriesId || video.forVodPageId || '').trim();
+    if (candidateSeriesId) {
+      const candidateDocs = await loadSeriesVideos(db, candidateSeriesId);
+      const { publishedVideos, seriesPrice } = resolveSeriesPublishedVideos(candidateDocs);
+      const videoPrice = video.priceCents ?? 0;
+      if (publishedVideos.length > 1 && seriesPrice > 0 && (videoPrice <= 0 || videoPrice >= seriesPrice)) {
+        effectiveSeriesId = candidateSeriesId;
+        allSeriesDocs = candidateDocs;
+      }
+    }
+
+    if (!effectiveSeriesId) {
+      standaloneVideo = video;
+    }
+  }
+
+  const isSeries = Boolean(effectiveSeriesId);
+
+  if (effectiveSeriesId) {
+    if (!allSeriesDocs || allSeriesDocs.length === 0) {
       throw new HttpsError('not-found', 'Video series not found.');
     }
 
-    const allSeriesDocs: VideoItem[] = seriesSnap.docs.map((doc) =>
-      firestoreDocToVideoItem(doc),
-    );
-    const nonTrailerVideos = allSeriesDocs
-      .filter((v) => !v.isTrailer)
-      .sort(
-        (a, b) =>
-          (typeof a.seriesPartIndex === 'number' ? a.seriesPartIndex : 9999) -
-          (typeof b.seriesPartIndex === 'number' ? b.seriesPartIndex : 9999),
-      );
+    const { nonTrailerVideos, publishedVideos, seriesPrice } =
+      resolveSeriesPublishedVideos(allSeriesDocs);
 
     if (nonTrailerVideos.length === 0) {
       throw new HttpsError('not-found', 'Video series not found.');
     }
 
-    // Must have at least one published non-trailer video
-    const publishedVideos = nonTrailerVideos.filter((v) => v.isPublished !== false);
     if (publishedVideos.length === 0) {
       throw new HttpsError(
         'failed-precondition',
@@ -111,13 +172,6 @@ export const createVodCheckoutSession = onCall<
       );
     }
 
-    const firstVid = publishedVideos[0];
-    const seriesPrice =
-      publishedVideos.find((v) => typeof v.seriesPriceCents === 'number')
-        ?.seriesPriceCents ??
-      publishedVideos.find((v) => typeof v.priceCents === 'number')
-        ?.priceCents ??
-      0;
     if (seriesPrice <= 0) {
       throw new HttpsError(
         'failed-precondition',
@@ -125,6 +179,7 @@ export const createVodCheckoutSession = onCall<
       );
     }
 
+    const firstVid = publishedVideos[0];
     unitAmountCents = Math.round(seriesPrice);
     currency = (firstVid.currency || 'usd').toLowerCase();
     const resolvedSeriesTitle =
@@ -143,33 +198,15 @@ export const createVodCheckoutSession = onCall<
       publishedVideos.find((v) => v.thumbnailUrl)?.thumbnailUrl ||
       allSeriesDocs.find((v) => v.thumbnailUrl)?.thumbnailUrl ||
       undefined;
-  } else if (videoId) {
-    // 1b. Query individual video
-    const videoDoc = await db
-      .collection(FirestoreCollection.Videos)
-      .doc(videoId)
-      .get();
-
-    if (!videoDoc.exists) {
-      throw new HttpsError('not-found', 'Video not found.');
-    }
-
-    const video = firestoreDocToVideoItem(videoDoc);
-    if (video.isPublished === false) {
-      throw new HttpsError(
-        'failed-precondition',
-        'This video is not currently published.',
-      );
-    }
-
+  } else if (standaloneVideo) {
     const isBuyable = Boolean(
-      video.isBuyable ||
-      (video.priceCents && video.priceCents > 0) ||
-      video.accessTier === VodAccessTier.DirectPurchase ||
-      (Array.isArray(video.accessTiers) && video.accessTiers.includes(VodAccessTier.DirectPurchase)),
+      standaloneVideo.isBuyable ||
+      (standaloneVideo.priceCents && standaloneVideo.priceCents > 0) ||
+      standaloneVideo.accessTier === VodAccessTier.DirectPurchase ||
+      (Array.isArray(standaloneVideo.accessTiers) && standaloneVideo.accessTiers.includes(VodAccessTier.DirectPurchase)),
     );
 
-    const price = video.priceCents ?? 0;
+    const price = standaloneVideo.priceCents ?? 0;
     if (!isBuyable || price <= 0) {
       throw new HttpsError(
         'failed-precondition',
@@ -178,10 +215,10 @@ export const createVodCheckoutSession = onCall<
     }
 
     unitAmountCents = Math.round(price);
-    currency = (video.currency || 'usd').toLowerCase();
-    productName = video.title || 'Video Recording';
-    productDescription = video.description || '';
-    thumbnailUrl = video.thumbnailUrl || undefined;
+    currency = (standaloneVideo.currency || 'usd').toLowerCase();
+    productName = standaloneVideo.title || 'Video Recording';
+    productDescription = standaloneVideo.description || '';
+    thumbnailUrl = standaloneVideo.thumbnailUrl || undefined;
   }
 
   // 2. Resolve Authenticated Member / Stripe Customer
@@ -313,7 +350,7 @@ export const createVodCheckoutSession = onCall<
     orderType: 'vod',
     category: 'vod',
     targetType: isSeries ? 'series' : 'video',
-    ...(seriesId ? { seriesId } : {}),
+    ...(effectiveSeriesId ? { seriesId: effectiveSeriesId } : {}),
     ...(videoId ? { videoId } : {}),
     ...giftMetadata,
     ...(memberDocId ? { memberDocId } : {}),
@@ -332,7 +369,7 @@ export const createVodCheckoutSession = onCall<
         metadata: {
           source: 'vod_catalog',
           orderType: 'vod',
-          ...(seriesId ? { seriesId } : {}),
+          ...(effectiveSeriesId ? { seriesId: effectiveSeriesId } : {}),
           ...(videoId ? { videoId } : {}),
         },
       },
@@ -371,7 +408,7 @@ export const createVodCheckoutSession = onCall<
 
     logger.info('Created dynamic VOD Stripe Checkout session', {
       sessionId: session.id,
-      seriesId,
+      seriesId: effectiveSeriesId,
       videoId,
       unitAmountCents,
       isGift,
@@ -386,7 +423,7 @@ export const createVodCheckoutSession = onCall<
     if (err instanceof HttpsError) throw err;
     logger.error('Failed to create Stripe Checkout session for VOD', {
       error: err.message,
-      seriesId,
+      seriesId: effectiveSeriesId,
       videoId,
     });
     throw new HttpsError(

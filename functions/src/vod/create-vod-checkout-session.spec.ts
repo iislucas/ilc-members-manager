@@ -285,6 +285,84 @@ describe('createVodCheckoutSession', () => {
     );
   });
 
+  it('promotes videoId-only checkout to full series when episode belongs to a multi-part bundle at the same price', async () => {
+    const req: any = {
+      data: {
+        origin: 'https://app.iliqchuan.com',
+        videoId: 'vid_series_p1',
+      },
+    };
+
+    const res = await (createVodCheckoutSession as any).run(req);
+    expect(res).toEqual({
+      checkoutUrl: 'https://checkout.stripe.com/pay/cs_vod_test_session',
+      sessionId: 'cs_vod_test_session',
+    });
+
+    expect(mockStripeCheckoutSessionsCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        line_items: [
+          expect.objectContaining({
+            price_data: expect.objectContaining({
+              unit_amount: 4999,
+              product_data: expect.objectContaining({
+                name: 'Complete Tai Chi Series (Full Series)',
+                metadata: {
+                  source: 'vod_catalog',
+                  orderType: 'vod',
+                  seriesId: 'series_123',
+                  videoId: 'vid_series_p1',
+                },
+              }),
+            }),
+          }),
+        ],
+        metadata: expect.objectContaining({
+          orderType: 'vod',
+          category: 'vod',
+          targetType: 'series',
+          seriesId: 'series_123',
+          videoId: 'vid_series_p1',
+        }),
+      }),
+    );
+  });
+
+  it('keeps single-video checkout when episode is explicitly priced lower than its series', async () => {
+    mockVideos['vid_series_p1'].title = 'Part 1: Morning';
+    mockVideos['vid_series_p1'].priceCents = 2500;
+    mockVideos['vid_series_p1'].seriesPriceCents = 4999;
+
+    const req: any = {
+      data: {
+        origin: 'https://app.iliqchuan.com',
+        videoId: 'vid_series_p1',
+      },
+    };
+
+    await (createVodCheckoutSession as any).run(req);
+
+    expect(mockStripeCheckoutSessionsCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        line_items: [
+          expect.objectContaining({
+            price_data: expect.objectContaining({
+              unit_amount: 2500,
+              product_data: expect.objectContaining({
+                name: 'Part 1: Morning',
+              }),
+            }),
+          }),
+        ],
+        metadata: expect.objectContaining({
+          orderType: 'vod',
+          targetType: 'video',
+          videoId: 'vid_series_p1',
+        }),
+      }),
+    );
+  });
+
   it('ignores trailer docs sharing the same seriesId when resolving series price and metadata', async () => {
     // Trailers share seriesId with the series, have isTrailer: true, no seriesPartIndex, and null/undefined price
     mockVideos['vid_series_trailer'] = {

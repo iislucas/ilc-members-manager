@@ -282,7 +282,7 @@
                   </div>
                 }
                 @default {
-                  @if (!isBuyable(v)) {
+                  @if (!isBuyable(v) && !(series()?.priceCents)) {
                     <p>You do not have access to view this recording.</p>
                     <div class="lock-actions">
                       <a class="primary-btn" [href]="getCatalogHref()">Browse Other Videos</a>
@@ -291,11 +291,19 @@
                 }
               }
 
-              <!-- Direct Purchase Option (if buyable) -->
-              @if (isBuyable(v) && v.priceCents) {
+              <!-- Direct Purchase Option (full series bundle if part of a priced series, else standalone video) -->
+              @let lockSeries = series()?.priceCents ? series() : null;
+              @let lockPriceCents = lockSeries ? lockSeries.priceCents! : (isBuyable(v) && v.priceCents ? v.priceCents : 0);
+              @if (lockPriceCents > 0) {
                 <div class="purchase-box-section">
                   <div class="or-divider"><span>OR</span></div>
-                  <p class="purchase-subtext">Buy on-demand lifetime access to this masterclass recording:</p>
+                  <p class="purchase-subtext">
+                    @if (lockSeries) {
+                      Buy on-demand lifetime access to all {{ lockSeries.videos.length }} parts in this series:
+                    } @else {
+                      Buy on-demand lifetime access to this masterclass recording:
+                    }
+                  </p>
 
                   <div class="gift-toggle-row">
                     <label class="gift-checkbox-label">
@@ -357,7 +365,7 @@
                   }
 
                   <div class="purchase-box">
-                    <span class="price-tag">${{ (v.priceCents / 100).toFixed(2) }}</span>
+                    <span class="price-tag">${{ (lockPriceCents / 100).toFixed(2) }}</span>
                     @if (isPurchasing()) {
                       <div class="purchasing-spinner-wrapper">
                         <app-spinner>
@@ -369,13 +377,13 @@
                         type="button"
                         class="primary-btn purchase-btn"
                         [class.gift-active-btn]="isGiftPurchase()"
-                        (click)="startPurchase()"
+                        (click)="lockSeries ? startSeriesPurchase() : startPurchase()"
                       >
                         <app-icon [name]="isGiftPurchase() ? 'card_giftcard' : 'shopping_cart'"></app-icon>
                         @if (isGiftPurchase()) {
-                          <span>Send as Gift (${{ (v.priceCents / 100).toFixed(2) }})</span>
+                          <span>{{ lockSeries ? 'Send Series as Gift' : 'Send as Gift' }} (${{ (lockPriceCents / 100).toFixed(2) }})</span>
                         } @else {
-                          <span>Buy Video (${{ (v.priceCents / 100).toFixed(2) }})</span>
+                          <span>{{ lockSeries ? 'Buy Full Series' : 'Buy Video' }} (${{ (lockPriceCents / 100).toFixed(2) }})</span>
                         }
                       </button>
                     }
