@@ -345,10 +345,11 @@
             [isUploading]="isUploading()"
             attachmentAccept="image/png,image/jpeg,image/webp,image/gif"
             attachmentTitle="Attach photo"
-            [attachments]="pendingAttachments()"
+            [attachments]="pendingAttachmentChips()"
             (draftChange)="draftText.set($event)"
             (filesSelected)="onFilesSelected($event)"
             (removeAttachment)="removePendingAttachment($event)"
+            (previewAttachment)="onPreviewPendingAttachment($event)"
             (sendSubmit)="sendFirstDmMessage()"
           ></app-chat-composer>
         }
@@ -480,16 +481,17 @@
             [placeholder]="'Reply in ' + (thr?.title || channelDisplayTitle(ch)) + '...'"
             sendLabel="Send"
             [sendDisabled]="!draftText().trim() && pendingAttachments().length === 0"
-            [isWorking]="isSending() || isUploading()"
-            [workingLabel]="isUploading() ? 'Uploading photo...' : 'Sending message...'"
+            [isWorking]="isUploading()"
+            workingLabel="Uploading photo..."
             [isUploading]="isUploading()"
             attachmentAccept="image/png,image/jpeg,image/webp,image/gif"
             attachmentTitle="Attach photo"
-            [attachments]="pendingAttachments()"
+            [attachments]="pendingAttachmentChips()"
             [replyTo]="composerReplyPreview()"
             (draftChange)="draftText.set($event)"
             (filesSelected)="onFilesSelected($event)"
             (removeAttachment)="removePendingAttachment($event)"
+            (previewAttachment)="onPreviewPendingAttachment($event)"
             (clearReplyTo)="clearReplyTo()"
             (sendSubmit)="sendMessage()"
           ></app-chat-composer>
@@ -543,19 +545,42 @@
         </div>
 
         @if (newTopicAttachments().length > 0) {
-          <div class="active-tag-filter">
+          <div class="modal-attachment-previews">
             @for (att of newTopicAttachments(); track att.id) {
-              <span class="active-tag-chip">
-                {{ att.fileName }}
-                <button
-                  type="button"
-                  class="tag-clear-btn"
-                  aria-label="Remove attachment"
-                  (click)="removeNewTopicAttachment(att.id)"
-                >
-                  <app-icon name="close"></app-icon>
-                </button>
-              </span>
+              @if (attachmentUrls()[att.storagePath]; as previewUrl) {
+                <div class="modal-attachment-image-card">
+                  <button
+                    type="button"
+                    class="modal-attachment-preview-btn"
+                    [title]="'Preview ' + att.fileName"
+                    [attr.aria-label]="'Preview ' + att.fileName"
+                    (click)="lightboxImage.set({ url: previewUrl, fileName: att.fileName })"
+                  >
+                    <img class="modal-attachment-preview-img" [src]="previewUrl" [alt]="att.fileName" />
+                  </button>
+                  <button
+                    type="button"
+                    class="modal-attachment-remove-btn"
+                    title="Remove attachment"
+                    aria-label="Remove attachment"
+                    (click)="removeNewTopicAttachment(att.id)"
+                  >
+                    <app-icon name="close" width="12px" height="12px"></app-icon>
+                  </button>
+                </div>
+              } @else {
+                <span class="active-tag-chip">
+                  {{ att.fileName }}
+                  <button
+                    type="button"
+                    class="tag-clear-btn"
+                    aria-label="Remove attachment"
+                    (click)="removeNewTopicAttachment(att.id)"
+                  >
+                    <app-icon name="close"></app-icon>
+                  </button>
+                </span>
+              }
             }
           </div>
         }

@@ -352,4 +352,49 @@ describe('SchoolChatComponent (3-level hierarchy)', () => {
     expect(mockChatService.watchChannelThreads.mock.calls.length).toBe(initialCalls);
     expect(threadsEmitCb).toBeTruthy();
   });
+
+  it('shows sending spinner only under the pending message (not under composer) and previews attached images', async () => {
+    component.selectChannel(sampleChannels[1]); // #general
+    component.selectThread(sampleThreads[0]);
+    fixture.detectChanges();
+
+    mockChatService.uploadChatImage.mockResolvedValue({
+      id: 'att_1',
+      fileName: 'gym.jpg',
+      contentType: 'image/jpeg',
+      sizeBytes: 42000,
+      storagePath: 'schools/sch_paris/chat/general/att_1_gym.jpg',
+    });
+    mockChatService.getAttachmentUrl.mockResolvedValue('https://example.com/gym.jpg');
+
+    const file = new File(['img'], 'gym.jpg', { type: 'image/jpeg' });
+    await component.onFilesSelected([file] as unknown as FileList);
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    const previewImg = el.querySelector(
+      'app-chat-composer .composer-attachment-preview-img',
+    ) as HTMLImageElement | null;
+    expect(previewImg).toBeTruthy();
+    expect(previewImg?.getAttribute('src')).toBe('https://example.com/gym.jpg');
+
+    // Keep sendMessage unresolved while inspecting active spinners
+    let resolveSend!: () => void;
+    mockChatService.sendMessage.mockReturnValue(
+      new Promise<void>((resolve) => {
+        resolveSend = resolve;
+      }),
+    );
+
+    component.draftText.set('Photo from the gym');
+    const sendPromise = component.sendMessage();
+    fixture.detectChanges();
+
+    // Pending message item shows the active activity bar; the composer does NOT
+    expect(el.querySelector('app-chat-message-item .activity-bar-track.active')).toBeTruthy();
+    expect(el.querySelector('app-chat-composer .activity-bar-track.active')).toBeNull();
+
+    resolveSend();
+    await sendPromise;
+  });
 });

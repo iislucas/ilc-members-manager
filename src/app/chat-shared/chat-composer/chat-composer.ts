@@ -1,9 +1,12 @@
 import {
   ChangeDetectionStrategy,
   Component,
-  ViewChild,
+  ElementRef,
+  computed,
   input,
   output,
+  signal,
+  viewChild,
 } from '@angular/core';
 import { IconComponent } from '../../icons/icon.component';
 import { ActivityBarComponent } from '../../activity-bar/activity-bar.component';
@@ -27,9 +30,10 @@ export interface ChatComposerReplyPreview {
  * Shared pinned-bottom chat composer used across School Chat and Support Chat
  * (both Member Support and Admin Support Thread).
  *
- * Wraps `<app-markdown-editor [compactChat]="true">` so the input starts at
- * 1-line height, expands smoothly up to 4 lines max, and keeps formatting
- * controls collapsed behind a top-right fold/unfold toggle.
+ * Wraps `<app-markdown-editor [compactChat]="true" [hideInlineFormatToggle]="true">`
+ * so the input starts at the exact same 1-line height as the Send button, expands
+ * smoothly up to 4 lines max, and keeps attachment upload + text formatting toggle
+ * inside a vertical-dots menu between the input and Send button.
  */
 @Component({
   selector: 'app-chat-composer',
@@ -37,6 +41,10 @@ export interface ChatComposerReplyPreview {
   templateUrl: './chat-composer.html',
   styleUrl: './chat-composer.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: {
+    '(document:click)': 'onDocumentClick($event)',
+    '(document:keydown.escape)': 'closeMoreMenu()',
+  },
 })
 export class ChatComposerComponent {
   readonly resetKey = input<number>(0);
@@ -63,14 +71,66 @@ export class ChatComposerComponent {
   readonly previewAttachment = output<ChatComposerAttachmentChip>();
   readonly clearReplyTo = output<void>();
 
-  @ViewChild(MarkdownEditor) editorRef?: MarkdownEditor;
+  readonly editorRef = viewChild(MarkdownEditor);
+  readonly fileInputRef = viewChild<ElementRef<HTMLInputElement>>('fileInput');
+  readonly moreMenuWrapRef = viewChild<ElementRef<HTMLElement>>('moreMenuWrap');
+
+  readonly moreMenuOpen = signal<boolean>(false);
+  readonly isFormattingOpen = computed<boolean>(() => {
+    const ed = this.editorRef();
+    return Boolean(ed && (ed.menuOpen() || ed.isRawMode()));
+  });
 
   focus() {
-    this.editorRef?.focus();
+    this.editorRef()?.focus();
+  }
+
+  toggleMoreMenu(event: Event) {
+    event.stopPropagation();
+    this.moreMenuOpen.update((open) => !open);
+  }
+
+  closeMoreMenu() {
+    if (this.moreMenuOpen()) {
+      this.moreMenuOpen.set(false);
+    }
+  }
+
+  onDocumentClick(event: Event) {
+    if (!this.moreMenuOpen()) return;
+    const wrap = this.moreMenuWrapRef()?.nativeElement;
+    const target = event.target as Node | null;
+    if (wrap && target && wrap.contains(target)) return;
+    this.moreMenuOpen.set(false);
+  }
+
+  triggerFilePicker() {
+    this.moreMenuOpen.set(false);
+    if (this.isUploading()) return;
+    this.fileInputRef()?.nativeElement.click();
+  }
+
+  toggleFormattingToolbar() {
+    this.moreMenuOpen.set(false);
+    const ed = this.editorRef();
+    if (!ed) return;
+    if (ed.isRawMode()) {
+      ed.toggleRawMode();
+      if (ed.menuOpen()) {
+        ed.toggleMenu();
+      }
+    } else {
+      ed.toggleMenu();
+    }
   }
 
   isImageChip(att: ChatComposerAttachmentChip): boolean {
     return (att.contentType || '').toLowerCase().startsWith('image/');
+  }
+
+  attachmentTooltip(att: ChatComposerAttachmentChip): string {
+    const size = this.formatSize(att.sizeBytes);
+    return size ? `${att.fileName} (${size})` : att.fileName;
   }
 
   formatSize(bytes?: number): string {

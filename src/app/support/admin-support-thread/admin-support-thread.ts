@@ -180,7 +180,7 @@ export class AdminSupportThreadComponent {
     this.pendingMessages().some((p) => p.state === 'sending'),
   );
   readonly isComposerWorking = computed(
-    () => this.isSavingNote() || this.isUploading() || this.hasSendingMessages(),
+    () => this.isSavingNote() || this.isUploading(),
   );
 
   // Handoff & inline Member Context panel state

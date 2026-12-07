@@ -182,9 +182,7 @@ export class MemberSupportComponent {
   readonly hasSendingMessages = computed(() =>
     this.pendingMessages().some((p) => p.state === 'sending'),
   );
-  readonly isComposerWorking = computed(
-    () => this.isUploading() || this.hasSendingMessages(),
-  );
+  readonly isComposerWorking = computed(() => this.isUploading());
 
   readonly guestEmailValid = computed(() => EMAIL_RE.test(this.guestEmail().trim()));
   readonly canSubmitGuest = computed(

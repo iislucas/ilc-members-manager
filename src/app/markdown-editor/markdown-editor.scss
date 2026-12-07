@@ -79,7 +79,7 @@
     .editor-content-wrapper {
       flex: 0 1 auto;
       height: auto;
-      max-height: calc(1.45em * 4 + 16px);
+      max-height: 102px;
       overflow-y: auto;
       overscroll-behavior: contain;
     }
@@ -87,19 +87,20 @@
     .editor-content {
       flex: 0 1 auto;
       height: auto;
-      min-height: calc(1.45em + 16px);
-      max-height: calc(1.45em * 4 + 16px);
+      min-height: 36px;
+      max-height: 102px;
       overflow-y: auto;
-      padding: 8px 36px 8px 10px !important;
-      line-height: 1.45;
+      padding: 7px 36px 7px 10px !important;
+      line-height: 22px;
       font-size: 0.94rem;
 
       ::ng-deep .ProseMirror {
-        min-height: 1.45em;
-        line-height: 1.45;
+        min-height: 22px;
+        line-height: 22px;
 
         p {
           margin: 0;
+          line-height: 22px;
         }
 
         p + p {
@@ -114,11 +115,21 @@
     }
 
     .editor-placeholder {
-      top: 8px;
+      top: 7px;
       left: 10px;
       right: 36px;
-      line-height: 1.45;
+      line-height: 22px;
       font-size: 0.94rem;
+    }
+
+    &.external-format-toggle {
+      .editor-content {
+        padding: 7px 10px !important;
+      }
+
+      .editor-placeholder {
+        right: 10px;
+      }
     }
 
     .raw-editor-wrapper {
@@ -127,10 +138,10 @@
     }
 
     .raw-markdown-textarea {
-      min-height: calc(1.45em + 16px);
-      max-height: calc(1.45em * 4 + 16px);
-      padding: 8px 10px;
-      line-height: 1.45;
+      min-height: 36px;
+      max-height: 102px;
+      padding: 7px 10px;
+      line-height: 22px;
       font-size: 0.92rem;
       resize: none;
       overflow-y: auto;

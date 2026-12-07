@@ -33,6 +33,7 @@ import { SpinnerComponent } from '../../spinner/spinner.component';
 import { ActivityBarComponent } from '../../activity-bar/activity-bar.component';
 import { MarkdownEditor, MarkdownFeature } from '../../markdown-editor/markdown-editor';
 import {
+  ChatComposerAttachmentChip,
   ChatComposerComponent,
   ChatComposerReplyPreview,
 } from '../../chat-shared/chat-composer/chat-composer';
@@ -138,6 +139,16 @@ export class SchoolChatComponent {
   readonly draftText = signal<string>('');
   readonly draftResetKey = signal<number>(0);
   readonly pendingAttachments = signal<SchoolChatAttachment[]>([]);
+  readonly pendingAttachmentChips = computed<ChatComposerAttachmentChip[]>(() => {
+    const urls = this.attachmentUrls();
+    return this.pendingAttachments().map((a) => ({
+      id: a.id,
+      fileName: a.fileName,
+      contentType: a.contentType,
+      sizeBytes: a.sizeBytes,
+      previewUrl: urls[a.storagePath],
+    }));
+  });
   readonly replyingTo = signal<PendingChatReply | null>(null);
   readonly isSending = signal<boolean>(false);
   readonly isUploading = signal<boolean>(false);
@@ -653,8 +664,15 @@ export class SchoolChatComponent {
     this.errorMessage.set('');
     try {
       const uploaded: SchoolChatAttachment[] = [];
+      const newUrls: Record<string, string> = {};
       for (const file of files) {
-        uploaded.push(await this.chatService.uploadChatImage(entry.school.docId, channel.docId, file));
+        const att = await this.chatService.uploadChatImage(entry.school.docId, channel.docId, file);
+        uploaded.push(att);
+        const previewUrl = await this.resolveUploadedPreviewUrl(att, file);
+        if (previewUrl) newUrls[att.storagePath] = previewUrl;
+      }
+      if (Object.keys(newUrls).length > 0) {
+        this.attachmentUrls.update((prev) => ({ ...prev, ...newUrls }));
       }
       this.newTopicAttachments.update((prev) => [...prev, ...uploaded]);
     } catch (err: unknown) {
@@ -778,6 +796,33 @@ export class SchoolChatComponent {
     }, 3800);
   }
 
+  private async resolveUploadedPreviewUrl(
+    att: SchoolChatAttachment,
+    file: File,
+  ): Promise<string> {
+    const cached =
+      typeof this.chatService.getCachedAttachmentUrl === 'function'
+        ? this.chatService.getCachedAttachmentUrl(att.storagePath)
+        : undefined;
+    if (cached) return cached;
+    if (typeof this.chatService.getAttachmentUrl === 'function') {
+      try {
+        const fetched = await this.chatService.getAttachmentUrl(att.storagePath);
+        if (fetched) return fetched;
+      } catch {
+        // Fall through to local object URL
+      }
+    }
+    if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+      try {
+        return URL.createObjectURL(file);
+      } catch {
+        // Ignore in environments without object URL support
+      }
+    }
+    return '';
+  }
+
   async onFilesSelected(fileList: FileList): Promise<void> {
     const files = Array.from(fileList);
     const entry = this.activeSchoolEntry();
@@ -788,8 +833,15 @@ export class SchoolChatComponent {
     this.errorMessage.set('');
     try {
       const uploaded: SchoolChatAttachment[] = [];
+      const newUrls: Record<string, string> = {};
       for (const file of files) {
-        uploaded.push(await this.chatService.uploadChatImage(entry.school.docId, channel.docId, file));
+        const att = await this.chatService.uploadChatImage(entry.school.docId, channel.docId, file);
+        uploaded.push(att);
+        const previewUrl = await this.resolveUploadedPreviewUrl(att, file);
+        if (previewUrl) newUrls[att.storagePath] = previewUrl;
+      }
+      if (Object.keys(newUrls).length > 0) {
+        this.attachmentUrls.update((prev) => ({ ...prev, ...newUrls }));
       }
       this.pendingAttachments.update((prev) => [...prev, ...uploaded]);
     } catch (err: unknown) {
@@ -801,6 +853,14 @@ export class SchoolChatComponent {
 
   removePendingAttachment(id: string): void {
     this.pendingAttachments.update((prev) => prev.filter((a) => a.id !== id));
+  }
+
+  onPreviewPendingAttachment(chip: ChatComposerAttachmentChip): void {
+    const att = this.pendingAttachments().find((a) => a.id === chip.id);
+    const url = chip.previewUrl || (att ? this.attachmentUrls()[att.storagePath] : '');
+    if (url) {
+      this.lightboxImage.set({ url, fileName: chip.fileName });
+    }
   }
 
   async sendMessage(): Promise<void> {

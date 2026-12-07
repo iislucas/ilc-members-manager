@@ -623,6 +623,11 @@ export class SchoolChatService {
     };
   }
 
+  /** Returns a previously cached download URL without triggering network I/O. */
+  getCachedAttachmentUrl(storagePath: string): string | undefined {
+    return this.urlCache.get(storagePath);
+  }
+
   /** Resolves and caches a Firebase Storage download URL for a chat image attachment. */
   async getAttachmentUrl(storagePath: string): Promise<string> {
     const cached = this.urlCache.get(storagePath);
