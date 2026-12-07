@@ -734,6 +734,24 @@ describe('App', () => {
       expect(compiled.querySelector('app-footer')).toBeNull();
       expect(compiled.querySelector('.share-page-link')).toBeNull();
     });
+
+    it('keeps .share-page-link visible on School Chat views while omitting <app-footer>', async () => {
+      const fixture = TestBed.createComponent(App);
+      const app = fixture.componentInstance;
+
+      app.routingService.matchedPatternId.set(Views.SchoolChat);
+      fixture.detectChanges();
+      await fixture.whenStable();
+
+      const compiled = fixture.nativeElement as HTMLElement;
+      expect(app.isChatViewportView()).toBe(true);
+      expect(compiled.querySelector('app-footer')).toBeNull();
+      expect(compiled.querySelector('.share-page-link')).toBeTruthy();
+
+      app.routingService.matchedPatternId.set(Views.SchoolChatChannel);
+      fixture.detectChanges();
+      expect(compiled.querySelector('.share-page-link')).toBeTruthy();
+    });
   });
 });
 

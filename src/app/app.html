@@ -1438,7 +1438,7 @@
   }
 </div>
 <app-update-notification></app-update-notification>
-@if (!isMinimalAuthShell() && !isChatViewportView()) {
+@if (!isMinimalAuthShell()) {
   <a
     class="share-page-link"
     [class.copied]="shareCopied()"
