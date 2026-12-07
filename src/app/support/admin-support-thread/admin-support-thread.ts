@@ -23,11 +23,16 @@ import { ActivityBarComponent } from '../../activity-bar/activity-bar.component'
 import { MemberSelectorComponent } from '../../member-selector/member-selector';
 import { MarkdownFeature } from '../../markdown-editor/markdown-editor';
 import { MarkdownViewer } from '../../markdown-editor/markdown-viewer';
-import { ChatComposerComponent } from '../../chat-shared/chat-composer/chat-composer';
 import {
+  ChatComposerAttachmentChip,
+  ChatComposerComponent,
+} from '../../chat-shared/chat-composer/chat-composer';
+import {
+  SupportMessageAttachmentEvent,
   SupportMessageCardComponent,
   SupportMessageEditSubmit,
 } from '../support-message-card/support-message-card';
+import { SupportAttachmentPreviewComponent } from '../support-attachment-preview/support-attachment-preview';
 import {
   createClientMessageId,
   mergeDisplayedMessages,
@@ -74,6 +79,7 @@ export type SupportTimelineItem =
     MarkdownViewer,
     ChatComposerComponent,
     SupportMessageCardComponent,
+    SupportAttachmentPreviewComponent,
   ],
   templateUrl: './admin-support-thread.html',
   styleUrl: './admin-support-thread.scss',
@@ -116,6 +122,12 @@ export class AdminSupportThreadComponent {
   readonly internalNotes = signal<SupportInternalNote[]>([]);
   readonly admins = signal<SupportAdminOption[]>([]);
   readonly attachmentUrls = signal<Record<string, string>>({});
+  readonly attachmentLoadErrors = signal<Record<string, boolean>>({});
+  readonly previewedAttachment = signal<{
+    attachment: SupportAttachment;
+    messageId?: string;
+  } | null>(null);
+  readonly deletingAttachmentId = signal<string | null>(null);
 
   readonly isLoading = signal(true);
   readonly isLoadingMessages = signal(true);
@@ -146,6 +158,23 @@ export class AdminSupportThreadComponent {
   readonly sendEmailCopy = signal(true);
   readonly pendingAttachments = signal<SupportAttachment[]>([]);
   readonly isUploading = signal(false);
+
+  readonly composerAttachmentChips = computed<ChatComposerAttachmentChip[]>(() => {
+    const urls = this.attachmentUrls();
+    return this.pendingAttachments().map((a) => ({
+      id: a.id,
+      fileName: a.fileName,
+      contentType: a.contentType,
+      sizeBytes: a.sizeBytes,
+      previewUrl: urls[a.storagePath],
+    }));
+  });
+
+  readonly previewedAttachmentUrl = computed(() => {
+    const item = this.previewedAttachment();
+    if (!item) return '';
+    return this.attachmentUrls()[item.attachment.storagePath] || '';
+  });
 
   readonly hasSendingMessages = computed(() =>
     this.pendingMessages().some((p) => p.state === 'sending'),
@@ -261,6 +290,8 @@ export class AdminSupportThreadComponent {
       this.isEditingSubject.set(false);
       this.pendingMessages.set([]);
       this.messageDocMeta.set({});
+      this.attachmentLoadErrors.set({});
+      this.previewedAttachment.set(null);
       this.errorMessage.set('');
       this.showHandoffPanel.set(false);
       this.showMemberContext.set(false);
@@ -329,10 +360,11 @@ export class AdminSupportThreadComponent {
 
   private async resolveAttachmentUrls(msgs: SupportMessage[]): Promise<void> {
     const current = this.attachmentUrls();
+    const errors = this.attachmentLoadErrors();
     const toFetch: SupportAttachment[] = [];
     for (const m of msgs) {
       for (const att of m.attachments || []) {
-        if (att.storagePath && !current[att.storagePath]) {
+        if (att.storagePath && !current[att.storagePath] && !errors[att.storagePath]) {
           toFetch.push(att);
         }
       }
@@ -340,6 +372,7 @@ export class AdminSupportThreadComponent {
     if (toFetch.length === 0) return;
 
     const updates: Record<string, string> = {};
+    const failed: Record<string, boolean> = {};
     await Promise.all(
       toFetch.map(async (att) => {
         try {
@@ -347,12 +380,15 @@ export class AdminSupportThreadComponent {
             att.storagePath,
           );
         } catch {
-          // Ignore individual download URL failures
+          failed[att.storagePath] = true;
         }
       }),
     );
     if (Object.keys(updates).length > 0) {
       this.attachmentUrls.update((prev) => ({ ...prev, ...updates }));
+    }
+    if (Object.keys(failed).length > 0) {
+      this.attachmentLoadErrors.update((prev) => ({ ...prev, ...failed }));
     }
   }
 
@@ -460,8 +496,17 @@ export class AdminSupportThreadComponent {
     this.errorMessage.set('');
     try {
       const uploaded: SupportAttachment[] = [];
+      const newUrls: Record<string, string> = {};
       for (const file of files) {
-        uploaded.push(await this.supportService.uploadAttachment(file, { threadId: t.docId }));
+        const att = await this.supportService.uploadAttachment(file, { threadId: t.docId });
+        uploaded.push(att);
+        const cached = this.supportService.getCachedAttachmentUrl(att.storagePath);
+        if (cached) {
+          newUrls[att.storagePath] = cached;
+        }
+      }
+      if (Object.keys(newUrls).length > 0) {
+        this.attachmentUrls.update((prev) => ({ ...prev, ...newUrls }));
       }
       this.pendingAttachments.update((prev) => [...prev, ...uploaded]);
     } catch (err: unknown) {
@@ -472,7 +517,62 @@ export class AdminSupportThreadComponent {
   }
 
   removePendingAttachment(id: string): void {
+    const removed = this.pendingAttachments().find((a) => a.id === id);
     this.pendingAttachments.update((prev) => prev.filter((a) => a.id !== id));
+    if (removed) {
+      if (this.previewedAttachment()?.attachment.id === removed.id) {
+        this.previewedAttachment.set(null);
+      }
+      void this.supportService.deleteStorageFile(removed.storagePath);
+    }
+  }
+
+  openAttachmentPreview(ev: SupportMessageAttachmentEvent): void {
+    this.previewedAttachment.set({ attachment: ev.attachment, messageId: ev.messageId });
+  }
+
+  openPendingAttachmentPreview(chip: ChatComposerAttachmentChip): void {
+    const att = this.pendingAttachments().find((a) => a.id === chip.id);
+    if (att) {
+      this.previewedAttachment.set({ attachment: att });
+    }
+  }
+
+  closeAttachmentPreview(): void {
+    this.previewedAttachment.set(null);
+  }
+
+  async onDeleteAttachment(ev: SupportMessageAttachmentEvent): Promise<void> {
+    const t = this.thread();
+    if (!t || !ev.messageId) return;
+    this.deletingAttachmentId.set(ev.attachment.id);
+    this.errorMessage.set('');
+    try {
+      await this.supportService.deleteAttachment({
+        threadId: t.docId,
+        messageId: ev.messageId,
+        attachmentId: ev.attachment.id,
+      });
+      if (this.previewedAttachment()?.attachment.id === ev.attachment.id) {
+        this.previewedAttachment.set(null);
+      }
+    } catch (err: unknown) {
+      this.errorMessage.set(
+        err instanceof Error ? err.message : 'Failed to remove attachment.',
+      );
+    } finally {
+      this.deletingAttachmentId.set(null);
+    }
+  }
+
+  onPreviewDeleteRequested(att: SupportAttachment): void {
+    const current = this.previewedAttachment();
+    if (!current) return;
+    if (current.messageId) {
+      void this.onDeleteAttachment({ messageId: current.messageId, attachment: att });
+    } else {
+      this.removePendingAttachment(att.id);
+    }
   }
 
   async submitComposer(): Promise<void> {

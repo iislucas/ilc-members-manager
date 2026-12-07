@@ -23,10 +23,22 @@ import {
   SupportMessage,
   SupportMessageAuthorRole,
 } from '../../../../functions/src/data-model/support';
+import {
+  formatAttachmentSize,
+  isImageAttachment,
+  isPdfAttachment,
+  PlainTextToken,
+  tokenizePlainTextWithLinks,
+} from '../support-message-utils';
 
 export interface SupportMessageEditSubmit {
   messageId: string;
   bodyText: string;
+}
+
+export interface SupportMessageAttachmentEvent {
+  messageId: string;
+  attachment: SupportAttachment;
 }
 
 @Component({
@@ -49,6 +61,9 @@ export class SupportMessageCardComponent implements AfterViewInit {
   readonly showChannel = input<boolean>(false);
   readonly requesterEmail = input<string>('');
   readonly attachmentUrls = input<Record<string, string>>({});
+  readonly attachmentLoadErrors = input<Record<string, boolean>>({});
+  readonly canDeleteAttachments = input<boolean>(false);
+  readonly deletingAttachmentId = input<string | null>(null);
   readonly isSavingEdit = input<boolean>(false);
   readonly viewThresholdMs = input<number>(10_000);
 
@@ -56,6 +71,8 @@ export class SupportMessageCardComponent implements AfterViewInit {
   readonly viewedForThreshold = output<string>();
   readonly retrySend = output<SupportMessage>();
   readonly discardFailed = output<SupportMessage>();
+  readonly previewAttachment = output<SupportMessageAttachmentEvent>();
+  readonly deleteAttachment = output<SupportMessageAttachmentEvent>();
 
   readonly SupportMessageAuthorRole = SupportMessageAuthorRole;
   readonly SupportChannel = SupportChannel;
@@ -75,6 +92,12 @@ export class SupportMessageCardComponent implements AfterViewInit {
   readonly showHistory = signal(false);
   readonly editDraft = signal('');
   readonly editSessionKey = signal(0);
+  readonly confirmingDeleteAttId = signal<string | null>(null);
+
+  readonly isEmailMessage = computed(() => this.message().channel === SupportChannel.Email);
+  readonly plainEmailTokens = computed<PlainTextToken[]>(() =>
+    this.isEmailMessage() ? tokenizePlainTextWithLinks(this.message().bodyText) : [],
+  );
 
   readonly hasEditHistory = computed(() => (this.message().editHistory?.length ?? 0) > 0);
   readonly canShowMenu = computed(
@@ -243,6 +266,31 @@ export class SupportMessageCardComponent implements AfterViewInit {
   }
 
   isImageAttachment(att: SupportAttachment): boolean {
-    return (att.contentType || '').startsWith('image/');
+    return isImageAttachment(att);
+  }
+
+  isPdfAttachment(att: SupportAttachment): boolean {
+    return isPdfAttachment(att);
+  }
+
+  formatSize(bytes?: number): string {
+    return formatAttachmentSize(bytes);
+  }
+
+  onPreviewAttachment(att: SupportAttachment): void {
+    this.previewAttachment.emit({ messageId: this.message().docId, attachment: att });
+  }
+
+  requestDeleteAttachment(att: SupportAttachment): void {
+    this.confirmingDeleteAttId.set(att.id);
+  }
+
+  cancelDeleteAttachment(): void {
+    this.confirmingDeleteAttId.set(null);
+  }
+
+  confirmDeleteAttachment(att: SupportAttachment): void {
+    this.confirmingDeleteAttId.set(null);
+    this.deleteAttachment.emit({ messageId: this.message().docId, attachment: att });
   }
 }

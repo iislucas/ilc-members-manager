@@ -33,8 +33,30 @@
   @if (attachments().length > 0) {
     <div class="active-tag-filter composer-attachments">
       @for (att of attachments(); track att.id) {
-        <span class="active-tag-chip">
-          {{ att.fileName }}
+        <span class="active-tag-chip composer-attachment-chip">
+          @if (att.previewUrl) {
+            <button
+              type="button"
+              class="attachment-chip-preview-btn"
+              [title]="'Preview ' + att.fileName"
+              (click)="previewAttachment.emit(att)"
+            >
+              @if (isImageChip(att)) {
+                <img class="composer-attachment-thumb" [src]="att.previewUrl" [alt]="att.fileName" />
+              } @else {
+                <app-icon name="book" width="14px" height="14px"></app-icon>
+              }
+              <span class="composer-attachment-name">{{ att.fileName }}</span>
+              @if (formatSize(att.sizeBytes); as sizeText) {
+                <span class="composer-attachment-size">{{ sizeText }}</span>
+              }
+            </button>
+          } @else {
+            <span class="composer-attachment-name">{{ att.fileName }}</span>
+            @if (formatSize(att.sizeBytes); as sizeText) {
+              <span class="composer-attachment-size">{{ sizeText }}</span>
+            }
+          }
           <button
             type="button"
             class="tag-clear-btn"

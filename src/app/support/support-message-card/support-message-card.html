@@ -161,7 +161,19 @@
     </div>
   } @else {
     <div class="message-body">
-      <app-markdown-viewer [markdown]="msg.bodyText"></app-markdown-viewer>
+      @if (isEmailMessage()) {
+        <div class="plain-email-body">
+          @for (tok of plainEmailTokens(); track $index) {
+            @if (tok.type === 'link') {
+              <a [href]="tok.href" target="_blank" rel="noopener noreferrer">{{ tok.label }}</a>
+            } @else {
+              {{ tok.value }}
+            }
+          }
+        </div>
+      } @else {
+        <app-markdown-viewer [markdown]="msg.bodyText"></app-markdown-viewer>
+      }
     </div>
   }
 
@@ -211,22 +223,113 @@
     <div class="attachments-grid">
       @for (att of msg.attachments; track att.id) {
         @let url = attachmentUrls()[att.storagePath];
-        @if (isImageAttachment(att) && url) {
-          <a class="attachment-image-link" [href]="url" target="_blank" rel="noopener noreferrer">
-            <img [src]="url" [alt]="att.fileName" loading="lazy" />
-            <span>{{ att.fileName }}</span>
-          </a>
-        } @else {
-          <a
-            class="button subtle-button"
-            [href]="url || '#'"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <app-icon name="download" width="16px" height="16px"></app-icon>
-            <span>{{ att.fileName }}</span>
-          </a>
-        }
+        @let hasError = attachmentLoadErrors()[att.storagePath];
+        @let sizeLabel = formatSize(att.sizeBytes);
+        @let isDeletingThis = deletingAttachmentId() === att.id;
+        <div class="attachment-card" [class.is-image]="isImageAttachment(att) && url">
+          @if (isImageAttachment(att) && url) {
+            <button
+              type="button"
+              class="attachment-preview-trigger attachment-image-btn"
+              [title]="'Preview ' + att.fileName"
+              (click)="onPreviewAttachment(att)"
+            >
+              <img [src]="url" [alt]="att.fileName" loading="lazy" />
+              <span class="attachment-caption">
+                <span class="attachment-name">{{ att.fileName }}</span>
+                @if (sizeLabel) {
+                  <span class="attachment-size">{{ sizeLabel }}</span>
+                }
+              </span>
+            </button>
+          } @else if (isPdfAttachment(att) && url) {
+            <div class="attachment-file-row">
+              <button
+                type="button"
+                class="attachment-preview-trigger attachment-pdf-btn"
+                [title]="'Preview PDF: ' + att.fileName"
+                (click)="onPreviewAttachment(att)"
+              >
+                <span class="pdf-badge">PDF</span>
+                <span class="attachment-name">{{ att.fileName }}</span>
+                @if (sizeLabel) {
+                  <span class="attachment-size">{{ sizeLabel }}</span>
+                }
+              </button>
+              <a
+                class="icon-only-button attachment-download-btn"
+                [href]="url"
+                [attr.download]="att.fileName"
+                target="_blank"
+                rel="noopener noreferrer"
+                title="Open or download PDF"
+                aria-label="Download PDF"
+              >
+                <app-icon name="download" width="16px" height="16px"></app-icon>
+              </a>
+            </div>
+          } @else if (url) {
+            <a
+              class="button subtle-button attachment-download-link"
+              [href]="url"
+              [attr.download]="att.fileName"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <app-icon name="download" width="16px" height="16px"></app-icon>
+              <span class="attachment-name">{{ att.fileName }}</span>
+              @if (sizeLabel) {
+                <span class="attachment-size">{{ sizeLabel }}</span>
+              }
+            </a>
+          } @else if (hasError) {
+            <span class="attachment-status-chip unavailable" [title]="att.fileName">
+              <app-icon name="warning" width="15px" height="15px"></app-icon>
+              <span class="attachment-name">{{ att.fileName }}</span>
+              <span class="attachment-size">Unavailable</span>
+            </span>
+          } @else {
+            <span class="attachment-status-chip loading" [title]="att.fileName">
+              <app-icon name="schedule" width="15px" height="15px"></app-icon>
+              <span class="attachment-name">{{ att.fileName }}</span>
+              <span class="attachment-size">{{ sizeLabel ? sizeLabel + ' · ' : '' }}Loading...</span>
+            </span>
+          }
+
+          @if (canDeleteAttachments() && deliveryState() !== 'sending' && deliveryState() !== 'failed') {
+            <div class="attachment-admin-bar">
+              @if (confirmingDeleteAttId() === att.id) {
+                <button
+                  type="button"
+                  class="inline-confirm-delete"
+                  [disabled]="isDeletingThis"
+                  (click)="confirmDeleteAttachment(att)"
+                >
+                  {{ isDeletingThis ? 'Removing...' : 'Remove' }}
+                </button>
+                <button
+                  type="button"
+                  class="inline-cancel-delete"
+                  [disabled]="isDeletingThis"
+                  (click)="cancelDeleteAttachment()"
+                >
+                  Cancel
+                </button>
+              } @else {
+                <button
+                  type="button"
+                  class="icon-only-button attachment-delete-trigger"
+                  [disabled]="isDeletingThis"
+                  title="Remove attachment"
+                  aria-label="Remove attachment"
+                  (click)="requestDeleteAttachment(att)"
+                >
+                  <app-icon name="delete" width="14px" height="14px"></app-icon>
+                </button>
+              }
+            </div>
+          }
+        </div>
       }
     </div>
   }

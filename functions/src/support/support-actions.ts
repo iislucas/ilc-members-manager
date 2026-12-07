@@ -47,6 +47,8 @@ import {
   ClaimSupportThreadResponse,
   CreateSupportThreadRequest,
   CreateSupportThreadResponse,
+  DeleteSupportAttachmentRequest,
+  DeleteSupportAttachmentResponse,
   EditSupportMessageRequest,
   EditSupportMessageResponse,
   HandoffSupportThreadRequest,
@@ -75,14 +77,17 @@ import {
   UpdateSupportThreadStatusResponse,
   UpdateSupportThreadSubjectRequest,
   UpdateSupportThreadSubjectResponse,
+  buildSupportReplyMessageId,
   formatSupportThreadRef,
   getAdminDisplaySubject,
   getMemberDisplaySubject,
   getRequesterSubject,
   makeSupportPreview,
+  mergeEmailReferences,
+  normalizeEmailMessageId,
 } from '../data-model/support';
 import { createMemberNotification } from '../notifications';
-import { markdownToHtml } from '../email-markdown';
+import { supportMarkdownToHtml, unescapeMarkdownForPlainText } from '../email-markdown';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const MAX_SUBJECT_LEN = 200;
@@ -367,10 +372,16 @@ async function dismissAdminNotificationsForOtherAdmins(
   );
 }
 
+export interface QueuedSupportReplyEmail {
+  mailQueueDocId: string;
+  messageIdHeader: string;
+}
+
 /**
  * Queues an outbound threaded email in `/mail` when an admin replies to a support thread.
  * Includes the replying admin's specific name, Reply-To web-helper-team@iliqchuan.com,
- * RFC 5322 threading headers, and loop-prevention headers.
+ * deterministic RFC 5322 Message-ID + threading headers, escaped Markdown HTML,
+ * attachments, and loop-prevention headers.
  */
 export async function queueSupportReplyEmail(
   db: admin.firestore.Firestore,
@@ -379,8 +390,9 @@ export async function queueSupportReplyEmail(
     messageId: string;
     adminName: string;
     bodyText: string;
+    attachments?: SupportAttachment[];
   },
-): Promise<string | undefined> {
+): Promise<QueuedSupportReplyEmail | undefined> {
   const fromAddress = environment.email?.from;
   if (!fromAddress || !params.thread.requesterEmail) {
     return undefined;
@@ -393,28 +405,47 @@ export async function queueSupportReplyEmail(
   const subjectPrefix = rawSubject.toLowerCase().startsWith('re:') ? rawSubject : `Re: ${rawSubject}`;
   const subject = subjectPrefix.includes(refTag) ? subjectPrefix : `${subjectPrefix} ${refTag}`;
 
+  const attachments = Array.isArray(params.attachments) ? params.attachments : [];
   const threadUrl = `${appBase}/support/${params.thread.docId}`;
-  const markdownBody = [
-    params.bodyText.trim(),
+  const bodyLines = [params.bodyText.trim()];
+  if (attachments.length > 0) {
+    bodyLines.push('', `**Attachments:** ${attachments.map((a) => a.fileName).join(', ')}`);
+  }
+  bodyLines.push(
     '',
     '---',
     `You can reply directly to this email or continue the conversation in the [Members Portal](${threadUrl}).`,
     '',
     `Reference: ${refTag}`,
-  ].join('\n');
+  );
+  const markdownBody = bodyLines.join('\n');
+  const plainTextBody = unescapeMarkdownForPlainText(markdownBody);
+  const htmlBody = supportMarkdownToHtml(markdownBody);
 
-  const htmlBody = markdownToHtml(markdownBody);
+  const messageIdHeader = buildSupportReplyMessageId(
+    params.thread.docId,
+    params.messageId,
+    fromAddress,
+  );
 
   const headers: Record<string, string> = {
+    'Message-ID': messageIdHeader,
     'X-ILC-Support-Thread-Id': params.thread.docId,
     'X-ILC-Support-Message-Id': params.messageId,
   };
-  if (params.thread.lastEmailMessageId) {
-    headers['In-Reply-To'] = params.thread.lastEmailMessageId;
-    const refs = Array.from(
-      new Set([...(params.thread.emailReferences || []), params.thread.lastEmailMessageId]),
-    );
-    headers['References'] = refs.join(' ');
+  const lastMsgId = normalizeEmailMessageId(params.thread.lastEmailMessageId);
+  if (lastMsgId) {
+    headers['In-Reply-To'] = lastMsgId;
+    const refs = mergeEmailReferences(params.thread.emailReferences, [lastMsgId]);
+    if (refs.length > 0) {
+      headers['References'] = refs.join(' ');
+    }
+  } else if (Array.isArray(params.thread.emailReferences) && params.thread.emailReferences.length > 0) {
+    const refs = mergeEmailReferences(params.thread.emailReferences, []);
+    if (refs.length > 0) {
+      headers['In-Reply-To'] = refs[refs.length - 1];
+      headers['References'] = refs.join(' ');
+    }
   }
 
   const mailRef = db.collection(FirestoreCollection.Mail).doc();
@@ -425,9 +456,19 @@ export async function queueSupportReplyEmail(
     replyTo: contactEmail,
     subject,
     headers,
+    ...(attachments.length > 0
+      ? {
+          attachments: attachments.map((a) => ({
+            fileName: a.fileName,
+            contentType: a.contentType,
+            storagePath: a.storagePath,
+            sizeBytes: a.sizeBytes,
+          })),
+        }
+      : {}),
     message: {
       subject,
-      text: markdownBody,
+      text: plainTextBody,
       html: htmlBody,
     },
     status: MailDeliveryState.Pending,
@@ -447,7 +488,10 @@ export async function queueSupportReplyEmail(
   };
 
   await mailRef.set(mailDoc);
-  return mailRef.id;
+  return {
+    mailQueueDocId: mailRef.id,
+    messageIdHeader,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -781,13 +825,23 @@ export async function replyToSupportThreadCore(
 
     // Queue outbound threaded email copy unless explicitly disabled
     let mailQueueDocId: string | undefined;
+    let externalMessageId: string | undefined;
     if (req.sendEmail !== false) {
-      mailQueueDocId = await queueSupportReplyEmail(db, {
+      const queued = await queueSupportReplyEmail(db, {
         thread,
         messageId: messageRef.id,
         adminName,
         bodyText,
+        attachments,
       });
+      if (queued) {
+        mailQueueDocId = queued.mailQueueDocId;
+        externalMessageId = queued.messageIdHeader;
+        threadUpdate['lastEmailMessageId'] = queued.messageIdHeader;
+        threadUpdate['emailReferences'] = mergeEmailReferences(thread.emailReferences, [
+          queued.messageIdHeader,
+        ]);
+      }
     }
 
     const messageData: Omit<SupportMessage, 'docId'> = {
@@ -801,6 +855,7 @@ export async function replyToSupportThreadCore(
       channel: SupportChannel.InApp,
       bodyText,
       attachments,
+      ...(externalMessageId ? { externalMessageId } : {}),
       ...(mailQueueDocId ? { mailQueueDocId } : {}),
       createdAt: nowIso,
       editHistory: [],
@@ -2056,5 +2111,122 @@ export const updateSupportThreadSubject = onCall<
     db,
     caller,
     request.data || ({} as UpdateSupportThreadSubjectRequest),
+  );
+});
+
+export type SupportStorageDeleter = (storagePath: string) => Promise<void>;
+
+/**
+ * Admin-only removal of an attachment from a support message, deleting the
+ * underlying Firebase Storage object (best-effort if already missing),
+ * updating `hasAttachments` on the parent thread, and recording an audit note.
+ */
+export async function deleteSupportAttachmentCore(
+  db: admin.firestore.Firestore,
+  adminCaller: SupportCallerContext,
+  req: DeleteSupportAttachmentRequest,
+  deleteStorageFile?: SupportStorageDeleter,
+): Promise<DeleteSupportAttachmentResponse> {
+  const threadId = (req.threadId || '').trim();
+  const messageId = (req.messageId || '').trim();
+  const attachmentId = (req.attachmentId || '').trim();
+  if (!threadId || !messageId || !attachmentId) {
+    throw new HttpsError('invalid-argument', 'threadId, messageId, and attachmentId are required.');
+  }
+
+  const threadRef = db.collection(FirestoreCollection.SupportThreads).doc(threadId);
+  const messageRef = threadRef.collection(FirestoreSubcollection.Messages).doc(messageId);
+
+  const [threadSnap, msgSnap] = await Promise.all([threadRef.get(), messageRef.get()]);
+  if (!threadSnap.exists) {
+    throw new HttpsError('not-found', 'Support thread not found.');
+  }
+  if (!msgSnap.exists) {
+    throw new HttpsError('not-found', 'Support message not found.');
+  }
+
+  const msg = msgSnap.data() as SupportMessage;
+  const existingAttachments = Array.isArray(msg.attachments) ? msg.attachments : [];
+  const removed = existingAttachments.find((a) => a.id === attachmentId);
+  if (!removed) {
+    throw new HttpsError('not-found', 'Attachment not found on this message.');
+  }
+
+  const remainingOnMessage = existingAttachments.filter((a) => a.id !== attachmentId);
+
+  // Check whether any message in this thread still has attachments after removal
+  const allMessagesSnap = await threadRef.collection(FirestoreSubcollection.Messages).get();
+  let hasAttachments = remainingOnMessage.length > 0;
+  if (!hasAttachments) {
+    for (const d of allMessagesSnap.docs) {
+      if (d.id === messageId) continue;
+      const dData = d.data() as Partial<SupportMessage>;
+      if (Array.isArray(dData.attachments) && dData.attachments.length > 0) {
+        hasAttachments = true;
+        break;
+      }
+    }
+  }
+
+  const adminEmail = normalizeEmail(adminCaller.email);
+  const adminName = adminCaller.displayName || adminEmail;
+  const nowIso = new Date().toISOString();
+  const noteRef = threadRef.collection(FirestoreSubcollection.InternalNotes).doc();
+  const note: Omit<SupportInternalNote, 'docId'> = {
+    threadId,
+    kind: SupportInternalNoteKind.StatusChange,
+    authorEmail: adminEmail,
+    authorName: adminName,
+    ...(adminCaller.memberDocId ? { authorMemberDocId: adminCaller.memberDocId } : {}),
+    bodyText: `${adminName} removed attachment "${removed.fileName}".`,
+    createdAt: nowIso,
+  };
+
+  const batch = db.batch();
+  batch.update(messageRef, {
+    attachments: remainingOnMessage,
+    serverUpdatedAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
+  batch.update(threadRef, {
+    hasAttachments,
+    internalNoteCount: admin.firestore.FieldValue.increment(1),
+    lastUpdated: admin.firestore.FieldValue.serverTimestamp(),
+  });
+  batch.set(noteRef, note);
+  await batch.commit();
+
+  // Best-effort Storage deletion (file may already be absent or referenced elsewhere)
+  if (removed.storagePath) {
+    const deleter: SupportStorageDeleter =
+      deleteStorageFile ||
+      (async (storagePath: string) => {
+        await admin.storage().bucket().file(storagePath).delete({ ignoreNotFound: true });
+      });
+    try {
+      await deleter(removed.storagePath);
+    } catch (err) {
+      logger.warn(`[Support] Failed to delete Storage object ${removed.storagePath}:`, err);
+    }
+  }
+
+  return {
+    success: true,
+    threadId,
+    messageId,
+    attachmentId,
+    hasAttachments,
+  };
+}
+
+export const deleteSupportAttachment = onCall<
+  DeleteSupportAttachmentRequest,
+  Promise<DeleteSupportAttachmentResponse>
+>({ cors: allowedOrigins }, async (request) => {
+  const db = admin.firestore();
+  const adminCaller = await buildAdminCaller(db, request);
+  return deleteSupportAttachmentCore(
+    db,
+    adminCaller,
+    request.data || ({} as DeleteSupportAttachmentRequest),
   );
 });

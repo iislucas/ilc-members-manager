@@ -96,6 +96,7 @@ export interface SupportThread {
 
   // Email threading metadata (used by outbound /mail + inbound Gmail API sync)
   emailThreadId?: string;
+  emailThreadIds?: string[];
   lastEmailMessageId?: string;
   emailReferences?: string[];
   emailCc?: string[];
@@ -362,6 +363,20 @@ export interface SyncInboundSupportEmailsResponse {
   message?: string;
 }
 
+export interface DeleteSupportAttachmentRequest {
+  threadId: string;
+  messageId: string;
+  attachmentId: string;
+}
+
+export interface DeleteSupportAttachmentResponse {
+  success: boolean;
+  threadId: string;
+  messageId: string;
+  attachmentId: string;
+  hasAttachments: boolean;
+}
+
 // ---------------------------------------------------------------------------
 // Pure Helpers & Parsers
 // ---------------------------------------------------------------------------
@@ -504,6 +519,68 @@ export function extractSupportThreadRef(text: string): string | null {
 }
 
 /**
+ * Normalizes an RFC 5322 Message-ID so angle brackets and surrounding whitespace
+ * are consistent across outbound headers and inbound matching.
+ */
+export function normalizeEmailMessageId(raw?: string): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return '';
+  const inner = trimmed.replace(/^<+/, '').replace(/>+$/, '').replace(/\s+/g, '');
+  if (!inner) return '';
+  return `<${inner}>`;
+}
+
+/**
+ * Builds a deterministic RFC 5322 Message-ID for outbound portal support replies
+ * encoding `threadId` and `messageId`, allowing O(1) exact thread matching when
+ * email clients quote it in `In-Reply-To` or `References`.
+ */
+export function buildSupportReplyMessageId(
+  threadId: string,
+  messageId: string,
+  fromAddress: string,
+): string {
+  const domain = (fromAddress || '').split('@')[1]?.trim().toLowerCase() || 'iliqchuan.com';
+  return `<support.${threadId}.${messageId}@${domain}>`;
+}
+
+/**
+ * Extracts the support `threadId` from any Message-ID matching the deterministic
+ * `<support.<threadId>.<messageId>@<domain>>` format.
+ */
+export function extractSupportThreadIdFromMessageIds(messageIds: string[]): string | null {
+  for (const raw of messageIds || []) {
+    const normalized = normalizeEmailMessageId(raw);
+    const match = normalized.match(
+      /^<support\.([A-Za-z0-9_-]{3,64})\.([A-Za-z0-9_-]{1,64})@[^@\s>]+>$/i,
+    );
+    if (match) return match[1];
+  }
+  return null;
+}
+
+/**
+ * Merges and deduplicates RFC 5322 Message-IDs while preserving the root (first)
+ * Message-ID and the most recent entries up to `maxLen`.
+ */
+export function mergeEmailReferences(
+  existing: string[] | undefined,
+  added: string[],
+  maxLen = 50,
+): string[] {
+  const seen = new Set<string>();
+  const ordered: string[] = [];
+  for (const raw of [...(existing || []), ...added]) {
+    const normalized = normalizeEmailMessageId(raw);
+    if (!normalized || seen.has(normalized)) continue;
+    seen.add(normalized);
+    ordered.push(normalized);
+  }
+  if (ordered.length <= maxLen) return ordered;
+  return [ordered[0], ...ordered.slice(-(maxLen - 1))];
+}
+
+/**
  * Builds a clean single-line preview snippet for inbox list cards.
  */
 export function makeSupportPreview(text: string, maxLen = 160): string {
@@ -515,9 +592,19 @@ export function makeSupportPreview(text: string, maxLen = 160): string {
   return `${cleaned.slice(0, maxLen - 1).trimEnd()}…`;
 }
 
+function isQuoteReplyHeaderLine(line: string): boolean {
+  return (
+    /^On .+ wrote:\s*$/i.test(line) ||
+    /^Am .+ schrieb .+:\s*$/i.test(line) ||
+    /^Le .+ a écrit\s*:\s*$/i.test(line) ||
+    /^-{2,}\s*(Original Message|Forwarded message)\s*-{2,}$/i.test(line)
+  );
+}
+
 /**
  * Strips common quoted email reply tails (`On ... wrote:`, `-----Original Message-----`,
  * Google Groups footers, and trailing `>` quoted blocks) so chat bubbles stay readable.
+ * Also handles 2-line wrapped Gmail/client quote headers (e.g. `On Mon, ... <\nemail> wrote:`).
  * Falls back to the trimmed original text if stripping would leave an empty string.
  */
 export function stripQuotedEmailReply(rawText: string): string {
@@ -544,14 +631,15 @@ export function stripQuotedEmailReply(rawText: string): string {
       break;
     }
 
-    // Standard English / German / French reply quote headers
+    const nextTrimmed = (lines[i + 1] || '').trim();
+    const joinedTwoLines = nextTrimmed ? `${trimmed} ${nextTrimmed}` : '';
+
+    // Standard single-line or 2-line wrapped English / German / French reply quote headers
     if (
-      /^On .+ wrote:\s*$/i.test(trimmed) ||
-      /^Am .+ schrieb .+:\s*$/i.test(trimmed) ||
-      /^Le .+ a écrit\s*:\s*$/i.test(trimmed) ||
-      /^-{2,}\s*(Original Message|Forwarded message)\s*-{2,}$/i.test(trimmed) ||
-      /^From:\s+.+@.+$/i.test(trimmed) && i > 0 && /^Sent:\s+/i.test((lines[i + 1] || '').trim()) ||
-      /^Von:\s+.+@.+$/i.test(trimmed) && i > 0 && /^Gesendet:\s+/i.test((lines[i + 1] || '').trim())
+      isQuoteReplyHeaderLine(trimmed) ||
+      (/^(On|Am|Le)\s+/i.test(trimmed) && joinedTwoLines && isQuoteReplyHeaderLine(joinedTwoLines)) ||
+      (/^From:\s+.+@.+$/i.test(trimmed) && i > 0 && /^Sent:\s+/i.test(nextTrimmed)) ||
+      (/^Von:\s+.+@.+$/i.test(trimmed) && i > 0 && /^Gesendet:\s+/i.test(nextTrimmed))
     ) {
       break;
     }

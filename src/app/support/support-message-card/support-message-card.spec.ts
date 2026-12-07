@@ -208,4 +208,106 @@ describe('SupportMessageCardComponent', () => {
     vi.advanceTimersByTime(15_000);
     expect(viewedSpy).toHaveBeenCalledTimes(1);
   });
+
+  it('renders inbound email messages as escaped plain text with safe auto-linked URLs', () => {
+    const emailMsg = makeMessage({
+      channel: SupportChannel.Email,
+      bodyText:
+        'Hi <galina@gmail.com>, check snake_case_var & <script>alert(1)</script> at https://app.iliqchuan.com/my-videos.',
+    });
+    fixture.componentRef.setInput('message', emailMsg);
+    fixture.componentRef.setInput('alignment', 'from-them');
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    const plainBody = el.querySelector('.plain-email-body') as HTMLElement;
+    expect(plainBody).toBeTruthy();
+    expect(el.querySelector('app-markdown-viewer')).toBeNull();
+    expect(plainBody.querySelector('script')).toBeNull();
+    expect(plainBody.textContent).toContain('<galina@gmail.com>');
+    expect(plainBody.textContent).toContain('snake_case_var');
+    expect(plainBody.textContent).toContain('<script>alert(1)</script>');
+
+    const link = plainBody.querySelector('a') as HTMLAnchorElement;
+    expect(link).toBeTruthy();
+    expect(link.getAttribute('href')).toBe('https://app.iliqchuan.com/my-videos');
+  });
+
+  it('renders preview buttons for image/PDF attachments, loading/unavailable states without href="#", and admin delete confirmation', () => {
+    const imgAtt = {
+      id: 'att_img',
+      fileName: 'receipt.png',
+      contentType: 'image/png',
+      sizeBytes: 24576,
+      storagePath: 'support/thr_1/attachments/att_img_receipt.png',
+    };
+    const pdfAtt = {
+      id: 'att_pdf',
+      fileName: 'invoice.pdf',
+      contentType: 'application/pdf',
+      sizeBytes: 1572864,
+      storagePath: 'support/thr_1/attachments/att_pdf_invoice.pdf',
+    };
+    const loadingAtt = {
+      id: 'att_loading',
+      fileName: 'loading.png',
+      contentType: 'image/png',
+      sizeBytes: 1024,
+      storagePath: 'support/thr_1/attachments/att_loading.png',
+    };
+    const brokenAtt = {
+      id: 'att_broken',
+      fileName: 'missing.pdf',
+      contentType: 'application/pdf',
+      sizeBytes: 512,
+      storagePath: 'support/thr_1/attachments/att_broken.pdf',
+    };
+
+    const msg = makeMessage({
+      docId: 'msg_att',
+      attachments: [imgAtt, pdfAtt, loadingAtt, brokenAtt],
+    });
+    fixture.componentRef.setInput('message', msg);
+    fixture.componentRef.setInput('alignment', 'from-them');
+    fixture.componentRef.setInput('canDeleteAttachments', true);
+    fixture.componentRef.setInput('attachmentUrls', {
+      [imgAtt.storagePath]: 'https://firebasestorage.googleapis.com/v0/b/x/o/receipt.png',
+      [pdfAtt.storagePath]: 'https://firebasestorage.googleapis.com/v0/b/x/o/invoice.pdf',
+    });
+    fixture.componentRef.setInput('attachmentLoadErrors', {
+      [brokenAtt.storagePath]: true,
+    });
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    // Never renders broken href="#"
+    expect(el.querySelector('a[href="#"]')).toBeNull();
+
+    // Status chips for loading and unavailable
+    expect(el.querySelector('.attachment-status-chip.loading')?.textContent).toContain('Loading...');
+    expect(el.querySelector('.attachment-status-chip.unavailable')?.textContent).toContain('Unavailable');
+
+    // Formatted sizes appear on cards
+    expect(el.textContent).toContain('24 KB');
+    expect(el.textContent).toContain('1.5 MB');
+
+    // Clicking image & PDF triggers emits previewAttachment
+    const previewSpy = vi.fn();
+    component.previewAttachment.subscribe(previewSpy);
+    (el.querySelector('.attachment-image-btn') as HTMLButtonElement).click();
+    (el.querySelector('.attachment-pdf-btn') as HTMLButtonElement).click();
+    expect(previewSpy).toHaveBeenNthCalledWith(1, { messageId: 'msg_att', attachment: imgAtt });
+    expect(previewSpy).toHaveBeenNthCalledWith(2, { messageId: 'msg_att', attachment: pdfAtt });
+
+    // Admin inline delete confirmation emits deleteAttachment
+    const deleteSpy = vi.fn();
+    component.deleteAttachment.subscribe(deleteSpy);
+    const deleteTrigger = el.querySelector('.attachment-delete-trigger') as HTMLButtonElement;
+    deleteTrigger.click();
+    fixture.detectChanges();
+    const confirmBtn = el.querySelector('.inline-confirm-delete') as HTMLButtonElement;
+    expect(confirmBtn).toBeTruthy();
+    confirmBtn.click();
+    expect(deleteSpy).toHaveBeenCalledWith({ messageId: 'msg_att', attachment: imgAtt });
+  });
 });

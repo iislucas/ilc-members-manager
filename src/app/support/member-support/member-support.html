@@ -241,11 +241,13 @@
               [canEdit]="item.message.authorRole !== SupportMessageAuthorRole.Admin"
               [showChannel]="false"
               [attachmentUrls]="attachmentUrls()"
+              [attachmentLoadErrors]="attachmentLoadErrors()"
               [isSavingEdit]="savingEditMessageId() === item.message.docId"
               (saveEdit)="onSaveMessageEdit($event)"
               (viewedForThreshold)="onMessageViewed($event)"
               (retrySend)="retryPendingMessage($event)"
               (discardFailed)="discardPendingMessage($event)"
+              (previewAttachment)="openAttachmentPreview($event)"
             ></app-support-message-card>
           }
         }
@@ -262,10 +264,11 @@
         [isUploading]="isUploading()"
         attachmentAccept="image/png,image/jpeg,image/webp,image/gif,application/pdf"
         attachmentTitle="Attach screenshot or PDF"
-        [attachments]="replyAttachments()"
+        [attachments]="replyAttachmentChips()"
         (draftChange)="replyText.set($event)"
         (filesSelected)="onReplyFilesSelected($event)"
         (removeAttachment)="removeReplyAttachment($event)"
+        (previewAttachment)="openPendingReplyAttachmentPreview($event)"
         (sendSubmit)="submitReply()"
       >
         @if (t.status === SupportThreadStatus.Completed) {
@@ -363,7 +366,21 @@
           <div class="active-tag-filter">
             @for (att of newAttachments(); track att.id) {
               <span class="active-tag-chip">
-                {{ att.fileName }}
+                @if (attachmentUrls()[att.storagePath]) {
+                  <button
+                    type="button"
+                    class="inline-link-button"
+                    [title]="'Preview ' + att.fileName"
+                    (click)="openNewAttachmentPreview(att)"
+                  >
+                    {{ att.fileName }}
+                    @if (formatSize(att.sizeBytes); as sizeText) {
+                      ({{ sizeText }})
+                    }
+                  </button>
+                } @else {
+                  {{ att.fileName }}
+                }
                 <button
                   type="button"
                   class="tag-clear-btn"
@@ -463,4 +480,11 @@
       }
     }
   }
+
+  <app-support-attachment-preview
+    [attachment]="previewedAttachment()"
+    [url]="previewedAttachmentUrl()"
+    [canDelete]="false"
+    (closed)="closeAttachmentPreview()"
+  ></app-support-attachment-preview>
 </div>

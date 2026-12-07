@@ -231,6 +231,7 @@ lazyAll(() => require('./support/support-actions') as typeof import('./support/s
   'addSupportInternalNote',
   'linkSupportThreadMember',
   'markSupportThreadRead',
+  'deleteSupportAttachment',
 ]);
 
 lazyAll(

@@ -18,7 +18,7 @@ import {
   where,
 } from 'firebase/firestore';
 import { getFunctions, httpsCallable } from 'firebase/functions';
-import { getDownloadURL, getStorage, ref, uploadBytes } from 'firebase/storage';
+import { deleteObject, getDownloadURL, getStorage, ref, uploadBytes } from 'firebase/storage';
 import { FirebaseStateService } from '../firebase-state.service';
 import { DataManagerService } from '../data-manager.service';
 import {
@@ -33,6 +33,8 @@ import {
   ClaimSupportThreadResponse,
   CreateSupportThreadRequest,
   CreateSupportThreadResponse,
+  DeleteSupportAttachmentRequest,
+  DeleteSupportAttachmentResponse,
   EditSupportMessageRequest,
   EditSupportMessageResponse,
   HandoffSupportThreadRequest,
@@ -534,6 +536,16 @@ export class SupportService {
     return (await fn()).data;
   }
 
+  async deleteAttachment(
+    req: DeleteSupportAttachmentRequest,
+  ): Promise<DeleteSupportAttachmentResponse> {
+    const fn = httpsCallable<DeleteSupportAttachmentRequest, DeleteSupportAttachmentResponse>(
+      this.requireFunctions(),
+      'deleteSupportAttachment',
+    );
+    return (await fn(req)).data;
+  }
+
   // ---------------------------------------------------------------------------
   // Firebase Storage Attachment Helpers
   // ---------------------------------------------------------------------------
@@ -558,6 +570,14 @@ export class SupportService {
     const storageRef = ref(this.requireStorage(), storagePath);
     await uploadBytes(storageRef, file, { contentType: file.type });
 
+    // Pre-cache download URL immediately so composer chips & optimistic messages preview without flicker
+    try {
+      const url = await getDownloadURL(storageRef);
+      this.urlCache.set(storagePath, url);
+    } catch {
+      // Non-fatal: callers can still resolve later via getAttachmentDownloadUrl
+    }
+
     return {
       id,
       fileName: file.name,
@@ -565,6 +585,25 @@ export class SupportService {
       sizeBytes: file.size,
       storagePath,
     };
+  }
+
+  /**
+   * Best-effort cleanup of an unsent/pending attachment in Firebase Storage.
+   * Evicts any cached download URL and ignores missing/unauthorized objects.
+   */
+  async deleteStorageFile(storagePath: string): Promise<void> {
+    if (!storagePath) return;
+    this.urlCache.delete(storagePath);
+    if (!this.storage) return;
+    try {
+      await deleteObject(ref(this.storage, storagePath));
+    } catch {
+      // Best-effort cleanup; ignore already-deleted or restricted objects
+    }
+  }
+
+  getCachedAttachmentUrl(storagePath: string): string | undefined {
+    return this.urlCache.get(storagePath);
   }
 
   async getAttachmentDownloadUrl(storagePath: string): Promise<string> {

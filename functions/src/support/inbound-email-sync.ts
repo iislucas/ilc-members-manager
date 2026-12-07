@@ -40,11 +40,14 @@ import {
   SupportThread,
   SupportThreadStatus,
   SyncInboundSupportEmailsResponse,
+  extractSupportThreadIdFromMessageIds,
   extractSupportThreadRef,
   getAdminDisplaySubject,
   getMemberDisplaySubject,
   isAutoReplyOrBounce,
   makeSupportPreview,
+  mergeEmailReferences,
+  normalizeEmailMessageId,
   stripQuotedEmailReply,
 } from '../data-model/support';
 import {
@@ -62,6 +65,23 @@ const SYNC_STATE_DOC = 'system/support-email-sync';
 const SYNCED_LABEL_NAME = 'PortalSynced';
 const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 const ALLOWED_ATTACHMENT_MIME = /^(image\/(jpeg|png|webp|gif)|application\/pdf)$/i;
+
+const EXT_TO_MIME: Record<string, string> = {
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.pdf': 'application/pdf',
+};
+
+const MIME_TO_EXT: Record<string, string> = {
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+  'application/pdf': 'pdf',
+};
 
 export interface ParsedEmailAttachment {
   fileName: string;
@@ -171,16 +191,73 @@ export function resolveInboundSender(
 }
 
 /**
- * Extracts all `<...>` Message-ID tokens from References / In-Reply-To headers.
+ * Extracts and normalizes all `<...>` Message-ID tokens from References / In-Reply-To headers.
  */
 export function parseMessageIdList(headerValue: string): string[] {
   if (!headerValue) return [];
   const matches = headerValue.match(/<[^<>\s]+>/g);
   if (matches && matches.length > 0) {
-    return Array.from(new Set(matches));
+    return Array.from(new Set(matches.map((m) => normalizeEmailMessageId(m)).filter(Boolean)));
   }
-  const trimmed = headerValue.trim();
-  return trimmed ? [trimmed] : [];
+  const single = normalizeEmailMessageId(headerValue);
+  return single ? [single] : [];
+}
+
+/**
+ * Decodes common named and numeric HTML entities into plain UTF-8 characters.
+ */
+export function decodeHtmlEntities(text: string): string {
+  if (!text) return '';
+  return text
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&#x([0-9a-f]+);/gi, (_m, hex: string) => {
+      const code = parseInt(hex, 16);
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
+    })
+    .replace(/&#(\d+);/g, (_m, dec: string) => {
+      const code = parseInt(dec, 10);
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
+    })
+    .replace(/&amp;/gi, '&');
+}
+
+/**
+ * Converts HTML-only inbound email bodies into readable plain text, stripping
+ * `<head>`, `<style>`, and `<script>` blocks and decoding HTML entities.
+ */
+export function htmlToPlainText(html: string): string {
+  if (!html) return '';
+  const stripped = html
+    .replace(/<(head|style|script)[^>]*>[\s\S]*?<\/\1>/gi, '')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|li|tr|h[1-6]|blockquote)>/gi, '\n')
+    .replace(/<[^>]+>/g, '');
+  return decodeHtmlEntities(stripped)
+    .replace(/\r\n/g, '\n')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+/**
+ * Normalizes email attachment MIME types (mapping `image/jpg` -> `image/jpeg` and
+ * inferring image/PDF types from filename extensions when sent as `application/octet-stream`).
+ */
+export function resolveAttachmentContentType(rawMime: string, fileName: string): string {
+  const cleaned = (rawMime || '').split(';')[0].trim().toLowerCase();
+  if (cleaned === 'image/jpg') return 'image/jpeg';
+  if (ALLOWED_ATTACHMENT_MIME.test(cleaned)) return cleaned;
+  if (!cleaned || cleaned === 'application/octet-stream' || cleaned === 'binary/octet-stream') {
+    const extMatch = (fileName || '').trim().toLowerCase().match(/\.[a-z0-9]+$/);
+    if (extMatch && EXT_TO_MIME[extMatch[0]]) {
+      return EXT_TO_MIME[extMatch[0]];
+    }
+  }
+  return cleaned;
 }
 
 /**
@@ -250,44 +327,78 @@ export async function ingestInboundEmailMessage(
     return { action: 'skipped', reason: 'auto_reply_or_bounce' };
   }
 
-  const normalizedMsgId = (parsed.messageIdHeader || parsed.gmailMessageId || '').trim();
+  const normalizedMsgId = normalizeEmailMessageId(parsed.messageIdHeader || parsed.gmailMessageId);
   const inReplyToIds = parseMessageIdList(parsed.inReplyToHeader);
-  const referenceIds = Array.from(
-    new Set([...parseMessageIdList(parsed.referencesHeader), ...inReplyToIds]),
+  const referencesHeaderIds = parseMessageIdList(parsed.referencesHeader);
+  // Check In-Reply-To first, then References newest-to-oldest
+  const orderedLookupRefIds = Array.from(
+    new Set([...inReplyToIds, ...[...referencesHeaderIds].reverse()]),
   );
+  // Store in chronological RFC 5322 order (References oldest->newest, then In-Reply-To)
+  const referenceIds = Array.from(new Set([...referencesHeaderIds, ...inReplyToIds]));
 
-  // 2. Match existing support thread via 3-tier lookup:
-  //    (a) Gmail threadId, (b) In-Reply-To/References, (c) [Ref: #<threadId>] token
+  // 2. Match existing support thread in strict precedence order:
+  //    (a) Deterministic portal outbound Message-ID (<support.<threadId>.<msgId>@...>)
+  //    (b) Gmail threadId (emailThreadIds array or legacy emailThreadId)
+  //    (c) All RFC 5322 In-Reply-To / References IDs against emailReferences
+  //    (d) [Ref: #<threadId>] token in subject, bodyText, or HTML body
   let existingThread: SupportThread | null = null;
 
-  if (parsed.gmailThreadId) {
-    const snap = await db
+  const deterministicThreadId = extractSupportThreadIdFromMessageIds(orderedLookupRefIds);
+  if (deterministicThreadId) {
+    const directSnap = await db
       .collection(FirestoreCollection.SupportThreads)
-      .where('emailThreadId', '==', parsed.gmailThreadId)
-      .limit(1)
+      .doc(deterministicThreadId)
       .get();
-    if (!snap.empty) {
-      existingThread = { ...(snap.docs[0].data() as SupportThread), docId: snap.docs[0].id };
+    if (directSnap.exists) {
+      existingThread = { ...(directSnap.data() as SupportThread), docId: directSnap.id };
     }
   }
 
-  if (!existingThread && referenceIds.length > 0) {
-    for (const refId of referenceIds.slice(-5).reverse()) {
+  if (!existingThread && parsed.gmailThreadId) {
+    const arrSnap = await db
+      .collection(FirestoreCollection.SupportThreads)
+      .where('emailThreadIds', 'array-contains', parsed.gmailThreadId)
+      .limit(1)
+      .get();
+    if (!arrSnap.empty) {
+      existingThread = { ...(arrSnap.docs[0].data() as SupportThread), docId: arrSnap.docs[0].id };
+    } else {
+      const legacySnap = await db
+        .collection(FirestoreCollection.SupportThreads)
+        .where('emailThreadId', '==', parsed.gmailThreadId)
+        .limit(1)
+        .get();
+      if (!legacySnap.empty) {
+        existingThread = {
+          ...(legacySnap.docs[0].data() as SupportThread),
+          docId: legacySnap.docs[0].id,
+        };
+      }
+    }
+  }
+
+  if (!existingThread && orderedLookupRefIds.length > 0) {
+    // Query all reference IDs in chunks of 10 (Firestore array-contains-any limit is 30;
+    // 10 keeps lookups fast and prioritizes In-Reply-To & newest References first).
+    for (let i = 0; i < orderedLookupRefIds.length && !existingThread; i += 10) {
+      const chunk = orderedLookupRefIds.slice(i, i + 10);
       const snap = await db
         .collection(FirestoreCollection.SupportThreads)
-        .where('emailReferences', 'array-contains', refId)
+        .where('emailReferences', 'array-contains-any', chunk)
         .limit(1)
         .get();
       if (!snap.empty) {
         existingThread = { ...(snap.docs[0].data() as SupportThread), docId: snap.docs[0].id };
-        break;
       }
     }
   }
 
   if (!existingThread) {
     const refThreadId =
-      extractSupportThreadRef(parsed.subject) || extractSupportThreadRef(parsed.bodyText);
+      extractSupportThreadRef(parsed.subject) ||
+      extractSupportThreadRef(parsed.bodyText) ||
+      (parsed.bodyHtml ? extractSupportThreadRef(htmlToPlainText(parsed.bodyHtml)) : null);
     if (refThreadId) {
       const refSnap = await db
         .collection(FirestoreCollection.SupportThreads)
@@ -327,36 +438,35 @@ export async function ingestInboundEmailMessage(
   for (let i = 0; i < (parsed.attachments || []).length && storedAttachments.length < 10; i++) {
     const att = parsed.attachments[i];
     if (!att.data || att.data.length === 0 || att.data.length > MAX_ATTACHMENT_BYTES) continue;
-    if (!ALLOWED_ATTACHMENT_MIME.test(att.contentType || '')) continue;
-    const safeName = (att.fileName || `attachment_${i + 1}`)
+    const resolvedMime = resolveAttachmentContentType(att.contentType || '', att.fileName || '');
+    if (!ALLOWED_ATTACHMENT_MIME.test(resolvedMime)) continue;
+    const safeName = (att.fileName || `attachment_${i + 1}.${MIME_TO_EXT[resolvedMime] || 'bin'}`)
       .replace(/[^A-Za-z0-9._-]+/g, '_')
       .slice(0, 120);
     const attId = `${messageRef.id}_${i + 1}`;
     const storagePath = `support/${threadRef.id}/attachments/${attId}_${safeName}`;
-    await writeAttachment(storagePath, att.data, att.contentType);
+    await writeAttachment(storagePath, att.data, resolvedMime);
     storedAttachments.push({
       id: attId,
       fileName: att.fileName || safeName,
-      contentType: att.contentType,
+      contentType: resolvedMime,
       sizeBytes: att.data.length,
       storagePath,
     });
   }
 
-  const cleanText = stripQuotedEmailReply(parsed.bodyText) || '(No message body)';
+  const rawBodyText = parsed.bodyText || (parsed.bodyHtml ? htmlToPlainText(parsed.bodyHtml) : '');
+  const cleanText = stripQuotedEmailReply(rawBodyText) || '(No message body)';
   const sanitizedHtml = sanitizeInboundHtml(parsed.bodyHtml);
   const nowIso = parsed.receivedAtIso || new Date().toISOString();
   const resolvedMember = await resolveMemberByEmailOptional(db, sender.email);
   const senderIsAdmin = await isActiveAdminEmail(db, sender.email);
   const authorName =
     resolvedMember?.name || sender.name || sender.email.split('@')[0] || sender.email;
-  const allRefs = Array.from(
-    new Set([
-      ...(existingThread?.emailReferences || []),
-      ...referenceIds,
-      ...(normalizedMsgId ? [normalizedMsgId] : []),
-    ]),
-  ).slice(-25);
+  const allRefs = mergeEmailReferences(existingThread?.emailReferences, [
+    ...referenceIds,
+    ...(normalizedMsgId ? [normalizedMsgId] : []),
+  ]);
 
   const authorRole = senderIsAdmin
     ? SupportMessageAuthorRole.Admin
@@ -400,7 +510,9 @@ export async function ingestInboundEmailMessage(
       hasAttachments: storedAttachments.length > 0,
       unreadByAdmin: true,
       unreadByMember: false,
-      ...(parsed.gmailThreadId ? { emailThreadId: parsed.gmailThreadId } : {}),
+      ...(parsed.gmailThreadId
+        ? { emailThreadId: parsed.gmailThreadId, emailThreadIds: [parsed.gmailThreadId] }
+        : {}),
       ...(normalizedMsgId ? { lastEmailMessageId: normalizedMsgId } : {}),
       emailReferences: allRefs,
       createdAt: nowIso,
@@ -451,6 +563,16 @@ export async function ingestInboundEmailMessage(
       ? SupportThreadStatus.Assigned
       : SupportThreadStatus.Open;
 
+  const mergedGmailThreadIds = Array.from(
+    new Set(
+      [
+        ...(existingThread.emailThreadIds || []),
+        existingThread.emailThreadId || '',
+        parsed.gmailThreadId || '',
+      ].filter(Boolean),
+    ),
+  );
+
   const threadUpdate: Record<string, unknown> = {
     status: nextStatus,
     lastMessagePreview: makeSupportPreview(cleanText),
@@ -464,6 +586,9 @@ export async function ingestInboundEmailMessage(
   };
   if (parsed.gmailThreadId && !existingThread.emailThreadId) {
     threadUpdate['emailThreadId'] = parsed.gmailThreadId;
+  }
+  if (mergedGmailThreadIds.length > 0) {
+    threadUpdate['emailThreadIds'] = mergedGmailThreadIds;
   }
   if (normalizedMsgId) {
     threadUpdate['lastEmailMessageId'] = normalizedMsgId;
@@ -699,26 +824,61 @@ async function fetchAndParseGmailMessage(
   let bodyHtml = '';
   const attachments: ParsedEmailAttachment[] = [];
 
+  const getPartHeader = (part: GmailPayloadPart, name: string): string => {
+    const lower = name.toLowerCase();
+    return (part.headers || []).find((h) => h.name.toLowerCase() === lower)?.value || '';
+  };
+
+  const synthesizeAttachmentName = (part: GmailPayloadPart, resolvedMime: string): string => {
+    if (part.filename && part.filename.trim()) return part.filename.trim();
+    const contentId = getPartHeader(part, 'content-id')
+      .replace(/^<+|>+$/g, '')
+      .split('@')[0]
+      .replace(/[^A-Za-z0-9._-]+/g, '_');
+    const ext = MIME_TO_EXT[resolvedMime] || 'bin';
+    if (contentId) {
+      return contentId.toLowerCase().endsWith(`.${ext}`) ? contentId : `${contentId}.${ext}`;
+    }
+    return `inline_attachment_${attachments.length + 1}.${ext}`;
+  };
+
   const walk = async (part?: GmailPayloadPart): Promise<void> => {
     if (!part) return;
-    const mt = (part.mimeType || '').toLowerCase();
-    if (part.filename && part.body?.attachmentId) {
-      const size = part.body.size || 0;
-      if (size > 0 && size <= MAX_ATTACHMENT_BYTES && ALLOWED_ATTACHMENT_MIME.test(mt)) {
-        const attRes = await axios.get(
-          `https://gmail.googleapis.com/gmail/v1/users/me/messages/${gmailMessageId}/attachments/${part.body.attachmentId}`,
-          { headers },
-        );
-        attachments.push({
-          fileName: part.filename,
-          contentType: mt,
-          sizeBytes: size,
-          data: decodeBase64Url(attRes.data?.data),
-        });
+    const rawMime = (part.mimeType || '').toLowerCase();
+    const resolvedMime = resolveAttachmentContentType(rawMime, part.filename || '');
+
+    if (ALLOWED_ATTACHMENT_MIME.test(resolvedMime) && (part.body?.attachmentId || part.body?.data)) {
+      const declaredSize = part.body.size || 0;
+      if (part.body.attachmentId) {
+        if (declaredSize === 0 || declaredSize <= MAX_ATTACHMENT_BYTES) {
+          const attRes = await axios.get(
+            `https://gmail.googleapis.com/gmail/v1/users/me/messages/${gmailMessageId}/attachments/${part.body.attachmentId}`,
+            { headers },
+          );
+          const data = decodeBase64Url(attRes.data?.data);
+          if (data.length > 0 && data.length <= MAX_ATTACHMENT_BYTES) {
+            attachments.push({
+              fileName: synthesizeAttachmentName(part, resolvedMime),
+              contentType: resolvedMime,
+              sizeBytes: data.length,
+              data,
+            });
+          }
+        }
+      } else if (part.body.data) {
+        const data = decodeBase64Url(part.body.data);
+        if (data.length > 0 && data.length <= MAX_ATTACHMENT_BYTES) {
+          attachments.push({
+            fileName: synthesizeAttachmentName(part, resolvedMime),
+            contentType: resolvedMime,
+            sizeBytes: data.length,
+            data,
+          });
+        }
       }
-    } else if (mt === 'text/plain' && part.body?.data && !bodyText) {
+    } else if (rawMime === 'text/plain' && part.body?.data && !bodyText) {
       bodyText = decodeBase64Url(part.body.data).toString('utf8');
-    } else if (mt === 'text/html' && part.body?.data && !bodyHtml) {
+    } else if (rawMime === 'text/html' && part.body?.data && !bodyHtml) {
       bodyHtml = decodeBase64Url(part.body.data).toString('utf8');
     }
     for (const child of part.parts || []) {
@@ -729,12 +889,7 @@ async function fetchAndParseGmailMessage(
   await walk(msg.payload);
 
   if (!bodyText && bodyHtml) {
-    bodyText = bodyHtml
-      .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, '')
-      .replace(/<br\s*\/?>/gi, '\n')
-      .replace(/<\/p>/gi, '\n\n')
-      .replace(/<[^>]+>/g, '')
-      .trim();
+    bodyText = htmlToPlainText(bodyHtml);
   }
 
   const receivedAtIso = msg.internalDate
@@ -796,8 +951,6 @@ export async function runInboundEmailSync(
   });
 
   const messages = (listRes.data.messages || []) as Array<{ id: string }>;
-  // Process oldest-first so threads are created before replies
-  messages.reverse();
 
   const bucket = admin.storage().bucket();
   const storageWriter: AttachmentStorageWriter = async (storagePath, data, contentType) => {
@@ -811,9 +964,21 @@ export async function runInboundEmailSync(
   let skippedCount = 0;
   let errorCount = 0;
 
+  // Fetch all messages first, then sort chronologically (oldest first) so parent
+  // emails are always ingested before replies within the same sync sweep.
+  const fetched: ParsedInboundEmail[] = [];
   for (const item of messages) {
     try {
-      const parsed = await fetchAndParseGmailMessage(accessToken, item.id);
+      fetched.push(await fetchAndParseGmailMessage(accessToken, item.id));
+    } catch (err) {
+      errorCount++;
+      logger.error(`[SupportEmailSync] Failed fetching Gmail message ${item.id}:`, err);
+    }
+  }
+  fetched.sort((a, b) => a.receivedAtIso.localeCompare(b.receivedAtIso));
+
+  for (const parsed of fetched) {
+    try {
       const res = await ingestInboundEmailMessage(db, storageWriter, parsed);
       if (res.action === 'skipped') {
         skippedCount++;
@@ -822,13 +987,16 @@ export async function runInboundEmailSync(
       }
       // Tag message with PortalSynced so it is not reprocessed on the next sweep
       await axios.post(
-        `https://gmail.googleapis.com/gmail/v1/users/me/messages/${item.id}/modify`,
+        `https://gmail.googleapis.com/gmail/v1/users/me/messages/${parsed.gmailMessageId}/modify`,
         { addLabelIds: [labelId] },
         { headers },
       );
     } catch (err) {
       errorCount++;
-      logger.error(`[SupportEmailSync] Failed processing Gmail message ${item.id}:`, err);
+      logger.error(
+        `[SupportEmailSync] Failed processing Gmail message ${parsed.gmailMessageId}:`,
+        err,
+      );
     }
   }
 

@@ -9,6 +9,7 @@ import { assertAdmin, allowedOrigins } from './common';
 import { markdownToHtml, formatTemplate } from './email-markdown';
 import { FirestoreCollection } from './data-model/collections';
 import {
+  MailAttachment,
   MailQueueDoc,
   MailDeliveryState,
   MailSettings,
@@ -25,6 +26,7 @@ import {
 import { EmailTemplates, initEmailTemplates } from './data-model/content-cache';
 
 export {
+  MailAttachment,
   MailQueueDoc,
   MailDeliveryState,
   MailSettings,
@@ -39,6 +41,72 @@ export {
 };
 export const smtpPassword = defineSecret('SMTP_PASSWORD');
 
+const MAX_SMTP_ATTACHMENTS = 10;
+const MAX_SMTP_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+const MAX_SMTP_TOTAL_ATTACHMENT_BYTES = 20 * 1024 * 1024;
+
+function sanitizeHeaderValue(value: string): string {
+  return String(value || '').replace(/[\r\n]+/g, ' ').trim();
+}
+
+function formatFromHeader(fromName: string, fromAddress: string): string {
+  const safeAddress = sanitizeHeaderValue(fromAddress);
+  const safeName = sanitizeHeaderValue(fromName).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+  return `"${safeName}" <${safeAddress}>`;
+}
+
+/**
+ * Downloads queued Firebase Storage attachments into Nodemailer attachment buffers,
+ * enforcing per-file and total size limits. Missing files are logged and skipped so
+ * email delivery is never blocked by an orphaned Storage reference.
+ */
+export async function loadMailAttachments(
+  attachments?: MailAttachment[],
+): Promise<NonNullable<SendMailOptions['attachments']>> {
+  if (!Array.isArray(attachments) || attachments.length === 0) return [];
+
+  const bucket = admin.storage().bucket();
+  const resolved: NonNullable<SendMailOptions['attachments']> = [];
+  let totalBytes = 0;
+
+  for (const att of attachments.slice(0, MAX_SMTP_ATTACHMENTS)) {
+    const storagePath = (att?.storagePath || '').trim();
+    const fileName = sanitizeHeaderValue(att?.fileName || 'attachment');
+    if (
+      !storagePath ||
+      storagePath.includes('..') ||
+      storagePath.includes('\\') ||
+      !fileName
+    ) {
+      continue;
+    }
+    if (typeof att.sizeBytes === 'number' && att.sizeBytes > MAX_SMTP_ATTACHMENT_BYTES) {
+      logger.warn(`[MailProcessor] Skipping oversized attachment "${fileName}" (${att.sizeBytes} bytes).`);
+      continue;
+    }
+    try {
+      const [buffer] = await bucket.file(storagePath).download();
+      if (!buffer || buffer.length === 0 || buffer.length > MAX_SMTP_ATTACHMENT_BYTES) {
+        continue;
+      }
+      if (totalBytes + buffer.length > MAX_SMTP_TOTAL_ATTACHMENT_BYTES) {
+        logger.warn(`[MailProcessor] Skipping attachment "${fileName}" — total attachment size exceeds 20 MB limit.`);
+        continue;
+      }
+      totalBytes += buffer.length;
+      resolved.push({
+        filename: fileName,
+        content: buffer,
+        contentType: sanitizeHeaderValue(att.contentType || 'application/octet-stream'),
+      });
+    } catch (err) {
+      logger.warn(`[MailProcessor] Failed to download attachment "${storagePath}" for email:`, err);
+    }
+  }
+
+  return resolved;
+}
+
 /**
  * Helper to dispatch an email via a nodemailer Transporter.
  */
@@ -46,20 +114,21 @@ export async function sendSmtpEmail(
   transporter: Transporter,
   doc: MailQueueDoc,
   defaultFromName: string,
+  resolvedAttachments?: SendMailOptions['attachments'],
 ): Promise<SentMessageInfo> {
   const fromAddress = doc.from || environment.email?.from;
   if (!fromAddress) {
     throw new Error('No sender "from" address specified in mail document or environment.email.from');
   }
   const fromName = doc.fromName || environment.email?.fromName || defaultFromName;
-  const replyTo = doc.replyTo || environment.email?.contact || fromAddress;
-  const subject = doc.message?.subject || doc.subject || '(No Subject)';
+  const replyTo = sanitizeHeaderValue(doc.replyTo || environment.email?.contact || fromAddress);
+  const subject = sanitizeHeaderValue(doc.message?.subject || doc.subject || '(No Subject)');
   const text = doc.message?.text || doc.text || '';
   const html = doc.message?.html || doc.html || '';
-  const to = Array.isArray(doc.to) ? doc.to.join(', ') : doc.to;
+  const to = sanitizeHeaderValue(Array.isArray(doc.to) ? doc.to.join(', ') : doc.to);
 
   const mailOptions: SendMailOptions = {
-    from: `"${fromName}" <${fromAddress}>`,
+    from: formatFromHeader(fromName, fromAddress),
     to,
     replyTo,
     subject,
@@ -68,7 +137,24 @@ export async function sendSmtpEmail(
   };
 
   if (doc.headers) {
-    mailOptions.headers = doc.headers;
+    const cleanHeaders: Record<string, string> = {};
+    for (const [key, rawVal] of Object.entries(doc.headers)) {
+      const cleanKey = sanitizeHeaderValue(key);
+      const cleanVal = sanitizeHeaderValue(rawVal);
+      if (!cleanKey || !cleanVal) continue;
+      if (cleanKey.toLowerCase() === 'message-id') {
+        mailOptions.messageId = cleanVal;
+      } else {
+        cleanHeaders[cleanKey] = cleanVal;
+      }
+    }
+    if (Object.keys(cleanHeaders).length > 0) {
+      mailOptions.headers = cleanHeaders;
+    }
+  }
+
+  if (resolvedAttachments && resolvedAttachments.length > 0) {
+    mailOptions.attachments = resolvedAttachments;
   }
 
   return await transporter.sendMail(mailOptions);
@@ -254,7 +340,13 @@ export async function dispatchAndRecordDelivery(
   });
 
   try {
-    const info = await sendSmtpEmail(transporter, data, 'I Liq Chuan Association');
+    const resolvedAttachments = await loadMailAttachments(data.attachments);
+    const info = await sendSmtpEmail(
+      transporter,
+      data,
+      'I Liq Chuan Association',
+      resolvedAttachments,
+    );
 
     logger.info(
       `[MailProcessor] Successfully sent email ${mailId} to [${recipients}]: messageId=${info.messageId}`,

@@ -69,3 +69,66 @@ export function mergeDisplayedMessages(
     }));
   return [...synced, ...stillPending];
 }
+
+export type PlainTextToken =
+  | { type: 'text'; value: string }
+  | { type: 'link'; href: string; label: string };
+
+/**
+ * Splits plain-text email content into literal text and safe `http://` / `https://`
+ * link tokens so inbound email bodies render with exact whitespace and HTML escaping
+ * (never mangling `<email@domain>`, `foo_bar_baz`, or raw `<tags>` through Markdown).
+ */
+export function tokenizePlainTextWithLinks(text: string): PlainTextToken[] {
+  if (!text) return [];
+  const urlRe = /https?:\/\/[^\s<>()]+/gi;
+  const tokens: PlainTextToken[] = [];
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = urlRe.exec(text)) !== null) {
+    let url = match[0];
+    const start = match.index;
+    // Strip trailing sentence punctuation that is almost never part of the URL
+    while (url.length > 0 && /[.,;:!?'"\]]$/.test(url)) {
+      url = url.slice(0, -1);
+    }
+    if (start > lastIndex) {
+      tokens.push({ type: 'text', value: text.slice(lastIndex, start) });
+    }
+    if (url.length > 'https://'.length) {
+      tokens.push({ type: 'link', href: url, label: url });
+      lastIndex = start + url.length;
+    } else {
+      tokens.push({ type: 'text', value: match[0] });
+      lastIndex = start + match[0].length;
+    }
+  }
+
+  if (lastIndex < text.length) {
+    tokens.push({ type: 'text', value: text.slice(lastIndex) });
+  }
+  return tokens;
+}
+
+export function isImageAttachment(att: Pick<SupportAttachment, 'contentType'>): boolean {
+  return (att.contentType || '').toLowerCase().startsWith('image/');
+}
+
+export function isPdfAttachment(att: Pick<SupportAttachment, 'contentType' | 'fileName'>): boolean {
+  const ct = (att.contentType || '').toLowerCase();
+  return ct === 'application/pdf' || (att.fileName || '').toLowerCase().endsWith('.pdf');
+}
+
+export function isPreviewableAttachment(
+  att: Pick<SupportAttachment, 'contentType' | 'fileName'>,
+): boolean {
+  return isImageAttachment(att) || isPdfAttachment(att);
+}
+
+export function formatAttachmentSize(bytes?: number): string {
+  if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes <= 0) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1).replace(/\.0$/, '')} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1).replace(/\.0$/, '')} MB`;
+}
