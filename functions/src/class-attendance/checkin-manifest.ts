@@ -12,7 +12,11 @@ import * as logger from 'firebase-functions/logger';
 import { FirestoreCollection } from '../data-model/collections';
 import { School } from '../data-model/schools';
 import { InstructorPublicData } from '../data-model/members';
-import { ClassCalendarOwnerType } from '../data-model/class-attendance';
+import {
+  ClassCalendarOwnerType,
+  findLinkedSchoolForInstructorCalendar,
+  SharedCalendarSchoolRef,
+} from '../data-model/class-attendance';
 
 export interface CheckInWebManifest {
   id: string;
@@ -92,13 +96,15 @@ export function buildCheckInManifest(options: {
   };
 }
 
-async function lookupOwnerName(
+async function resolveManifestOwner(
   db: admin.firestore.Firestore,
   ownerType: ClassCalendarOwnerType,
   ownerId: string,
-): Promise<string> {
+  fallbackName: string,
+): Promise<{ ownerType: ClassCalendarOwnerType; ownerId: string; ownerName: string }> {
   try {
     if (ownerType === ClassCalendarOwnerType.School) {
+      if (fallbackName) return { ownerType, ownerId, ownerName: fallbackName };
       const snap = await db
         .collection(FirestoreCollection.Schools)
         .where('schoolId', '==', ownerId)
@@ -106,7 +112,7 @@ async function lookupOwnerName(
         .get();
       if (!snap.empty) {
         const school = snap.docs[0].data() as Partial<School>;
-        return (school.schoolName || '').trim();
+        return { ownerType, ownerId, ownerName: (school.schoolName || '').trim() };
       }
     } else if (ownerType === ClassCalendarOwnerType.Instructor) {
       const snap = await db
@@ -115,35 +121,81 @@ async function lookupOwnerName(
         .limit(1)
         .get();
       if (!snap.empty) {
-        const inst = snap.docs[0].data() as Partial<InstructorPublicData>;
-        return (inst.name || '').trim();
+        const docSnap = snap.docs[0];
+        const inst = docSnap.data() as Partial<InstructorPublicData>;
+        if (inst.classCheckInSeparateFromSchool !== true && inst.publicClassGoogleCalendarId) {
+          const schoolsSnap = await db.collection(FirestoreCollection.Schools).get();
+          const schools: SharedCalendarSchoolRef[] = schoolsSnap.docs.map((d) => {
+            const s = d.data() as Partial<School>;
+            return {
+              docId: d.id,
+              schoolId: (s.schoolId || d.id).trim(),
+              schoolName: (s.schoolName || s.schoolId || d.id).trim(),
+              schoolClassGoogleCalendarId: s.schoolClassGoogleCalendarId || '',
+              classCheckInEnabled: s.classCheckInEnabled === true,
+              ownerInstructorId: s.ownerInstructorId || '',
+              ownerMemberDocId: s.ownerMemberDocId || '',
+              managerInstructorIds: Array.isArray(s.managerInstructorIds)
+                ? s.managerInstructorIds
+                : [],
+            };
+          });
+          const linkedSchool = findLinkedSchoolForInstructorCalendar(
+            {
+              docId: docSnap.id,
+              instructorId: inst.instructorId || ownerId,
+              primarySchoolId: inst.primarySchoolId || '',
+              publicClassGoogleCalendarId: inst.publicClassGoogleCalendarId || '',
+              classCheckInSeparateFromSchool: false,
+            },
+            schools,
+            { requireCheckInEnabled: true },
+          );
+          if (linkedSchool) {
+            return {
+              ownerType: ClassCalendarOwnerType.School,
+              ownerId: linkedSchool.schoolId,
+              ownerName: linkedSchool.schoolName,
+            };
+          }
+        }
+        return {
+          ownerType,
+          ownerId,
+          ownerName: fallbackName || (inst.name || '').trim(),
+        };
       }
     }
   } catch (err) {
-    logger.warn('Failed to resolve owner name for checkInManifest:', err);
+    logger.warn('Failed to resolve owner for checkInManifest:', err);
   }
-  return '';
+  return { ownerType, ownerId, ownerName: fallbackName };
 }
 
 export const checkInManifest = onRequest(async (req, res) => {
   const rawType = typeof req.query.ownerType === 'string' ? req.query.ownerType.trim() : '';
   const rawId = typeof req.query.ownerId === 'string' ? req.query.ownerId.trim() : '';
-  let ownerName = typeof req.query.name === 'string' ? req.query.name.trim() : '';
+  const queryName = typeof req.query.name === 'string' ? req.query.name.trim() : '';
 
-  const ownerType: ClassCalendarOwnerType | '' =
+  let ownerType: ClassCalendarOwnerType | '' =
     rawType === ClassCalendarOwnerType.School
       ? ClassCalendarOwnerType.School
       : rawType === ClassCalendarOwnerType.Instructor
         ? ClassCalendarOwnerType.Instructor
         : '';
+  let ownerId = rawId;
+  let ownerName = queryName;
 
-  if (!ownerName && ownerType && SAFE_ID_PATTERN.test(rawId)) {
-    ownerName = await lookupOwnerName(admin.firestore(), ownerType, rawId);
+  if (ownerType && SAFE_ID_PATTERN.test(rawId)) {
+    const resolved = await resolveManifestOwner(admin.firestore(), ownerType, rawId, queryName);
+    ownerType = resolved.ownerType;
+    ownerId = resolved.ownerId;
+    ownerName = resolved.ownerName;
   }
 
   const manifest = buildCheckInManifest({
     ownerType,
-    ownerId: rawId,
+    ownerId,
     ownerName,
   });
 

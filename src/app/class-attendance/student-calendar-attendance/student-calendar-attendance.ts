@@ -17,6 +17,7 @@ import {
   computed,
   effect,
   inject,
+  Injector,
   input,
   output,
   signal,
@@ -24,6 +25,8 @@ import {
 } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
+import { AppPathPatterns } from '../../app.config';
+import { RoutingService } from '../../routing.service';
 import { FirebaseStateService } from '../../firebase-state.service';
 import { FeatureFlagsService } from '../../feature-flags.service';
 import { DataManagerService } from '../../data-manager.service';
@@ -49,6 +52,7 @@ import {
   ClassGrantStatus,
   ClassGrantType,
   ClassPaymentModel,
+  findLinkedSchoolForInstructorCalendar,
   initClassCalendarSettings,
   isBalanceNeedsAttention,
   isDateCoveredByMonthlyPass,
@@ -70,6 +74,14 @@ export enum StudentLedgerTab {
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class StudentCalendarAttendanceComponent {
+  private injector = inject(Injector);
+  private routingService: RoutingService<AppPathPatterns> | null = (() => {
+    try {
+      return this.injector.get(RoutingService, null);
+    } catch {
+      return null;
+    }
+  })();
   protected firebaseState = inject(FirebaseStateService);
   protected featureFlags = inject(FeatureFlagsService);
   protected dataService = inject(DataManagerService);
@@ -146,6 +158,31 @@ export class StudentCalendarAttendanceComponent {
     const instructors = this.findInstructorsService.instructors.entries();
     const found = instructors.find((i) => i.instructorId === id || i.docId === id);
     if (!found) return null;
+
+    const linkedSchool = findLinkedSchoolForInstructorCalendar(
+      found,
+      this.dataService.schools?.entries?.() ?? [],
+      { requireCheckInEnabled: true },
+    );
+    if (linkedSchool?.schoolId) {
+      return {
+        ownerType: ClassCalendarOwnerType.School,
+        ownerId: linkedSchool.schoolId || linkedSchool.docId,
+        ownerDocId: linkedSchool.docId,
+        ownerName: linkedSchool.schoolName || linkedSchool.schoolId,
+        calendarId: extractGoogleCalendarId(linkedSchool.schoolClassGoogleCalendarId),
+        defaultLocation: [
+          linkedSchool.schoolAddress,
+          linkedSchool.schoolCity,
+          linkedSchool.schoolCountry,
+        ]
+          .filter(Boolean)
+          .join(', '),
+        city: linkedSchool.schoolCity || '',
+        country: linkedSchool.schoolCountry || '',
+      };
+    }
+
     return {
       ownerType: ClassCalendarOwnerType.Instructor,
       ownerId: found.instructorId || found.docId,
@@ -250,6 +287,23 @@ export class StudentCalendarAttendanceComponent {
   });
 
   constructor() {
+    effect(() => {
+      const owner = this.ownerMeta();
+      const targetDocId = this.memberDocId();
+      if (
+        this.ownerType() === ClassCalendarOwnerType.Instructor &&
+        owner?.ownerType === ClassCalendarOwnerType.School &&
+        owner.ownerId &&
+        targetDocId &&
+        typeof this.routingService?.navigateTo === 'function'
+      ) {
+        this.routingService.navigateTo(
+          `/schools/${encodeURIComponent(owner.ownerId)}/attendance/student/${encodeURIComponent(targetDocId)}`,
+          { replaceState: true },
+        );
+      }
+    });
+
     effect(() => {
       const owner = this.ownerMeta();
       const student = this.studentDisplayName();

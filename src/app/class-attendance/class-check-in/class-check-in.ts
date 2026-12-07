@@ -51,6 +51,7 @@ import {
   ClassCheckInStatus,
   ClassIndexEntry,
   ClassTimeProximity,
+  findLinkedSchoolForInstructorCalendar,
   isBalanceNeedsAttention,
   isTooEarlyForCheckIn,
   rankCalendarClassesByTime,
@@ -174,31 +175,59 @@ export class ClassCheckInComponent implements OnInit, OnDestroy {
   protected readonly primaryOwnerKeys = computed(() => {
     const keys = new Set<string>();
     const member = this.user()?.member;
+    const schools = this.dataService.schools.entries();
     if (member?.primarySchoolId) {
       keys.add(buildFavoriteKey(ClassCalendarOwnerType.School, member.primarySchoolId));
     }
     if (member?.primaryInstructorId) {
-      keys.add(buildFavoriteKey(ClassCalendarOwnerType.Instructor, member.primaryInstructorId));
+      const inst = this.findInstructorsService.instructors
+        .entries()
+        .find((i) => i.instructorId === member.primaryInstructorId);
+      const linkedSchool = inst
+        ? findLinkedSchoolForInstructorCalendar(inst, schools, { requireCheckInEnabled: true })
+        : null;
+      if (linkedSchool?.schoolId) {
+        keys.add(buildFavoriteKey(ClassCalendarOwnerType.School, linkedSchool.schoolId));
+      } else {
+        keys.add(buildFavoriteKey(ClassCalendarOwnerType.Instructor, member.primaryInstructorId));
+      }
     }
     return keys;
   });
 
   // Suggested primary school / primary instructor that have check-in enabled and aren't favorited yet.
   protected readonly suggestedPrimarySchool = computed<School | null>(() => {
-    const primarySchoolId = this.user()?.member?.primarySchoolId;
-    if (!primarySchoolId) return null;
-    if (this.attendanceService.isFavorite(ClassCalendarOwnerType.School, primarySchoolId)) {
-      return null;
+    const member = this.user()?.member;
+    const schools = this.dataService.schools.entries();
+    const primarySchoolId = member?.primarySchoolId;
+    if (primarySchoolId) {
+      if (!this.attendanceService.isFavorite(ClassCalendarOwnerType.School, primarySchoolId)) {
+        const school = schools.find(
+          (s) =>
+            s.schoolId === primarySchoolId &&
+            s.classCheckInEnabled === true &&
+            Boolean(extractGoogleCalendarId(s.schoolClassGoogleCalendarId || '')),
+        );
+        if (school) return school;
+      }
     }
-    const school = this.dataService.schools
+    // If the student's primary instructor shares a calendar with a check-in-enabled
+    // school, suggest that school instead of the instructor.
+    const primaryInstId = member?.primaryInstructorId;
+    if (!primaryInstId) return null;
+    const inst = this.findInstructorsService.instructors
       .entries()
-      .find(
-        (s) =>
-          s.schoolId === primarySchoolId &&
-          s.classCheckInEnabled === true &&
-          Boolean(extractGoogleCalendarId(s.schoolClassGoogleCalendarId || '')),
-      );
-    return school ?? null;
+      .find((i) => i.instructorId === primaryInstId);
+    const linkedSchool = inst
+      ? findLinkedSchoolForInstructorCalendar(inst, schools, { requireCheckInEnabled: true })
+      : null;
+    if (
+      linkedSchool?.schoolId &&
+      !this.attendanceService.isFavorite(ClassCalendarOwnerType.School, linkedSchool.schoolId)
+    ) {
+      return linkedSchool;
+    }
+    return null;
   });
 
   protected readonly suggestedPrimaryInstructor = computed<InstructorPublicData | null>(() => {
@@ -207,13 +236,15 @@ export class ClassCheckInComponent implements OnInit, OnDestroy {
     if (this.attendanceService.isFavorite(ClassCalendarOwnerType.Instructor, primaryInstId)) {
       return null;
     }
+    const schools = this.dataService.schools.entries();
     const inst = this.findInstructorsService.instructors
       .entries()
       .find(
         (i) =>
           i.instructorId === primaryInstId &&
           i.classCheckInEnabled === true &&
-          Boolean(extractGoogleCalendarId(i.publicClassGoogleCalendarId || '')),
+          Boolean(extractGoogleCalendarId(i.publicClassGoogleCalendarId || '')) &&
+          !findLinkedSchoolForInstructorCalendar(i, schools, { requireCheckInEnabled: true }),
       );
     return inst ?? null;
   });
@@ -312,12 +343,14 @@ export class ClassCheckInComponent implements OnInit, OnDestroy {
     });
 
     effect(() => {
+      const schools = this.dataService.schools.entries();
       const instructors = this.findInstructorsService.instructors
         .entries()
         .filter(
           (i) =>
             i.classCheckInEnabled === true &&
-            Boolean(extractGoogleCalendarId(i.publicClassGoogleCalendarId || '')),
+            Boolean(extractGoogleCalendarId(i.publicClassGoogleCalendarId || '')) &&
+            !findLinkedSchoolForInstructorCalendar(i, schools, { requireCheckInEnabled: true }),
         );
       this.instructorsWithCalendarSet.setEntries(instructors);
     });

@@ -19,6 +19,7 @@ import { FindInstructorsService } from '../../find-instructors.service';
 import { ClassAttendanceService } from '../class-attendance.service';
 import { PwaManifestService } from '../pwa-manifest.service';
 import { initSchool } from '../../../../functions/src/data-model/schools';
+import { initInstructor } from '../../../../functions/src/data-model/members';
 import {
   ClassCalendarOwnerType,
   ClassIndexEntry,
@@ -34,9 +35,18 @@ vi.mock('firebase/firestore', async () => {
 });
 
 describe('CalendarCheckInComponent', () => {
-  function setup(enabled: boolean, initialTab = '') {
+  function setup(
+    enabled: boolean,
+    options?: {
+      initialTab?: string;
+      ownerType?: ClassCalendarOwnerType;
+      ownerId?: string;
+      separateFromSchool?: boolean;
+    },
+  ) {
     const now = Date.now();
-    const tabSignal = signal(initialTab);
+    const tabSignal = signal(options?.initialTab ?? '');
+    const navigateTo = vi.fn();
     const parisSchool = {
       ...initSchool(),
       docId: 'school-doc-1',
@@ -46,6 +56,17 @@ describe('CalendarCheckInComponent', () => {
       schoolCountry: 'France',
       schoolClassGoogleCalendarId: 'paris@group.calendar.google.com',
       classCheckInEnabled: true,
+      ownerInstructorId: '197',
+    };
+
+    const instructorLucas = {
+      ...initInstructor(),
+      docId: 'inst-doc-197',
+      instructorId: '197',
+      name: 'Lucas Dixon',
+      publicClassGoogleCalendarId: 'paris@group.calendar.google.com',
+      classCheckInEnabled: true,
+      classCheckInSeparateFromSchool: options?.separateFromSchool ?? false,
     };
 
     const sampleClasses: ClassIndexEntry[] = [
@@ -121,6 +142,7 @@ describe('CalendarCheckInComponent', () => {
               [Views.InstructorCalendarCheckIn]: { urlParams: { tab: tabSignal } },
             },
             hrefForView: vi.fn(() => '/login'),
+            navigateTo,
           } as never,
         },
         {
@@ -148,7 +170,10 @@ describe('CalendarCheckInComponent', () => {
         {
           provide: FindInstructorsService,
           useValue: {
-            instructors: { get: () => undefined, entries: signal([]) },
+            instructors: {
+              get: (id: string) => (id === '197' ? instructorLucas : undefined),
+              entries: signal([instructorLucas]),
+            },
           } as never,
         },
         { provide: ClassAttendanceService, useValue: mockAttendance },
@@ -157,9 +182,12 @@ describe('CalendarCheckInComponent', () => {
     });
 
     const fixture = TestBed.createComponent(CalendarCheckInComponent);
-    fixture.componentRef.setInput('ownerType', ClassCalendarOwnerType.School);
-    fixture.componentRef.setInput('ownerId', 'SCH-PARIS');
-    return { fixture, mockPwa, mockAttendance, tabSignal };
+    fixture.componentRef.setInput(
+      'ownerType',
+      options?.ownerType ?? ClassCalendarOwnerType.School,
+    );
+    fixture.componentRef.setInput('ownerId', options?.ownerId ?? 'SCH-PARIS');
+    return { fixture, mockPwa, mockAttendance, tabSignal, navigateTo };
   }
 
   it('shows early access notice when disabled', async () => {
@@ -200,5 +228,45 @@ describe('CalendarCheckInComponent', () => {
 
     fixture.destroy();
     expect(mockPwa.resetToDefaultManifest).toHaveBeenCalled();
+  });
+
+  it('auto-redirects instructor check-in to the shared managed school unless classCheckInSeparateFromSchool is true', async () => {
+    const { fixture, navigateTo, mockPwa } = setup(true, {
+      ownerType: ClassCalendarOwnerType.Instructor,
+      ownerId: '197',
+      separateFromSchool: false,
+    });
+    fixture.detectChanges();
+    await fixture.whenStable();
+    await new Promise((r) => setTimeout(r, 0));
+    fixture.detectChanges();
+
+    expect(navigateTo).toHaveBeenCalledWith('/check-in/school/SCH-PARIS', {
+      replaceState: true,
+    });
+    expect(mockPwa.setCheckInManifest).toHaveBeenCalledWith({
+      ownerType: ClassCalendarOwnerType.School,
+      ownerId: 'SCH-PARIS',
+      ownerName: 'ILC Paris',
+    });
+  });
+
+  it('keeps instructor check-in separate when classCheckInSeparateFromSchool is true', async () => {
+    const { fixture, navigateTo, mockPwa } = setup(true, {
+      ownerType: ClassCalendarOwnerType.Instructor,
+      ownerId: '197',
+      separateFromSchool: true,
+    });
+    fixture.detectChanges();
+    await fixture.whenStable();
+    await new Promise((r) => setTimeout(r, 0));
+    fixture.detectChanges();
+
+    expect(navigateTo).not.toHaveBeenCalled();
+    expect(mockPwa.setCheckInManifest).toHaveBeenCalledWith({
+      ownerType: ClassCalendarOwnerType.Instructor,
+      ownerId: '197',
+      ownerName: 'Lucas Dixon',
+    });
   });
 });

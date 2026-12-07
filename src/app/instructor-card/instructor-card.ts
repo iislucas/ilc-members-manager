@@ -8,9 +8,11 @@ import {
 } from '@angular/core';
 import { InstructorPublicData, Member } from '../../../functions/src/data-model/members';
 import { extractGoogleCalendarId } from '../../../functions/src/calendar.types';
+import { findLinkedSchoolForInstructorCalendar } from '../../../functions/src/data-model/class-attendance';
 import { CommonModule } from '@angular/common';
 import { IconComponent } from '../icons/icon.component';
 import { FeatureFlagsService } from '../feature-flags.service';
+import { DataManagerService } from '../data-manager.service';
 
 @Component({
   selector: 'app-instructor-card',
@@ -29,6 +31,13 @@ export class InstructorCardComponent {
       return null;
     }
   })();
+  private dataService: DataManagerService | null = (() => {
+    try {
+      return this.injector.get(DataManagerService, null);
+    } catch {
+      return null;
+    }
+  })();
 
   instructor = input.required<InstructorPublicData>();
 
@@ -39,9 +48,35 @@ export class InstructorCardComponent {
     Boolean(extractGoogleCalendarId(this.instructor().publicClassGoogleCalendarId || '')),
   );
 
-  isCheckInEnabled = computed(
-    () => this.instructor().classCheckInEnabled === true && this.hasClassCalendar(),
-  );
+  linkedSchoolForCalendar = computed(() => {
+    const schools = this.dataService?.schools?.entries?.() ?? [];
+    return findLinkedSchoolForInstructorCalendar(this.instructor(), schools);
+  });
+
+  classCalendarHref = computed(() => {
+    if (!this.hasClassCalendar()) return '';
+    const linked = this.linkedSchoolForCalendar();
+    if (linked?.schoolId) {
+      return `/calendar/school/${encodeURIComponent(linked.schoolId)}`;
+    }
+    const id = this.instructor().instructorId;
+    return id ? `/calendar/instructor/${encodeURIComponent(id)}` : '';
+  });
+
+  classCheckInHref = computed(() => {
+    if (!this.classCheckInAvailable() || !this.hasClassCalendar()) return '';
+    const linked = this.linkedSchoolForCalendar();
+    if (linked?.schoolId && linked.classCheckInEnabled === true) {
+      return `/check-in/school/${encodeURIComponent(linked.schoolId)}`;
+    }
+    const inst = this.instructor();
+    if (inst.classCheckInEnabled === true && inst.instructorId) {
+      return `/check-in/instructor/${encodeURIComponent(inst.instructorId)}`;
+    }
+    return '';
+  });
+
+  isCheckInEnabled = computed(() => Boolean(this.classCheckInHref()));
 
   classCheckInAvailable = computed(() =>
     this.featureFlags ? this.featureFlags.classCheckInAvailable() : true,

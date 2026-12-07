@@ -274,9 +274,10 @@ describe('App', () => {
     const loginSiteLinks = compiled.querySelector('.login-site-links');
     expect(loginSiteLinks).toBeTruthy();
     const siteCards = loginSiteLinks?.querySelectorAll<HTMLAnchorElement>('.service-link-card');
-    expect(siteCards?.length).toBe(9);
+    expect(siteCards?.length).toBe(10);
     expect(Array.from(siteCards || []).some((c) => c.textContent?.includes('Articles & Guides'))).toBe(true);
     expect(Array.from(siteCards || []).some((c) => c.textContent?.includes('Video on Demand'))).toBe(true);
+    expect(Array.from(siteCards || []).some((c) => c.textContent?.includes('Support'))).toBe(true);
 
     const booksCard = Array.from(siteCards || []).find((c) =>
       c.querySelector('.service-link-title')?.textContent?.trim() === 'Books'

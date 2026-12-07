@@ -913,21 +913,42 @@
 
           <label for="instructorClassCheckInEnabled">Class Check-In</label>
           <div class="rhs">
-            <label class="checkbox-label" for="instructorClassCheckInEnabled">
-              <input
-                type="checkbox"
-                id="instructorClassCheckInEnabled"
-                [formField]="form.classCheckInEnabled"
-              />
-              Enable Class Check-In &amp; Attendance
-            </label>
-            <span class="note">
-              @if (!hasEditableInstructorClassCalendar()) {
-                Requires a Class Calendar link above to enable.
-              } @else {
-                Shows a Check In button on your instructor page and enables attendance tracking &amp; QR codes for your classes.
+            @if (editableSharedCalendarSchool(); as sharedSchool) {
+              <label class="checkbox-label" for="instructorClassCheckInSeparateFromSchool">
+                <input
+                  type="checkbox"
+                  id="instructorClassCheckInSeparateFromSchool"
+                  [formField]="form.classCheckInSeparateFromSchool"
+                />
+                Keep my instructor calendar, QR codes &amp; balances separate from {{ sharedSchool.schoolName }} ({{ sharedSchool.schoolId }})
+              </label>
+              @if (!editableMember().classCheckInSeparateFromSchool) {
+                <span class="note">
+                  Your Class Calendar matches <strong>{{ sharedSchool.schoolName }}</strong> ({{ sharedSchool.schoolId }}). Your instructor calendar, Check-In links, QR codes, and student class balances automatically redirect to {{ sharedSchool.schoolName }}.
+                  @if (!sharedSchool.classCheckInEnabled && editableSharedSchoolEditHref(); as editSchoolHref) {
+                    Class Check-In is not enabled on {{ sharedSchool.schoolName }} yet —
+                    <a class="inline-link-button" [href]="editSchoolHref">enable it in School Settings</a>.
+                  }
+                </span>
               }
-            </span>
+            }
+            @if (!isEditableRedirectingToSchool()) {
+              <label class="checkbox-label" for="instructorClassCheckInEnabled">
+                <input
+                  type="checkbox"
+                  id="instructorClassCheckInEnabled"
+                  [formField]="form.classCheckInEnabled"
+                />
+                Enable Class Check-In &amp; Attendance
+              </label>
+              <span class="note">
+                @if (!hasEditableInstructorClassCalendar()) {
+                  Requires a Class Calendar link above to enable.
+                } @else {
+                  Shows a Check In button on your instructor page and enables attendance tracking &amp; QR codes for your classes.
+                }
+              </span>
+            }
           </div>
 
           <label for="publicEmail">Public Email</label>

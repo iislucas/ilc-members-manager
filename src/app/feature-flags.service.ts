@@ -32,6 +32,7 @@ import { FirebaseStateService } from './firebase-state.service';
 import { DataManagerService } from './data-manager.service';
 import { FindInstructorsService } from './find-instructors.service';
 import { extractGoogleCalendarId } from '../../functions/src/calendar.types';
+import { findLinkedSchoolForInstructorCalendar } from '../../functions/src/data-model/class-attendance';
 import {
   FEATURE_FLAGS_ALLOWLISTS_SUBCOLLECTION,
   FEATURE_FLAGS_DOC_PATH,
@@ -282,18 +283,20 @@ export class FeatureFlagsService implements OnDestroy {
     const instructors =
       dm?.instructors?.entries?.() ?? this.findInstructors?.instructors?.entries?.() ?? [];
     for (const inst of instructors) {
-      if (
-        inst.classCheckInEnabled !== true ||
-        !extractGoogleCalendarId(inst.publicClassGoogleCalendarId || '')
-      ) {
+      if (!extractGoogleCalendarId(inst.publicClassGoogleCalendarId || '')) {
         continue;
       }
       const instId = inst.instructorId?.trim() || '';
       const docId = inst.docId?.trim() || '';
-      if (
-        (instId && (primaryInstructorIds.has(instId) || ownInstructorIds.has(instId))) ||
-        (docId && (primaryInstructorIds.has(docId) || ownMemberDocIds.has(docId)))
-      ) {
+      const isRelevantInstructor =
+        (Boolean(instId) && (primaryInstructorIds.has(instId) || ownInstructorIds.has(instId))) ||
+        (Boolean(docId) && (primaryInstructorIds.has(docId) || ownMemberDocIds.has(docId)));
+      if (!isRelevantInstructor) continue;
+
+      if (inst.classCheckInEnabled === true) {
+        return true;
+      }
+      if (findLinkedSchoolForInstructorCalendar(inst, schools, { requireCheckInEnabled: true })) {
         return true;
       }
     }

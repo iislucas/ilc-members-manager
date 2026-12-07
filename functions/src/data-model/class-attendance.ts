@@ -12,7 +12,7 @@
  */
 
 import { FsTimestamp, GenericFsDoc, normalizeLastUpdated } from './base';
-import { GoogleCalendarEventItem } from '../calendar.types';
+import { extractGoogleCalendarId, GoogleCalendarEventItem } from '../calendar.types';
 
 export const CHECK_IN_PREFERENCES_DOC_ID = 'default';
 
@@ -1278,5 +1278,126 @@ export function addMonthsToYmdInclusive(startYmd: string, months: number): strin
     return toUtcYmd(Date.UTC(targetYear, targetMonthIndex, daysInTargetMonth));
   }
   return toUtcYmd(Date.UTC(targetYear, targetMonthIndex, d - 1));
+}
+
+// ============================================================================
+// Shared School / Instructor Calendar Redirect Resolution
+// ============================================================================
+
+export interface SharedCalendarInstructorRef {
+  docId?: string;
+  instructorId?: string;
+  primarySchoolId?: string;
+  primarySchoolDocId?: string;
+  publicClassGoogleCalendarId?: string;
+  classCheckInSeparateFromSchool?: boolean;
+}
+
+export interface SharedCalendarSchoolRef {
+  docId: string;
+  schoolId: string;
+  schoolName: string;
+  schoolClassGoogleCalendarId: string;
+  classCheckInEnabled?: boolean;
+  ownerInstructorId?: string;
+  ownerMemberDocId?: string;
+  managerInstructorIds?: string[];
+}
+
+/**
+ * Finds the associated school that shares the exact same Google Class Calendar
+ * ID as an instructor, unless the instructor has explicitly opted to keep their
+ * calendar, QR codes, and balances separate (`classCheckInSeparateFromSchool`).
+ *
+ * Matching priority:
+ *   1. Schools the instructor owns or manages (`ownerInstructorId`,
+ *      `ownerMemberDocId`, or `managerInstructorIds`).
+ *   2. The instructor's primary school (`primarySchoolId` / `primarySchoolDocId`).
+ *
+ * Options:
+ *   - `requireCheckInEnabled`: when true, only returns schools where
+ *     `classCheckInEnabled === true` (used for check-in, QR, and balance routing).
+ *   - `ignoreSeparateFlag`: when true, still returns the matching school even if
+ *     `classCheckInSeparateFromSchool` is true (used in profile edit UI so the
+ *     opt-out checkbox stays visible while toggled on).
+ */
+export function findLinkedSchoolForInstructorCalendar<
+  T extends SharedCalendarSchoolRef,
+>(
+  instructor: SharedCalendarInstructorRef | null | undefined,
+  schools: readonly T[],
+  options?: {
+    requireCheckInEnabled?: boolean;
+    ignoreSeparateFlag?: boolean;
+  },
+): T | null {
+  if (!instructor) return null;
+  if (!options?.ignoreSeparateFlag && instructor.classCheckInSeparateFromSchool === true) {
+    return null;
+  }
+
+  const instCalId = extractGoogleCalendarId(
+    instructor.publicClassGoogleCalendarId || '',
+  ).toLowerCase();
+  if (!instCalId) return null;
+
+  const instIdUpper = (instructor.instructorId || '').trim().toUpperCase();
+  const instDocId = (instructor.docId || '').trim();
+  const primarySchoolIdUpper = (instructor.primarySchoolId || '').trim().toUpperCase();
+  const primarySchoolDocId = (instructor.primarySchoolDocId || '').trim();
+
+  const managedMatches: T[] = [];
+  const primaryMatches: T[] = [];
+
+  for (const school of schools) {
+    if (!school) continue;
+    if (options?.requireCheckInEnabled && school.classCheckInEnabled !== true) {
+      continue;
+    }
+    const schoolCalId = extractGoogleCalendarId(
+      school.schoolClassGoogleCalendarId || '',
+    ).toLowerCase();
+    if (!schoolCalId || schoolCalId !== instCalId) continue;
+
+    const ownerInstUpper = (school.ownerInstructorId || '').trim().toUpperCase();
+    const ownerDocId = (school.ownerMemberDocId || '').trim();
+    const managerIds = Array.isArray(school.managerInstructorIds)
+      ? school.managerInstructorIds.map((id) => (id || '').trim().toUpperCase()).filter(Boolean)
+      : [];
+
+    const isManaged =
+      (Boolean(instDocId) && ownerDocId === instDocId) ||
+      (Boolean(instIdUpper) &&
+        (ownerInstUpper === instIdUpper || managerIds.includes(instIdUpper)));
+
+    if (isManaged) {
+      managedMatches.push(school);
+      continue;
+    }
+
+    const schoolIdUpper = (school.schoolId || '').trim().toUpperCase();
+    const schoolDocId = (school.docId || '').trim();
+    const isPrimary =
+      (Boolean(primarySchoolDocId) && schoolDocId === primarySchoolDocId) ||
+      (Boolean(primarySchoolIdUpper) &&
+        (schoolIdUpper === primarySchoolIdUpper ||
+          schoolDocId.toUpperCase() === primarySchoolIdUpper));
+
+    if (isPrimary) {
+      primaryMatches.push(school);
+    }
+  }
+
+  const pool = managedMatches.length > 0 ? managedMatches : primaryMatches;
+  if (pool.length === 0) return null;
+
+  pool.sort((a, b) => {
+    const aEnabled = a.classCheckInEnabled === true ? 1 : 0;
+    const bEnabled = b.classCheckInEnabled === true ? 1 : 0;
+    if (bEnabled !== aEnabled) return bEnabled - aEnabled;
+    return (a.schoolId || a.docId).localeCompare(b.schoolId || b.docId);
+  });
+
+  return pool[0];
 }
 

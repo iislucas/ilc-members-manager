@@ -54,6 +54,7 @@ import {
   ClassIndexEntry,
   ClassPaymentModel,
   ClassTimeProximity,
+  findLinkedSchoolForInstructorCalendar,
   initClassCalendarSettings,
   isBalanceNeedsAttention,
   isTooEarlyForCheckIn,
@@ -163,6 +164,32 @@ export class ClassAttendanceAdminComponent {
         .entries()
         .find((i) => i.instructorId === id || i.docId === id);
     if (!inst) return null;
+
+    const linkedSchool = findLinkedSchoolForInstructorCalendar(
+      inst,
+      this.dataService.schools?.entries?.() ?? [],
+      { requireCheckInEnabled: true },
+    );
+    if (linkedSchool?.schoolId) {
+      return {
+        ownerType: ClassCalendarOwnerType.School,
+        ownerId: linkedSchool.schoolId || linkedSchool.docId,
+        ownerDocId: linkedSchool.docId,
+        ownerName: linkedSchool.schoolName || linkedSchool.schoolId,
+        calendarId: extractGoogleCalendarId(linkedSchool.schoolClassGoogleCalendarId || ''),
+        defaultLocation: [
+          linkedSchool.schoolAddress,
+          linkedSchool.schoolCity,
+          linkedSchool.schoolCountyOrState,
+          linkedSchool.schoolCountry,
+        ]
+          .filter(Boolean)
+          .join(', '),
+        city: linkedSchool.schoolCity || '',
+        country: linkedSchool.schoolCountry || '',
+      };
+    }
+
     return {
       ownerType: ClassCalendarOwnerType.Instructor,
       ownerId: inst.instructorId || inst.docId,
@@ -555,6 +582,30 @@ export class ClassAttendanceAdminComponent {
       }
 
       this.selectableMembersSet.setEntries([...scoped.values()]);
+    });
+
+    // Auto-redirect /instructors/:id/attendance to /schools/:schoolId/attendance
+    // when the instructor shares a calendar with an associated school.
+    effect(() => {
+      const meta = this.ownerMeta();
+      if (
+        this.ownerType() === ClassCalendarOwnerType.Instructor &&
+        meta?.ownerType === ClassCalendarOwnerType.School &&
+        meta.ownerId &&
+        typeof this.routingService.navigateTo === 'function'
+      ) {
+        const params = new URLSearchParams();
+        const urlTab = this.routingService.signals[Views.InstructorAttendance]?.urlParams?.tab?.();
+        const urlEventId =
+          this.routingService.signals[Views.InstructorAttendance]?.urlParams?.eventId?.();
+        if (urlTab) params.set('tab', urlTab);
+        if (urlEventId) params.set('eventId', urlEventId);
+        const queryStr = params.toString();
+        const basePath = `/schools/${encodeURIComponent(meta.ownerId)}/attendance`;
+        this.routingService.navigateTo(queryStr ? `${basePath}?${queryStr}` : basePath, {
+          replaceState: true,
+        });
+      }
     });
 
     // Load calendar classes, check-ins, summaries, and settings whenever owner resolves.

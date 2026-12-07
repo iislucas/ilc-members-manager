@@ -55,9 +55,11 @@ describe('InstructorViewComponent', () => {
       updateInstructorsSync: vi.fn().mockResolvedValue(undefined),
     };
 
+    const schoolsEntriesSignal = signal<School[]>([]);
     mockDataManagerService = {
       getUpcomingEventsForInstructor: vi.fn().mockResolvedValue([]),
       getSchoolsForInstructor: vi.fn().mockResolvedValue([]),
+      schools: { entries: schoolsEntriesSignal } as never,
     };
 
     firebaseStateMock = createFirebaseStateServiceMock();
@@ -171,6 +173,57 @@ describe('InstructorViewComponent', () => {
     expect(checkInBtn).toBeTruthy();
     expect(checkInBtn?.textContent).toContain('Check In');
     expect(checkInBtn?.getAttribute('href')).toBe('/check-in/instructor/I-101');
+  });
+
+  it('redirects Class Calendar and Check In links to a managed school sharing the same calendar unless kept separate', async () => {
+    const sharedSchool: School = {
+      ...initSchool(),
+      docId: 'school-doc-kl',
+      schoolId: 'SCH-KL',
+      schoolName: 'ILC KL',
+      schoolClassGoogleCalendarId: 'shared-kl@group.calendar.google.com',
+      classCheckInEnabled: true,
+      ownerInstructorId: 'I-101',
+    };
+    (mockDataManagerService.schools as unknown as { entries: ReturnType<typeof signal<School[]>> }).entries.set([
+      sharedSchool,
+    ]);
+    mockFindInstructorsService.instructors.setEntries([
+      {
+        ...instructor,
+        publicClassGoogleCalendarId: 'shared-kl@group.calendar.google.com',
+        classCheckInEnabled: false,
+        classCheckInSeparateFromSchool: false,
+      },
+    ]);
+    await (component as unknown as { loadInstructor: () => Promise<void> }).loadInstructor();
+    fixture.detectChanges();
+
+    const calLink = Array.from(
+      fixture.nativeElement.querySelectorAll('a.contact-link') as NodeListOf<HTMLAnchorElement>,
+    ).find((a) => a.textContent?.includes('Class Calendar'));
+    const checkInBtn: HTMLAnchorElement | null =
+      fixture.nativeElement.querySelector('a.checkin-button');
+    expect(calLink?.getAttribute('href')).toBe('/calendar/school/SCH-KL');
+    expect(checkInBtn?.getAttribute('href')).toBe('/check-in/school/SCH-KL');
+
+    // Opting to keep separate restores instructor-scoped links
+    mockFindInstructorsService.instructors.setEntries([
+      {
+        ...instructor,
+        publicClassGoogleCalendarId: 'shared-kl@group.calendar.google.com',
+        classCheckInEnabled: true,
+        classCheckInSeparateFromSchool: true,
+      },
+    ]);
+    fixture.detectChanges();
+    const calLinkSep = Array.from(
+      fixture.nativeElement.querySelectorAll('a.contact-link') as NodeListOf<HTMLAnchorElement>,
+    ).find((a) => a.textContent?.includes('Class Calendar'));
+    const checkInBtnSep: HTMLAnchorElement | null =
+      fixture.nativeElement.querySelector('a.checkin-button');
+    expect(calLinkSep?.getAttribute('href')).toBe('/calendar/instructor/I-101');
+    expect(checkInBtnSep?.getAttribute('href')).toBe('/check-in/instructor/I-101');
   });
 
   describe('profile options menu', () => {

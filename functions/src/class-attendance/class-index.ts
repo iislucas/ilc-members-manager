@@ -32,9 +32,11 @@ import {
 import {
   ClassCalendarOwnerType,
   ClassIndexEntryFsDoc,
+  findLinkedSchoolForInstructorCalendar,
   GeoCoordinates,
   GeocodeCacheEntry,
   googleEventToClassIndexEntry,
+  SharedCalendarSchoolRef,
   SyncClassCalendarIndexRequest,
   SyncClassCalendarIndexResponse,
   tryParseExplicitCoordinates,
@@ -236,21 +238,31 @@ export async function listIndexableCalendarOwners(
   const filterType = filter?.ownerType;
   const filterId = (filter?.ownerId || '').trim();
 
-  if (!filterType || filterType === ClassCalendarOwnerType.School) {
-    const schoolsSnap = filterId
-      ? await db
-          .collection(FirestoreCollection.Schools)
-          .where('schoolId', '==', filterId)
-          .get()
-      : await db.collection(FirestoreCollection.Schools).get();
+  // Always load schools so instructor calendars sharing a school's calendar ID
+  // can be deduplicated (or redirected to the school on single-owner sync).
+  const allSchoolsSnap = await db.collection(FirestoreCollection.Schools).get();
+  const schoolRefs: SharedCalendarSchoolRef[] = [];
+  const enabledSchoolOwnerByDocId = new Map<string, IndexableCalendarOwner>();
 
-    for (const docSnap of schoolsSnap.docs) {
-      const school = docSnap.data() as Partial<School>;
-      if (school.classCheckInEnabled !== true) continue;
-      const calendarId = extractGoogleCalendarId(school.schoolClassGoogleCalendarId || '');
-      const ownerId = (school.schoolId || docSnap.id).trim();
-      if (!calendarId || !ownerId) continue;
-      owners.push({
+  for (const docSnap of allSchoolsSnap.docs) {
+    const school = docSnap.data() as Partial<School>;
+    const ownerId = (school.schoolId || docSnap.id).trim();
+    const calendarId = extractGoogleCalendarId(school.schoolClassGoogleCalendarId || '');
+    schoolRefs.push({
+      docId: docSnap.id,
+      schoolId: ownerId,
+      schoolName: (school.schoolName || ownerId).trim(),
+      schoolClassGoogleCalendarId: school.schoolClassGoogleCalendarId || '',
+      classCheckInEnabled: school.classCheckInEnabled === true,
+      ownerInstructorId: school.ownerInstructorId || '',
+      ownerMemberDocId: school.ownerMemberDocId || '',
+      managerInstructorIds: Array.isArray(school.managerInstructorIds)
+        ? school.managerInstructorIds
+        : [],
+    });
+
+    if (school.classCheckInEnabled === true && calendarId && ownerId) {
+      const indexable: IndexableCalendarOwner = {
         ownerType: ClassCalendarOwnerType.School,
         ownerId,
         ownerDocId: docSnap.id,
@@ -259,7 +271,14 @@ export async function listIndexableCalendarOwners(
         defaultLocation: buildSchoolLocationString(school),
         city: (school.schoolCity || '').trim(),
         country: (school.schoolCountry || '').trim(),
-      });
+      };
+      enabledSchoolOwnerByDocId.set(docSnap.id, indexable);
+      if (
+        (!filterType || filterType === ClassCalendarOwnerType.School) &&
+        (!filterId || ownerId === filterId || docSnap.id === filterId)
+      ) {
+        owners.push(indexable);
+      }
     }
   }
 
@@ -273,10 +292,35 @@ export async function listIndexableCalendarOwners(
 
     for (const docSnap of instructorsSnap.docs) {
       const instructor = docSnap.data() as Partial<InstructorPublicData>;
-      if (instructor.classCheckInEnabled !== true) continue;
       const calendarId = extractGoogleCalendarId(instructor.publicClassGoogleCalendarId || '');
       const ownerId = (instructor.instructorId || docSnap.id).trim();
       if (!calendarId || !ownerId) continue;
+
+      const linkedSchool = findLinkedSchoolForInstructorCalendar(
+        {
+          docId: docSnap.id,
+          instructorId: ownerId,
+          primarySchoolId: instructor.primarySchoolId || '',
+          publicClassGoogleCalendarId: instructor.publicClassGoogleCalendarId || '',
+          classCheckInSeparateFromSchool: instructor.classCheckInSeparateFromSchool === true,
+        },
+        schoolRefs,
+        { requireCheckInEnabled: true },
+      );
+
+      if (linkedSchool) {
+        // On a targeted instructor sync, redirect to the linked school owner;
+        // on a full refresh, skip so we never duplicate the school's classes.
+        if (filterType === ClassCalendarOwnerType.Instructor) {
+          const schoolOwner = enabledSchoolOwnerByDocId.get(linkedSchool.docId);
+          if (schoolOwner) {
+            owners.push(schoolOwner);
+          }
+        }
+        continue;
+      }
+
+      if (instructor.classCheckInEnabled !== true) continue;
       owners.push({
         ownerType: ClassCalendarOwnerType.Instructor,
         ownerId,
@@ -404,6 +448,21 @@ export async function syncCalendarsToIndex(
       }`;
       logger.warn('Failed to sync calendar to class_index:', msg);
       errors.push(msg);
+    }
+  }
+
+  // During a full refresh, remove stale index entries belonging to owners that
+  // disabled check-in or now redirect to an associated school calendar.
+  if (!options.ownerType && !options.ownerId && errors.length === 0) {
+    const activeOwnerKeys = new Set(owners.map((o) => `${o.ownerType}:${o.ownerId}`));
+    const allIndexedSnap = await db.collection(FirestoreCollection.ClassIndex).get();
+    for (const docSnap of allIndexedSnap.docs) {
+      const data = docSnap.data() as { ownerType?: string; ownerId?: string };
+      const key = `${data.ownerType || ''}:${data.ownerId || ''}`;
+      if (!activeOwnerKeys.has(key)) {
+        await docSnap.ref.delete();
+        entriesRemoved++;
+      }
     }
   }
 

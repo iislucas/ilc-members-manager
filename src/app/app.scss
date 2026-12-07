@@ -9,6 +9,7 @@
   align-items: stretch;
   min-height: 100vh;
   width: 100%;
+  overflow-x: clip;
 }
 
 main {
@@ -217,8 +218,8 @@ main {
 
 .share-page-link {
   position: fixed;
-  bottom: 0.4em;
-  left: 0.6em;
+  bottom: calc(0.4em + env(safe-area-inset-bottom, 0px));
+  left: calc(0.6em + env(safe-area-inset-left, 0px));
   font-size: 0.7em;
   color: $text-secondary;
   background: rgba(255, 255, 255, 0.95);
@@ -271,8 +272,8 @@ main {
 
 .version-badge {
   position: fixed;
-  bottom: 0.4em;
-  right: 0.6em;
+  bottom: calc(0.4em + env(safe-area-inset-bottom, 0px));
+  right: calc(0.6em + env(safe-area-inset-right, 0px));
   font-size: 0.6em;
   color: #777;
   background: #fff;
