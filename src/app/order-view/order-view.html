@@ -27,19 +27,31 @@
   } @else if (order(); as o) {
     <div class="order-details-card">
       <div class="card-header">
-        <div
-          class="kind-tag"
-          [class.ss]="o.ilcAppOrderKind === OrderKind.Squarespace"
-        >
-          @switch (o.ilcAppOrderKind) {
-            @case (OrderKind.Squarespace) {
-              Squarespace
+        <div class="header-tags">
+          <div
+            class="kind-tag"
+            [class.ss]="o.ilcAppOrderKind === OrderKind.Squarespace"
+          >
+            @switch (o.ilcAppOrderKind) {
+              @case (OrderKind.Squarespace) {
+                Squarespace
+              }
+              @case (OrderKind.Stripe) { Stripe }
+              @default { Legacy Import }
             }
-            @case (OrderKind.Stripe) { Stripe }
-            @default { Legacy Import }
+          </div>
+          @if (isRefundedStripeOrder()) {
+            <div class="refunded-tag">Refunded</div>
           }
         </div>
       </div>
+
+      @if (refundNotice()) {
+        <div class="refund-notice-banner" role="status">
+          <app-icon name="check"></app-icon>
+          <span>{{ refundNotice() }}</span>
+        </div>
+      }
 
       <div class="details-section">
         <div class="info-row">
@@ -105,6 +117,15 @@
                     <div class="menu-item" (click)="setOrderStatus(OrderStatus.Ignore); menuOpen.set(false)">
                       <app-icon name="close"></app-icon> <span>Mark as ignored</span>
                     </div>
+                    @if (canRefundVodOrder()) {
+                      <div class="menu-divider"></div>
+                      <div
+                        class="menu-item danger"
+                        (click)="openRefundModal(); menuOpen.set(false)"
+                      >
+                        <app-icon name="undo"></app-icon> <span>Refund video order...</span>
+                      </div>
+                    }
                   </div>
                 }
               </div>
@@ -166,5 +187,13 @@
         }
       </div>
     </div>
+
+    @if (refundModalOpen() && refundableStripeOrder(); as refundTarget) {
+      <app-refund-vod-order-modal
+        [order]="refundTarget"
+        (closed)="refundModalOpen.set(false)"
+        (refunded)="onOrderRefunded($event)"
+      ></app-refund-vod-order-modal>
+    }
   }
 </div>

@@ -58,6 +58,7 @@ import { Order, firestoreDocToOrder, OrderFsDoc, SquareSpaceOrder, SquareSpaceLi
 import { School, initSchool, SchoolFsDoc, firestoreDocToSchool } from '../../functions/src/data-model/schools';
 import { Counters } from '../../functions/src/data-model/system';
 import { VideoItem, VideoSeries, groupVideosIntoSeries, getVideoSeriesGroupingKey, firestoreDocToVideoItem, initVideoItem, VideoGrant, firestoreDocToVideoGrant, VideoProgress, firestoreDocToVideoProgress, VodStatus, VodAccessTier, GrantVideoAccessRequest, GrantVideoAccessResponse, SystemTagsDoc, SystemVideoTagsDoc, VideoTagMeta, initVideoTagMeta, TagItem, VideoTimeRange, MemberVideoTimeRanges, firestoreDocToMemberVideoTimeRanges, MemberVideoTimeRangesFsDoc } from '../../functions/src/data-model/vod';
+import { RefundVodOrderRequest, RefundVodOrderResult } from '../../functions/src/stripe-types';
 import { getStorage, ref as storageRef, deleteObject } from 'firebase/storage';
 import { FirebaseStateService, LoginStatus, UserDetails } from './firebase-state.service';
 import { countryCodeList, CountryCode, CountryCodesDoc } from './country-codes';
@@ -3081,6 +3082,31 @@ export class DataManagerService implements OnDestroy {
       'fulfillOrder',
     );
     await fn({ docId });
+  }
+
+  /**
+   * Issues a full Stripe refund for a one-time VOD Stripe Checkout order
+   * and updates the local order caches immediately.
+   */
+  async refundVodStripeOrder(
+    req: RefundVodOrderRequest,
+  ): Promise<RefundVodOrderResult> {
+    const fn = httpsCallable<RefundVodOrderRequest, RefundVodOrderResult>(
+      this.functions,
+      'refundVodStripeOrder',
+    );
+    const result = await fn(req);
+    try {
+      const snap = await getDoc(doc(this.db, 'orders', req.orderDocId));
+      if (snap.exists()) {
+        const refreshed = firestoreDocToOrder(snap);
+        this.orders.upsert(refreshed);
+        await this.syncService.upsertCachedEntry('admin_orders', 'docId', refreshed);
+      }
+    } catch (refreshErr) {
+      console.warn('Failed to refresh order cache after VOD refund:', refreshErr);
+    }
+    return result.data;
   }
 
   async createNextMemberId(countryCode: string): Promise<string> {

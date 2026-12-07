@@ -1,0 +1,132 @@
+<div class="modal-backdrop" (click)="onBackdropClick()">
+  <div
+    class="refund-modal-dialog"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="refund-modal-title"
+    (click)="$event.stopPropagation()"
+  >
+    <div class="modal-header">
+      <div class="header-title-group">
+        <div class="refund-icon-wrapper">
+          <app-icon name="undo" width="1.25rem" height="1.25rem"></app-icon>
+        </div>
+        <div>
+          <h3 id="refund-modal-title">Refund Stripe Video Order</h3>
+          <p class="header-subtitle">
+            Issues a full refund through Stripe for this Video on Demand purchase.
+          </p>
+        </div>
+      </div>
+      <button
+        type="button"
+        class="icon-only-button"
+        aria-label="Close"
+        [disabled]="submitting()"
+        (click)="onCancel()"
+      >
+        <app-icon name="close"></app-icon>
+      </button>
+    </div>
+
+    <div class="modal-body">
+      <div class="order-summary-card">
+        <div class="summary-row">
+          <span class="summary-label">Customer</span>
+          <span class="summary-value">
+            {{ order().customerName || "(No name)" }}
+            @if (order().customerEmail) {
+              <span class="summary-muted">({{ order().customerEmail }})</span>
+            }
+          </span>
+        </div>
+        <div class="summary-row">
+          <span class="summary-label">Item(s)</span>
+          <span class="summary-value">{{ itemSummary() }}</span>
+        </div>
+        <div class="summary-row">
+          <span class="summary-label">Refund Amount</span>
+          <span class="summary-value amount-highlight">{{ formattedAmount() }}</span>
+        </div>
+        @if (order().paymentIntentId) {
+          <div class="summary-row">
+            <span class="summary-label">Payment Intent</span>
+            <span class="summary-value mono">{{ order().paymentIntentId }}</span>
+          </div>
+        }
+      </div>
+
+      <div class="form-field">
+        <label for="refund-reason-select">Stripe Refund Reason</label>
+        <select
+          id="refund-reason-select"
+          [ngModel]="reason()"
+          (ngModelChange)="reason.set($event)"
+          [disabled]="submitting()"
+        >
+          <option value="requested_by_customer">Requested by customer</option>
+          <option value="duplicate">Duplicate purchase</option>
+          <option value="fraudulent">Fraudulent</option>
+        </select>
+      </div>
+
+      <label class="checkbox-field">
+        <input
+          type="checkbox"
+          [checked]="revokeAccess()"
+          (change)="revokeAccess.set($any($event.target).checked)"
+          [disabled]="submitting()"
+        />
+        <span class="checkbox-text">
+          <strong>Revoke video access granted by this order</strong>
+          <span class="checkbox-hint">
+            Removes only grants linked to this specific order; grants from other orders (e.g., a separate full-series purchase) stay intact.
+          </span>
+        </span>
+      </label>
+
+      <div class="form-field">
+        <label for="refund-note-input">Admin Note (optional)</label>
+        <textarea
+          id="refund-note-input"
+          rows="2"
+          maxlength="500"
+          placeholder="e.g., Purchased single part after buying full series..."
+          [ngModel]="note()"
+          (ngModelChange)="note.set($event)"
+          [disabled]="submitting()"
+        ></textarea>
+      </div>
+
+      @if (error()) {
+        <div class="error-banner" role="alert">
+          <app-icon name="error"></app-icon>
+          <span>{{ error() }}</span>
+        </div>
+      }
+    </div>
+
+    <div class="modal-footer">
+      <div class="footer-buttons">
+        <button
+          type="button"
+          class="subtle-button"
+          [disabled]="submitting()"
+          (click)="onCancel()"
+        >
+          Cancel
+        </button>
+        <button
+          type="button"
+          class="danger-button"
+          [disabled]="submitting()"
+          (click)="confirmRefund()"
+        >
+          <app-icon name="undo"></app-icon>
+          {{ submitting() ? "Issuing Refund..." : "Issue Full Refund (" + formattedAmount() + ")" }}
+        </button>
+      </div>
+      <app-activity-bar [active]="submitting()" label="Issuing Stripe refund..."></app-activity-bar>
+    </div>
+  </div>
+</div>

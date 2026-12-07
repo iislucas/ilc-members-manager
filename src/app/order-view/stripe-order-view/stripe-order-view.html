@@ -16,7 +16,13 @@
   </div>
   <div class="field">
     <label>Payment Status</label>
-    <div class="value">{{ order().paymentStatus || "—" }}</div>
+    <div class="value">
+      @if (isRefunded()) {
+        <span class="refunded-pill">REFUNDED</span>
+      } @else {
+        {{ order().paymentStatus || "—" }}
+      }
+    </div>
   </div>
   <div class="field">
     <label>Created</label>
@@ -26,6 +32,32 @@
     <label>Mode</label>
     <div class="value">{{ order().mode || "—" }}</div>
   </div>
+
+  @if (isRefunded()) {
+    <div class="field span-2">
+      <label>Refund Details</label>
+      <div class="value refund-details-box">
+        <div><strong>Refunded Amount:</strong> {{ formattedRefundAmount() }}</div>
+        @if (order().refundId) {
+          <div class="small"><strong>Stripe Refund ID:</strong> {{ order().refundId }}</div>
+        }
+        @if (order().refundedAt) {
+          <div class="small"><strong>Refunded At:</strong> {{ order().refundedAt | date: "medium" }}</div>
+        }
+        @if (order().refundedByEmail) {
+          <div class="small"><strong>Refunded By:</strong> {{ order().refundedByEmail }}</div>
+        }
+        @if (order().refundReason) {
+          <div class="small"><strong>Reason:</strong> {{ order().refundReason }}</div>
+        }
+        @if (order().revokedVideoGrantIds && order().revokedVideoGrantIds!.length > 0) {
+          <div class="small">
+            <strong>Revoked Video Grants:</strong> {{ order().revokedVideoGrantIds!.join(', ') }}
+          </div>
+        }
+      </div>
+    </div>
+  }
 
   <div class="field span-2">
     <label>Line Items</label>

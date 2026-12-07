@@ -1,6 +1,9 @@
 import { Component, computed, input } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { StripeOrder } from '../../../../functions/src/data-model/orders';
+import {
+  StripeOrder,
+  StripePaymentStatus,
+} from '../../../../functions/src/data-model/orders';
 
 @Component({
   selector: 'app-stripe-order-view',
@@ -10,6 +13,7 @@ import { StripeOrder } from '../../../../functions/src/data-model/orders';
   styleUrl: './stripe-order-view.scss',
 })
 export class StripeOrderView {
+  protected readonly StripePaymentStatus = StripePaymentStatus;
   order = input.required<StripeOrder>();
 
   // Human-readable label for the kind of Stripe event behind this order.
@@ -35,6 +39,20 @@ export class StripeOrderView {
     }
     const amount = (o.amountTotal / 100).toFixed(2);
     return `${amount} ${o.currency.toUpperCase()}`;
+  });
+
+  isRefunded = computed(() => {
+    const o = this.order();
+    return o.paymentStatus === StripePaymentStatus.Refunded || Boolean(o.refundId);
+  });
+
+  formattedRefundAmount = computed(() => {
+    const o = this.order();
+    const amount = o.refundedAmount ?? o.amountTotal;
+    if (amount == null || !o.currency) {
+      return '—';
+    }
+    return `${(amount / 100).toFixed(2)} ${o.currency.toUpperCase()}`;
   });
 
   formatLineAmount(amount: number, currency: string): string {

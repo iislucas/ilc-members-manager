@@ -284,6 +284,11 @@
                     <span class="status-badge" [class.fulfilled]="order['fulfillmentStatus'] === SquarespaceFulfillmentStatus.Fulfilled">
                       {{ order['fulfillmentStatus'] || 'PENDING' }}
                     </span>
+                  } @else if (
+                    order.ilcAppOrderKind === OrderKind.Stripe &&
+                    (order.paymentStatus === StripePaymentStatus.Refunded || order.refundId)
+                  ) {
+                    <span class="status-badge refunded">REFUNDED</span>
                   } @else {
                     <span class="status-badge fulfilled">FULFILLED</span>
                   }
@@ -339,6 +344,12 @@
                       <div class="menu-item" (click)="markAsIgnored(order, $event)">
                         <app-icon name="close"></app-icon> <span>Mark as ignored</span>
                       </div>
+                      @if (isRefundableVodStripeOrder(order)) {
+                        <div class="menu-divider"></div>
+                        <div class="menu-item danger" (click)="openRefundModal(order, $event)">
+                          <app-icon name="undo"></app-icon> <span>Refund video order...</span>
+                        </div>
+                      }
                     </div>
                   }
                 </div>
@@ -348,5 +359,13 @@
         </tbody>
       </table>
     </div>
+  }
+
+  @if (refundTargetOrder(); as refundTarget) {
+    <app-refund-vod-order-modal
+      [order]="refundTarget"
+      (closed)="refundTargetOrder.set(null)"
+      (refunded)="onOrderRefunded($event)"
+    ></app-refund-vod-order-modal>
   }
 </div>
