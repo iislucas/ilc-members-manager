@@ -38,9 +38,9 @@ import {
 import { QrCodeComponent } from '../qr-code/qr-code.component';
 import { IconComponent } from '../../icons/icon.component';
 import { SpinnerComponent } from '../../spinner/spinner.component';
-import { AutocompleteComponent, DisplayFns } from '../../autocomplete/autocomplete';
+import { MemberSelectorComponent } from '../../member-selector/member-selector';
 import { SearchableSet } from '../../searchable-set';
-import { Member } from '../../../../functions/src/data-model/members';
+import { initMember, Member } from '../../../../functions/src/data-model/members';
 import { extractGoogleCalendarId } from '../../../../functions/src/calendar.types';
 import {
   addMonthsToYmdInclusive,
@@ -94,7 +94,7 @@ const METHOD_LABELS: Record<ClassCheckInMethod, string> = {
     QrCodeComponent,
     IconComponent,
     SpinnerComponent,
-    AutocompleteComponent,
+    MemberSelectorComponent,
   ],
   templateUrl: './class-attendance-admin.html',
   styleUrl: './class-attendance-admin.scss',
@@ -238,6 +238,7 @@ export class ClassAttendanceAdminComponent {
   // Inline Grant Classes / Monthly Pass form state.
   protected readonly showGrantForm = signal(false);
   protected readonly grantMember = signal<Member | null>(null);
+  protected readonly grantMemberQuery = signal('');
   protected readonly grantTargetSummary = signal<StudentCalendarAttendanceSummary | null>(null);
   protected readonly grantType = signal<ClassGrantType>(ClassGrantType.ClassCredits);
   protected readonly grantCredits = signal<number>(10);
@@ -268,6 +269,7 @@ export class ClassAttendanceAdminComponent {
 
   // Manual check-in state.
   protected readonly manualMember = signal<Member | null>(null);
+  protected readonly manualMemberQuery = signal('');
   protected readonly manualSubmitting = signal(false);
   protected readonly syncingIndex = signal(false);
   protected readonly confirmCancelDocId = signal<string | null>(null);
@@ -275,16 +277,11 @@ export class ClassAttendanceAdminComponent {
   protected readonly statusMessage = signal<string | null>(null);
   protected readonly errorMessage = signal<string | null>(null);
 
-  // SearchableSet of members available for manual check-in.
+  // SearchableSet of the school's or instructor's students for manual check-in and balance grants.
   protected readonly selectableMembersSet = new SearchableSet<'docId', Member>(
-    ['name', 'memberId', 'emails'],
+    ['memberId', 'name', 'emails', 'publicEmail'],
     'docId',
   );
-
-  protected readonly memberDisplayFns: DisplayFns<Member> = {
-    toChipId: (m) => m.memberId || m.docId,
-    toName: (m) => `(${m.memberId || 'Guest'}) ${m.name}`,
-  };
 
   protected readonly rankedClasses = computed<RankedClassProposal[]>(() =>
     rankCalendarClassesByTime(this.classes()),
@@ -485,16 +482,79 @@ export class ClassAttendanceAdminComponent {
       }
     });
 
-    // Populate selectable members for manual check-in and balance grants.
+    // Populate selectable students scoped to the current school or instructor
+    // (plus any student already tracked in this calendar's summaries or check-ins).
     effect(() => {
-      const byDocId = new Map<string, Member>();
+      const meta = this.ownerMeta();
+      if (!meta) {
+        this.selectableMembersSet.setEntries([]);
+        return;
+      }
+
+      const candidates = new Map<string, Member>();
       for (const m of this.dataService.members.entries()) {
-        byDocId.set(m.docId, m);
+        candidates.set(m.docId, m);
       }
       for (const m of this.dataService.myStudents.entries()) {
-        byDocId.set(m.docId, m);
+        candidates.set(m.docId, m);
       }
-      this.selectableMembersSet.setEntries([...byDocId.values()]);
+
+      const scoped = new Map<string, Member>();
+      const ownerIdUpper = meta.ownerId.trim().toUpperCase();
+      const ownerDocId = meta.ownerDocId.trim();
+
+      for (const m of candidates.values()) {
+        if (meta.ownerType === ClassCalendarOwnerType.School) {
+          const mSchoolId = (m.primarySchoolId || '').trim().toUpperCase();
+          const mSchoolDocId = (m.primarySchoolDocId || '').trim();
+          if (
+            (ownerIdUpper && mSchoolId === ownerIdUpper) ||
+            (ownerDocId && mSchoolDocId === ownerDocId)
+          ) {
+            scoped.set(m.docId, m);
+          }
+        } else {
+          const mInstId = (m.primaryInstructorId || '').trim().toUpperCase();
+          if (ownerIdUpper && mInstId === ownerIdUpper) {
+            scoped.set(m.docId, m);
+          }
+        }
+      }
+
+      // Always include students who already have an attendance summary or check-in
+      // on this calendar (e.g., visiting students from another school).
+      for (const s of this.summaries()) {
+        if (!s.memberDocId || scoped.has(s.memberDocId)) continue;
+        const existing = candidates.get(s.memberDocId);
+        if (existing) {
+          scoped.set(existing.docId, existing);
+        } else {
+          scoped.set(s.memberDocId, {
+            ...initMember(),
+            docId: s.memberDocId,
+            memberId: s.memberId || '',
+            name: s.memberName || s.memberId || s.memberDocId,
+            emails: s.memberEmail ? [s.memberEmail] : [],
+          });
+        }
+      }
+      for (const ci of this.checkIns()) {
+        if (!ci.memberDocId || scoped.has(ci.memberDocId)) continue;
+        const existing = candidates.get(ci.memberDocId);
+        if (existing) {
+          scoped.set(existing.docId, existing);
+        } else {
+          scoped.set(ci.memberDocId, {
+            ...initMember(),
+            docId: ci.memberDocId,
+            memberId: ci.memberId || '',
+            name: ci.memberName || ci.memberId || ci.memberDocId,
+            emails: ci.memberEmail ? [ci.memberEmail] : [],
+          });
+        }
+      }
+
+      this.selectableMembersSet.setEntries([...scoped.values()]);
     });
 
     // Load calendar classes, check-ins, summaries, and settings whenever owner resolves.
@@ -628,8 +688,11 @@ export class ClassAttendanceAdminComponent {
     if (summary) {
       this.grantTargetSummary.set(summary);
       this.grantMember.set(null);
+      this.grantMemberQuery.set('');
     } else {
       this.grantTargetSummary.set(null);
+      this.grantMember.set(null);
+      this.grantMemberQuery.set('');
     }
     const def = this.calendarSettings();
     if (def.defaultPaymentModel === ClassPaymentModel.Monthly) {
@@ -640,6 +703,12 @@ export class ClassAttendanceAdminComponent {
     }
     this.grantNotes.set('');
     this.showGrantForm.set(true);
+  }
+
+  protected clearGrantTargetSummary(): void {
+    this.grantTargetSummary.set(null);
+    this.grantMember.set(null);
+    this.grantMemberQuery.set('');
   }
 
   protected readonly selectedClassTooEarly = computed(() => {
@@ -711,6 +780,7 @@ export class ClassAttendanceAdminComponent {
       );
       this.showGrantForm.set(false);
       this.grantMember.set(null);
+      this.grantMemberQuery.set('');
       this.grantTargetSummary.set(null);
       this.grantNotes.set('');
       await this.loadSummaries(meta);
@@ -829,6 +899,7 @@ export class ClassAttendanceAdminComponent {
         memberDocId: member.docId,
       });
       this.manualMember.set(null);
+      this.manualMemberQuery.set('');
       this.statusMessage.set(
         res.alreadyCheckedIn
           ? `${member.name} was already checked in to "${classOpt.summary}".`
