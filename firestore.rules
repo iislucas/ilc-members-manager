@@ -314,14 +314,13 @@ service cloud.firestore {
       // School Chat channels & private student-to-managers DMs.
       // All mutations go through validated Callable Cloud Functions (school-chat-actions.ts).
       match /chat_channels/{channelId} {
-        function isChannelStudentDmOwner() {
-          let studentId = resource.data.get('studentMemberDocId', '');
-          return studentId != '' && studentId in getUserMemberDocIds();
+        function isChannelDmParticipant() {
+          return resource.data.participantMemberDocIds.hasAny(getUserMemberDocIds());
         }
-        allow read: if isAdmin() || isSchoolManager() || (
+        allow read: if isAdmin() || (
           hasAuthEmail() && (
-            (resource.data.get('kind', '') == 'channel' && isStudentInSchool()) ||
-            (resource.data.get('kind', '') == 'student_dm' && isChannelStudentDmOwner())
+            (resource.data.kind == 'channel' && (isSchoolManager() || isStudentInSchool())) ||
+            isChannelDmParticipant()
           )
         );
         allow write: if false;
@@ -330,17 +329,16 @@ service cloud.firestore {
           function canReadParentChannel() {
             let chPath = /databases/$(database)/documents/schools/$(schoolDocId)/chat_channels/$(channelId);
             return exists(chPath) && (
-              (get(chPath).data.get('kind', '') == 'channel' && isStudentInSchool()) ||
+              (get(chPath).data.get('kind', '') == 'channel' && (isSchoolManager() || isStudentInSchool())) ||
               (get(chPath).data.get('kind', '') == 'student_dm' &&
-                get(chPath).data.get('studentMemberDocId', '') != '' &&
-                get(chPath).data.get('studentMemberDocId', '') in getUserMemberDocIds())
+                get(chPath).data.get('participantMemberDocIds', []).hasAny(getUserMemberDocIds()))
             );
           }
-          allow read: if isAdmin() || isSchoolManager() || (hasAuthEmail() && canReadParentChannel());
+          allow read: if isAdmin() || (hasAuthEmail() && canReadParentChannel());
           allow write: if false;
 
           match /messages/{messageId} {
-            allow read: if isAdmin() || isSchoolManager() || (hasAuthEmail() && canReadParentChannel());
+            allow read: if isAdmin() || (hasAuthEmail() && canReadParentChannel());
             allow write: if false;
           }
         }

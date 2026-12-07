@@ -137,6 +137,27 @@ export class HeaderComponent {
     this.actionQueue.openDialog();
   }
 
+  // Reactive Sign In href so returnUrl always matches the current route even
+  // under zoneless change detection after client-side navigations.
+  signInHref = computed(() => {
+    const current = this.routingService.currentUrl();
+    let path = '';
+    if (current) {
+      try {
+        const parsed = new URL(current);
+        path = `${parsed.pathname}${parsed.search}`;
+      } catch {
+        path = typeof window !== 'undefined' ? `${window.location.pathname}${window.location.search}` : '';
+      }
+    } else if (typeof window !== 'undefined') {
+      path = `${window.location.pathname}${window.location.search}`;
+    }
+    if (path.startsWith('/')) {
+      path = path.substring(1);
+    }
+    return path ? `/login?returnUrl=${encodeURIComponent(path)}` : '/login';
+  });
+
   // Encodes the current URL (path + query params, without the leading slash)
   // for use as a returnUrl parameter on the login page.
   encodeCurrentUrl(): string {

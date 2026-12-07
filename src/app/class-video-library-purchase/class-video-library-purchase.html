@@ -203,7 +203,7 @@
                       <button
                         type="button"
                         class="primary-button pay-btn"
-                        (click)="routingService.navigateToParts(['login'])"
+                        (click)="routingService.navigateTo(routingService.hrefForView(Views.Login, { returnUrl: '/class-video-library-subscription' }))"
                       >
                         <app-icon name="person"></app-icon>
                         <span>Sign In to Subscribe</span>
@@ -323,7 +323,7 @@
                 <button
                   type="button"
                   class="primary-button pay-btn"
-                  (click)="routingService.navigateToParts(['login'])"
+                  (click)="routingService.navigateTo(routingService.hrefForView(Views.Login, { returnUrl: '/class-video-library-subscription' }))"
                 >
                   <app-icon name="person"></app-icon>
                   <span>Sign In to Subscribe</span>

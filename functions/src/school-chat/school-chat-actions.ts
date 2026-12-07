@@ -61,8 +61,8 @@ import {
   UpdateSchoolChatSubscriptionResponse,
   UpdateSchoolChatThreadTitleRequest,
   UpdateSchoolChatThreadTitleResponse,
+  buildDirectDmChannelId,
   buildSchoolChatNotificationDocId,
-  buildStudentDmChannelId,
   buildThreadReadKey,
   deriveThreadTitleFromBody,
   firestoreDocToSchoolChatChannel,
@@ -216,6 +216,12 @@ async function loadSchoolAndCaller(
         return {
           memberDocId: mId,
           inSchool: mirrorSnap.exists || matchesPrimary,
+          isManagerProfile:
+            mId === school.ownerMemberDocId ||
+            Boolean(
+              memberData?.instructorId &&
+                schoolManagerInstIds.has(String(memberData.instructorId).trim().toUpperCase()),
+            ),
           name: (memberData?.name || '').trim(),
         };
       }),
@@ -226,6 +232,7 @@ async function loadSchoolAndCaller(
       ? memberChecks.find((c) => c.memberDocId === preferred)
       : undefined;
     const schoolStudentMatch = memberChecks.find((c) => c.inSchool);
+    const schoolManagerMatch = memberChecks.find((c) => c.isManagerProfile);
 
     if (preferredMatch?.inSchool) {
       isStudentInSchool = true;
@@ -237,6 +244,7 @@ async function loadSchoolAndCaller(
 
     const activeMemberDocId =
       (preferred && memberDocIds.includes(preferred) ? preferred : undefined) ||
+      (isSchoolManager ? schoolManagerMatch?.memberDocId : undefined) ||
       matchingStudentMemberDocId ||
       memberDocIds[0];
     const activeProfile = memberChecks.find((c) => c.memberDocId === activeMemberDocId);
@@ -289,17 +297,25 @@ function assertCanAccessChannel(
   caller: SchoolChatCallerContext,
   channel: SchoolChatChannel,
 ): void {
-  if (caller.isAdmin || caller.isSchoolManager) return;
+  if (caller.isAdmin) return;
   if (channel.kind === SchoolChatChannelKind.Channel) {
-    if (!caller.isStudentInSchool) {
+    if (!caller.isSchoolManager && !caller.isStudentInSchool) {
       throw new HttpsError('permission-denied', 'You must belong to this school to access its chat.');
     }
     return;
   }
   if (channel.kind === SchoolChatChannelKind.StudentDm) {
+    if (Array.isArray(channel.participantMemberDocIds) && channel.participantMemberDocIds.length > 0) {
+      const isParticipant = channel.participantMemberDocIds.some(
+        (id) => caller.memberDocIds.includes(id) || caller.activeMemberDocId === id,
+      );
+      if (isParticipant) return;
+      throw new HttpsError('permission-denied', 'You do not have access to this direct message.');
+    }
+    // Legacy fallback for pre-1:1 DM docs without participantMemberDocIds
     if (
-      channel.studentMemberDocId &&
-      caller.memberDocIds.includes(channel.studentMemberDocId)
+      caller.isSchoolManager ||
+      (channel.studentMemberDocId && caller.memberDocIds.includes(channel.studentMemberDocId))
     ) {
       return;
     }
@@ -432,11 +448,17 @@ async function dispatchSchoolChatNotifications(params: {
         recipientDocIds.add(mId);
       }
     } else if (channel.kind === SchoolChatChannelKind.StudentDm) {
-      for (const mId of managerDocIds) {
-        recipientDocIds.add(mId);
-      }
-      if (channel.studentMemberDocId) {
-        recipientDocIds.add(channel.studentMemberDocId);
+      if (Array.isArray(channel.participantMemberDocIds) && channel.participantMemberDocIds.length > 0) {
+        for (const pId of channel.participantMemberDocIds) {
+          if (pId) recipientDocIds.add(pId);
+        }
+      } else {
+        for (const mId of managerDocIds) {
+          recipientDocIds.add(mId);
+        }
+        if (channel.studentMemberDocId) {
+          recipientDocIds.add(channel.studentMemberDocId);
+        }
       }
     }
 
@@ -526,6 +548,7 @@ async function dispatchSchoolChatNotifications(params: {
             schoolName: school.schoolName,
             channelName: channel.name,
             channelKind: channel.kind,
+            authorName: caller.displayName,
             isRecipientStudent,
           });
           const topicPrefix = threadTitle ? `[${threadTitle}] ` : '';
@@ -736,7 +759,7 @@ export async function saveSchoolChatChannelCore(
 }
 
 // ---------------------------------------------------------------------------
-// 3. Get or Create Private Student-to-Managers DM Channel
+// 3. Get or Create Private 1:1 DM Channel (Student <-> Instructor/Manager or Instructor <-> Instructor)
 // ---------------------------------------------------------------------------
 
 export async function ensureSchoolStudentDmCore(
@@ -748,39 +771,93 @@ export async function ensureSchoolStudentDmCore(
     db,
     auth,
     req.schoolDocId,
-    req.studentMemberDocId,
+    req.memberDocId || req.studentMemberDocId,
   );
   if (!school.chatEnabled) {
     throw new HttpsError('failed-precondition', 'School Chat is not enabled for this school.');
   }
 
-  let targetStudentDocId = (req.studentMemberDocId || '').trim();
-  if (!targetStudentDocId) {
+  const managerDocIds = await collectSchoolManagerMemberDocIds(db, school);
+  const reqStudentId = (req.studentMemberDocId || '').trim();
+  const reqInstructorId = (req.instructorMemberDocId || '').trim();
+
+  let instructorDocId = reqInstructorId;
+  let otherMemberDocId = reqStudentId;
+
+  if (!caller.isSchoolManager && !caller.isAdmin) {
+    // Student initiating a 1:1 DM with a specific school instructor/manager
     if (!caller.isStudentInSchool) {
+      throw new HttpsError('permission-denied', 'You must belong to this school to message its instructors.');
+    }
+    if (otherMemberDocId && !caller.memberDocIds.includes(otherMemberDocId)) {
+      throw new HttpsError('permission-denied', 'You can only start direct messages from your own profile.');
+    }
+    otherMemberDocId = otherMemberDocId || caller.activeMemberDocId;
+
+    if (!instructorDocId) {
+      const availableInstructors = Array.from(managerDocIds).filter(
+        (id) => id && !caller.memberDocIds.includes(id),
+      );
+      if (availableInstructors.length === 1) {
+        instructorDocId = availableInstructors[0];
+      } else if (availableInstructors.length === 0) {
+        throw new HttpsError('failed-precondition', 'This school has no instructors configured for direct messages.');
+      } else {
+        throw new HttpsError('invalid-argument', 'Please select an instructor or manager to message.');
+      }
+    } else if (!managerDocIds.has(instructorDocId)) {
       throw new HttpsError(
-        'invalid-argument',
-        'studentMemberDocId is required when starting a direct message as a manager.',
+        'permission-denied',
+        'Direct messages can only be started with an instructor or manager of this school.',
       );
     }
-    targetStudentDocId = caller.activeMemberDocId;
+  } else {
+    // School manager/instructor or HQ admin initiating a 1:1 DM
+    if (reqStudentId && reqInstructorId) {
+      otherMemberDocId = reqStudentId;
+      instructorDocId = reqInstructorId;
+    } else if (reqStudentId) {
+      otherMemberDocId = reqStudentId;
+      instructorDocId = caller.activeMemberDocId;
+    } else if (reqInstructorId) {
+      // Instructor/manager messaging another instructor/manager of the school
+      if (!managerDocIds.has(reqInstructorId)) {
+        throw new HttpsError(
+          'permission-denied',
+          'Selected recipient is not an instructor or manager of this school.',
+        );
+      }
+      otherMemberDocId = caller.activeMemberDocId;
+      instructorDocId = reqInstructorId;
+    } else {
+      throw new HttpsError(
+        'invalid-argument',
+        'Please specify a student or instructor to message.',
+      );
+    }
   }
 
-  const isSelf = caller.memberDocIds.includes(targetStudentDocId);
-  if (!isSelf && !caller.isSchoolManager && !caller.isAdmin) {
-    throw new HttpsError('permission-denied', 'You can only open your own Message Instructors chat.');
-  }
-  if (isSelf && !caller.isStudentInSchool && !caller.isSchoolManager && !caller.isAdmin) {
-    throw new HttpsError('permission-denied', 'You must belong to this school to message its instructors.');
+  if (!otherMemberDocId || !instructorDocId || otherMemberDocId === instructorDocId) {
+    throw new HttpsError('invalid-argument', 'Cannot start a direct message with yourself.');
   }
 
-  const studentSnap = await db.collection(FirestoreCollection.Members).doc(targetStudentDocId).get();
-  if (!studentSnap.exists) {
-    throw new HttpsError('not-found', 'Student member profile not found.');
+  const [otherSnap, instructorSnap] = await Promise.all([
+    db.collection(FirestoreCollection.Members).doc(otherMemberDocId).get(),
+    db.collection(FirestoreCollection.Members).doc(instructorDocId).get(),
+  ]);
+  if (!otherSnap.exists) {
+    throw new HttpsError('not-found', 'Member profile not found.');
   }
-  const student = studentSnap.data() as Partial<Member>;
-  const studentName = (student.name || '').trim() || targetStudentDocId;
+  if (!instructorSnap.exists) {
+    throw new HttpsError('not-found', 'Instructor profile not found.');
+  }
+  const otherMember = otherSnap.data() as Partial<Member>;
+  const instructorMember = instructorSnap.data() as Partial<Member>;
+  const otherName = (otherMember.name || '').trim() || otherMemberDocId;
+  const instructorName = (instructorMember.name || '').trim() || instructorDocId;
 
-  const dmChannelId = buildStudentDmChannelId(targetStudentDocId);
+  const participantMemberDocIds = [otherMemberDocId, instructorDocId].sort();
+  const dmChannelId = buildDirectDmChannelId(otherMemberDocId, instructorDocId);
   const channelRef = schoolRef.collection(FirestoreSubcollection.ChatChannels).doc(dmChannelId);
   const existingSnap = await channelRef.get();
   if (existingSnap.exists) {
@@ -796,15 +873,22 @@ export async function ensureSchoolStudentDmCore(
     schoolId: school.schoolId,
     schoolName: school.schoolName,
     kind: SchoolChatChannelKind.StudentDm,
-    name: studentName,
-    description: `Private conversation between ${studentName} and ${school.schoolName} instructors/managers.`,
+    name: `${otherName} & ${instructorName}`,
+    description: `Private direct message between ${otherName} and ${instructorName}.`,
     postingPolicy: SchoolChatPostingPolicy.Everyone,
     defaultSubscribed: true,
     sortOrder: 1000,
     archived: false,
-    studentMemberDocId: targetStudentDocId,
-    studentMemberName: studentName,
-    studentMemberId: student.memberId || '',
+    participantMemberDocIds,
+    participantNames: {
+      [otherMemberDocId]: otherName,
+      [instructorDocId]: instructorName,
+    },
+    instructorMemberDocId: instructorDocId,
+    instructorName,
+    studentMemberDocId: otherMemberDocId,
+    studentMemberName: otherName,
+    studentMemberId: otherMember.memberId || '',
     threadCount: 0,
     messageCount: 0,
     createdAt: now,

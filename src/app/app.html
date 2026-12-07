@@ -543,6 +543,21 @@
       <app-spinner class="app-data-loading">Loading app data...</app-spinner>
     } @else if (incompleteProfile()) {
       <app-complete-profile></app-complete-profile>
+    } @else if (isSchoolChatView()) {
+      <!-- Persistent School Chat shell across /chat, /chat/:school/:ch, and /chat/:school/:ch/:thr
+           so switching channels/threads never remounts the component or tears down listeners. -->
+      @defer (prefetch on idle) {
+        <app-school-chat
+          [routeSchoolDocId]="schoolChatRouteSchoolDocId()"
+          [routeChannelId]="schoolChatRouteChannelId()"
+          [routeThreadId]="schoolChatRouteThreadId()"
+          (titleLoaded)="onChatTitleLoaded($event)"
+        ></app-school-chat>
+      } @loading (minimum 150ms) {
+        <app-spinner class="view-loading">Loading school chat...</app-spinner>
+      } @placeholder {
+        <div></div>
+      }
     } @else {
       <!-- Restricted page, logged in, data loaded -->
       @switch (currentView()) {
@@ -1302,44 +1317,6 @@
             ></app-member-support>
           } @loading (minimum 150ms) {
             <app-spinner class="view-loading">Loading conversation...</app-spinner>
-          } @placeholder {
-            <div></div>
-          }
-        }
-        @case (Views.SchoolChat) {
-          @defer (prefetch on idle) {
-            <app-school-chat
-              (titleLoaded)="onChatTitleLoaded($event)"
-            ></app-school-chat>
-          } @loading (minimum 150ms) {
-            <app-spinner class="view-loading">Loading school chat...</app-spinner>
-          } @placeholder {
-            <div></div>
-          }
-        }
-        @case (Views.SchoolChatChannel) {
-          @defer (prefetch on idle) {
-            <app-school-chat
-              [routeSchoolDocId]="routingService.signals[Views.SchoolChatChannel].pathVars.schoolDocId()"
-              [routeChannelId]="routingService.signals[Views.SchoolChatChannel].pathVars.channelId()"
-              (titleLoaded)="onChatTitleLoaded($event)"
-            ></app-school-chat>
-          } @loading (minimum 150ms) {
-            <app-spinner class="view-loading">Loading school chat...</app-spinner>
-          } @placeholder {
-            <div></div>
-          }
-        }
-        @case (Views.SchoolChatThread) {
-          @defer (prefetch on idle) {
-            <app-school-chat
-              [routeSchoolDocId]="routingService.signals[Views.SchoolChatThread].pathVars.schoolDocId()"
-              [routeChannelId]="routingService.signals[Views.SchoolChatThread].pathVars.channelId()"
-              [routeThreadId]="routingService.signals[Views.SchoolChatThread].pathVars.threadId()"
-              (titleLoaded)="onChatTitleLoaded($event)"
-            ></app-school-chat>
-          } @loading (minimum 150ms) {
-            <app-spinner class="view-loading">Loading school chat...</app-spinner>
           } @placeholder {
             <div></div>
           }

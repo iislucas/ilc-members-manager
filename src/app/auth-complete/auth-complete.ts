@@ -29,6 +29,9 @@ import { AppPathPatterns, Views } from '../app.config';
 import { FirebaseStateService, LoginStatus } from '../firebase-state.service';
 import {
   EmailLinkIntent,
+  clearPendingLoginRedirect,
+  extractReturnPathFromUrl,
+  readPendingLoginRedirect,
   sanitizeInternalReturnPath,
 } from '../inline-auth/auth-link-return';
 import { emailLinkErrorMessage } from '../inline-auth/auth-error-messages';
@@ -50,6 +53,7 @@ export class AuthCompleteComponent {
   private destroyRef = inject(DestroyRef);
 
   private viewSignals = this.routingService.signals[Views.AuthComplete];
+  private initialHref = typeof window !== 'undefined' ? window.location.href : '';
 
   readonly EmailLinkIntent = EmailLinkIntent;
 
@@ -61,9 +65,17 @@ export class AuthCompleteComponent {
 
   isResetIntent = computed(() => this.intent() === EmailLinkIntent.ResetPassword);
 
-  destinationPath = computed(() =>
-    sanitizeInternalReturnPath(this.viewSignals.urlParams.returnTo()),
-  );
+  destinationPath = computed(() => {
+    const rawReturnTo = this.viewSignals.urlParams.returnTo();
+    if (rawReturnTo) {
+      // Explicit returnTo param was provided (even if invalid/external — reject unsafe values cleanly)
+      return sanitizeInternalReturnPath(rawReturnTo);
+    }
+    return (
+      extractReturnPathFromUrl(this.initialHref) ||
+      readPendingLoginRedirect()
+    );
+  });
 
   loginHref = computed(() => {
     const dest = this.destinationPath();
@@ -199,6 +211,7 @@ export class AuthCompleteComponent {
       document.documentElement.classList.remove('auth-preboot', 'auth-preboot-reset');
     }
     const target = this.destinationPath();
+    clearPendingLoginRedirect();
     this.routingService.navigateTo(target, {
       clearUrlParams: true,
       replaceState: true,

@@ -41,6 +41,7 @@ import { AuthBlockReason } from '../../functions/src/data-model/auth';
 import { authBlockReasonOf } from './inline-auth/auth-error-messages';
 import {
   buildAuthCompleteActionUrl,
+  clearPendingLoginRedirect,
   EMAIL_LINK_QUERY_PARAMS,
   EmailLinkIntent,
 } from './inline-auth/auth-link-return';
@@ -937,6 +938,7 @@ export class FirebaseStateService {
       this.passwordSavedNotice.set(false);
       this.completedEmailLinkSignIn.set(null);
       forgetRememberedLogin();
+      clearPendingLoginRedirect();
       this.loginStatus.set(LoginStatus.SignedOut);
       this.isAuthReady.set(false);
       this.isAuthSyncing.set(false);

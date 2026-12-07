@@ -109,8 +109,11 @@ describe('SchoolChatComponent (3-level hierarchy)', () => {
   ];
 
   let accessibleSchoolsSignal: WritableSignal<SchoolChatAccessEntry[]>;
+  let channelsEmitCb: ((channels: SchoolChatChannel[]) => void) | null;
+  let threadsEmitCb: ((threads: SchoolChatThread[]) => void) | null;
   let mockChatService: {
     accessibleChatSchools: WritableSignal<SchoolChatAccessEntry[]>;
+    getSchoolInstructors: ReturnType<typeof vi.fn>;
     watchSchoolChannels: ReturnType<typeof vi.fn>;
     watchMemberState: ReturnType<typeof vi.fn>;
     watchChannelThreads: ReturnType<typeof vi.fn>;
@@ -131,6 +134,8 @@ describe('SchoolChatComponent (3-level hierarchy)', () => {
   };
 
   beforeEach(async () => {
+    channelsEmitCb = null;
+    threadsEmitCb = null;
     accessibleSchoolsSignal = signal<SchoolChatAccessEntry[]>([
       {
         school: parisSchool,
@@ -142,7 +147,12 @@ describe('SchoolChatComponent (3-level hierarchy)', () => {
 
     mockChatService = {
       accessibleChatSchools: accessibleSchoolsSignal,
+      getSchoolInstructors: vi.fn().mockReturnValue([
+        { memberDocId: 'm_mgr', instructorId: '15', name: 'Lucas Dixon', isOwner: true },
+        { memberDocId: 'm_mgr2', instructorId: '22', name: 'Claire Instructor', isOwner: false },
+      ]),
       watchSchoolChannels: vi.fn((_s, _m, _ids, cb) => {
+        channelsEmitCb = cb;
         cb(sampleChannels);
         return () => {};
       }),
@@ -159,8 +169,9 @@ describe('SchoolChatComponent (3-level hierarchy)', () => {
         cb(st);
         return () => {};
       }),
-      watchChannelThreads: vi.fn((_s, _ch, cb) => {
-        cb(sampleThreads);
+      watchChannelThreads: vi.fn((_s, chId, cb) => {
+        threadsEmitCb = cb;
+        cb(chId.startsWith('dm_') ? [] : sampleThreads);
         return () => {};
       }),
       watchThreadMessages: vi.fn((_s, _ch, _thr, cb) => {
@@ -184,10 +195,15 @@ describe('SchoolChatComponent (3-level hierarchy)', () => {
         success: true,
         channel: {
           ...sampleChannels[1],
-          docId: 'dm_m_alice',
+          docId: 'dm_m_alice__m_mgr',
           kind: SchoolChatChannelKind.StudentDm,
-          name: 'Alice Student',
+          name: 'Alice Student & Lucas Dixon',
+          participantMemberDocIds: ['m_alice', 'm_mgr'],
+          participantNames: { m_alice: 'Alice Student', m_mgr: 'Lucas Dixon' },
+          instructorMemberDocId: 'm_mgr',
+          instructorName: 'Lucas Dixon',
           studentMemberDocId: 'm_alice',
+          studentMemberName: 'Alice Student',
         },
       }),
       saveChannel: vi.fn(),
@@ -226,10 +242,8 @@ describe('SchoolChatComponent (3-level hierarchy)', () => {
     fixture.detectChanges();
   });
 
-  it('shows Level 2 topics list in #general and creates a new topic via SchoolChatService', async () => {
-    component.selectChannel(sampleChannels[1]); // #general
-    fixture.detectChanges();
-
+  it('defaults to #general, lists topics, and creates a new topic via SchoolChatService', async () => {
+    expect(component.selectedChannelId()).toBe('general');
     expect(component.canPostInActiveChannel()).toBe(true);
     const el = fixture.nativeElement as HTMLElement;
     expect(el.textContent).toContain('Where is tonight class?');
@@ -290,5 +304,52 @@ describe('SchoolChatComponent (3-level hierarchy)', () => {
     const el = fixture.nativeElement as HTMLElement;
     expect(el.querySelector('.chat-readonly-footer')).toBeTruthy();
     expect(el.querySelector('app-chat-composer')).toBeNull();
+  });
+
+  it('lists each unique school instructor in Direct Messages and lets a student post immediately in an empty 1:1 DM', async () => {
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.textContent).toContain('Lucas Dixon');
+    expect(el.textContent).toContain('Claire Instructor');
+    expect(el.textContent).not.toContain('Message Instructors');
+
+    const lucasItem = component.instructorDmItems()[0];
+    await component.openDmWithInstructor(lucasItem.instructor, lucasItem.channel);
+    fixture.detectChanges();
+
+    expect(mockChatService.ensureStudentDm).toHaveBeenCalledWith(
+      expect.objectContaining({
+        schoolDocId: 'sch_paris',
+        instructorMemberDocId: 'm_mgr',
+      }),
+    );
+    expect(component.selectedChannelId()).toBe('dm_m_alice__m_mgr');
+    expect(component.canPostInActiveChannel()).toBe(true);
+    // Pinned composer is immediately available even before any thread exists in the DM
+    expect(el.querySelector('app-chat-composer')).toBeTruthy();
+
+    // Even if a partial channels snapshot arrives without the DM yet, it must NOT clobber the active DM!
+    channelsEmitCb?.(sampleChannels);
+    fixture.detectChanges();
+    expect(component.selectedChannelId()).toBe('dm_m_alice__m_mgr');
+
+    // Sending directly from the empty DM composer creates the first thread
+    component.draftText.set('Hi Lucas, quick question about Saturday class!');
+    await component.sendFirstDmMessage();
+    expect(mockChatService.createThread).toHaveBeenCalledWith(
+      expect.objectContaining({
+        schoolDocId: 'sch_paris',
+        channelId: 'dm_m_alice__m_mgr',
+        bodyText: 'Hi Lucas, quick question about Saturday class!',
+      }),
+    );
+  });
+
+  it('does not tear down Level 2 thread listener when channels snapshot emits updated objects for the same channel', () => {
+    const initialCalls = mockChatService.watchChannelThreads.mock.calls.length;
+    // Emit fresh channel object references with the same channel IDs
+    channelsEmitCb?.(sampleChannels.map((c) => ({ ...c, messageCount: c.messageCount + 1 })));
+    fixture.detectChanges();
+    expect(mockChatService.watchChannelThreads.mock.calls.length).toBe(initialCalls);
+    expect(threadsEmitCb).toBeTruthy();
   });
 });

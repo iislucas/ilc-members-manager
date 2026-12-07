@@ -18,12 +18,13 @@ import {
   input,
   output,
   signal,
+  untracked,
   ViewChild,
 } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Unsubscribe } from 'firebase/firestore';
-import { SchoolChatService } from '../school-chat.service';
+import { SchoolChatInstructorEntry, SchoolChatService } from '../school-chat.service';
 import { FirebaseStateService } from '../../firebase-state.service';
 import { RoutingService } from '../../routing.service';
 import { AppPathPatterns, Views } from '../../app.config';
@@ -53,7 +54,9 @@ import {
   SchoolChatPostingPolicy,
   SchoolChatReplyRef,
   SchoolChatThread,
-  buildStudentDmChannelId,
+  buildDirectDmChannelId,
+  buildThreadReadKey,
+  getDmCounterpartName,
   isChannelSubscribed,
   isChannelUnread,
   isThreadUnread,
@@ -195,6 +198,11 @@ export class SchoolChatComponent {
     return schools.find((s) => s.school.docId === targetId) || schools[0];
   });
 
+  // Primitive keys so effects never tear down & re-subscribe Firestore listeners
+  // when object references inside `accessibleSchools()` or `channels()` refresh.
+  readonly activeSchoolDocId = computed(() => this.activeSchoolEntry()?.school.docId || '');
+  readonly activeMemberDocId = computed(() => this.activeSchoolEntry()?.memberDocId || '');
+
   readonly isAdmin = computed(() => Boolean(this.firebaseState.user()?.isAdmin));
   readonly isManagerOrAdmin = computed(
     () => Boolean(this.activeSchoolEntry()?.isManager) || this.isAdmin(),
@@ -208,10 +216,12 @@ export class SchoolChatComponent {
     for (const p of user.memberProfiles || []) {
       if (p.docId) ids.add(p.docId);
     }
-    const entryId = this.activeSchoolEntry()?.memberDocId;
+    const entryId = this.activeMemberDocId();
     if (entryId) ids.add(entryId);
-    return Array.from(ids);
+    return Array.from(ids).sort();
   });
+
+  readonly myMemberDocIdsKey = computed(() => this.myMemberDocIds().join(','));
 
   readonly sharedChannels = computed(() =>
     this.channels().filter((c) => c.kind === SchoolChatChannelKind.Channel && !c.archived),
@@ -221,21 +231,50 @@ export class SchoolChatComponent {
     this.channels().filter((c) => c.kind === SchoolChatChannelKind.StudentDm && !c.archived),
   );
 
-  readonly myStudentDmChannel = computed(() => {
+  /** Unique instructors & managers of the active school (excluding the signed-in user). */
+  readonly schoolInstructors = computed<SchoolChatInstructorEntry[]>(() => {
+    const school = this.activeSchoolEntry()?.school;
+    if (!school) return [];
     const myIds = new Set(this.myMemberDocIds());
-    return (
-      this.dmChannels().find(
-        (c) =>
-          (c.studentMemberDocId && myIds.has(c.studentMemberDocId)) ||
-          Array.from(myIds).some((id) => c.docId === buildStudentDmChannelId(id)),
-      ) || null
-    );
+    return this.chatService
+      .getSchoolInstructors(school)
+      .filter((inst) => !myIds.has(inst.memberDocId));
   });
+
+  /** One DM sidebar entry per unique school instructor/manager, paired with any existing 1:1 DM channel. */
+  readonly instructorDmItems = computed(() => {
+    const dms = this.dmChannels();
+    const myIds = this.myMemberDocIds();
+    return this.schoolInstructors().map((instructor) => {
+      const existing =
+        dms.find(
+          (ch) =>
+            ch.participantMemberDocIds?.includes(instructor.memberDocId) ||
+            ch.instructorMemberDocId === instructor.memberDocId ||
+            myIds.some((myId) => ch.docId === buildDirectDmChannelId(myId, instructor.memberDocId)),
+        ) || null;
+      return { instructor, channel: existing };
+    });
+  });
+
+  /** Additional existing 1:1 DM channels not already represented in `instructorDmItems` (e.g. student DMs for instructors). */
+  readonly otherDmChannels = computed(() => {
+    const listedIds = new Set(
+      this.instructorDmItems()
+        .map((item) => item.channel?.docId)
+        .filter((id): id is string => Boolean(id)),
+    );
+    return this.dmChannels().filter((ch) => !listedIds.has(ch.docId));
+  });
+
+  // Optimistically retained newly created channels/DMs so activeChannel() stays resolved
+  // even if a partial snapshot from Firestore arrives before the secondary DM query settles.
+  private readonly optimisticChannels = signal<Record<string, SchoolChatChannel>>({});
 
   readonly activeChannel = computed<SchoolChatChannel | null>(() => {
     const id = this.selectedChannelId();
     if (!id) return null;
-    return this.channels().find((c) => c.docId === id) || null;
+    return this.channels().find((c) => c.docId === id) || this.optimisticChannels()[id] || null;
   });
 
   readonly activeThread = computed<SchoolChatThread | null>(() => {
@@ -328,141 +367,154 @@ export class SchoolChatComponent {
       } else if (rChannel) {
         this.selectedThreadId.set('');
         this.mobilePane.set('threads');
+      } else {
+        this.selectedThreadId.set('');
+        this.mobilePane.set('channels');
       }
     });
 
     // Ensure a default school is selected when accessibleSchools loads
     effect(() => {
-      const entry = this.activeSchoolEntry();
-      if (entry && !this.selectedSchoolDocId()) {
-        this.selectedSchoolDocId.set(entry.school.docId);
+      const schoolDocId = this.activeSchoolDocId();
+      if (schoolDocId && !this.selectedSchoolDocId()) {
+        this.selectedSchoolDocId.set(schoolDocId);
       }
     });
 
-    // Level 1: Watch channels & member state for active school
+    // Level 1: Watch channels & member state for active school (keyed strictly on primitive IDs)
     effect(() => {
-      const entry = this.activeSchoolEntry();
+      const schoolDocId = this.activeSchoolDocId();
       const isMgr = this.isManagerOrAdmin();
-      const memberIds = this.myMemberDocIds();
+      const memberIdsKey = this.myMemberDocIdsKey();
+      const memberDocId = this.activeMemberDocId();
 
-      this.channelsUnsub?.();
-      this.channelsUnsub = null;
-      this.memberStateUnsub?.();
-      this.memberStateUnsub = null;
+      untracked(() => {
+        this.channelsUnsub?.();
+        this.channelsUnsub = null;
+        this.memberStateUnsub?.();
+        this.memberStateUnsub = null;
 
-      if (!entry) {
-        this.channels.set([]);
-        this.memberState.set(null);
-        this.isLoadingChannels.set(false);
-        return;
-      }
-
-      const schoolDocId = entry.school.docId;
-      this.isLoadingChannels.set(true);
-
-      this.channelsUnsub = this.chatService.watchSchoolChannels(
-        schoolDocId,
-        isMgr,
-        memberIds,
-        (list) => {
-          this.channels.set(list);
+        if (!schoolDocId) {
+          this.channels.set([]);
+          this.memberState.set(null);
           this.isLoadingChannels.set(false);
+          return;
+        }
 
-          const currentId = this.selectedChannelId();
-          if (!currentId || !list.some((c) => c.docId === currentId)) {
-            const routeCh = this.routeChannelId();
-            const preferred =
-              (routeCh && list.find((c) => c.docId === routeCh)) ||
-              list.find((c) => c.docId === 'class-updates') ||
-              list.find((c) => c.kind === SchoolChatChannelKind.Channel && !c.archived) ||
-              list[0];
-            if (preferred) {
-              this.selectedChannelId.set(preferred.docId);
-            }
-          }
-        },
-        (err) => {
-          this.isLoadingChannels.set(false);
-          this.errorMessage.set(err.message || 'Could not load chat channels.');
-        },
-      );
+        const memberIds = memberIdsKey ? memberIdsKey.split(',') : [];
+        this.isLoadingChannels.set(true);
 
-      if (entry.memberDocId) {
-        this.memberStateUnsub = this.chatService.watchMemberState(
+        this.channelsUnsub = this.chatService.watchSchoolChannels(
           schoolDocId,
-          entry.memberDocId,
-          (state) => this.memberState.set(state),
+          isMgr,
+          memberIds,
+          (list) => {
+            this.channels.set(list);
+            this.isLoadingChannels.set(false);
+
+            // Only pick a default channel when NO channel is selected yet.
+            // Never clobber an explicit selection (e.g. a newly opened DM or deep-linked channel)
+            // while secondary DM queries are still settling.
+            const currentId = this.selectedChannelId();
+            if (!currentId) {
+              const routeCh = this.routeChannelId();
+              const preferred =
+                (routeCh && list.find((c) => c.docId === routeCh)) ||
+                list.find((c) => c.docId === 'general' && !c.archived) ||
+                list.find((c) => c.kind === SchoolChatChannelKind.Channel && !c.archived) ||
+                list[0];
+              if (preferred) {
+                this.selectedChannelId.set(preferred.docId);
+              }
+            }
+          },
+          (err) => {
+            this.isLoadingChannels.set(false);
+            this.errorMessage.set(err.message || 'Could not load chat channels.');
+          },
         );
-      }
+
+        if (memberDocId) {
+          this.memberStateUnsub = this.chatService.watchMemberState(
+            schoolDocId,
+            memberDocId,
+            (state) => this.memberState.set(state),
+          );
+        }
+      });
     });
 
-    // Level 2: Watch threads in the active channel
+    // Level 2: Watch threads in the active channel (keyed strictly on primitive IDs)
     effect(() => {
-      const entry = this.activeSchoolEntry();
-      const channel = this.activeChannel();
+      const schoolDocId = this.activeSchoolDocId();
+      const channelId = this.selectedChannelId();
 
-      this.threadsUnsub?.();
-      this.threadsUnsub = null;
+      untracked(() => {
+        this.threadsUnsub?.();
+        this.threadsUnsub = null;
 
-      if (!entry || !channel) {
-        this.threads.set([]);
-        this.isLoadingThreads.set(false);
-        return;
-      }
-
-      this.isLoadingThreads.set(true);
-      this.threadsUnsub = this.chatService.watchChannelThreads(
-        entry.school.docId,
-        channel.docId,
-        (list) => {
-          this.threads.set(list);
+        if (!schoolDocId || !channelId) {
+          this.threads.set([]);
           this.isLoadingThreads.set(false);
-        },
-        (err) => {
-          this.isLoadingThreads.set(false);
-          this.errorMessage.set(err.message || 'Could not load topics.');
-        },
-      );
+          return;
+        }
+
+        this.isLoadingThreads.set(true);
+        this.threadsUnsub = this.chatService.watchChannelThreads(
+          schoolDocId,
+          channelId,
+          (list) => {
+            this.threads.set(list);
+            this.isLoadingThreads.set(false);
+          },
+          (err) => {
+            this.isLoadingThreads.set(false);
+            this.errorMessage.set(err.message || 'Could not load topics.');
+          },
+        );
+      });
     });
 
-    // Level 3: Watch messages in the active thread (synced in IndexedDB, up to 1000 messages)
+    // Level 3: Watch messages in the active thread (keyed strictly on primitive IDs)
     effect(() => {
-      const entry = this.activeSchoolEntry();
-      const channel = this.activeChannel();
+      const schoolDocId = this.activeSchoolDocId();
+      const channelId = this.selectedChannelId();
       const threadId = this.selectedThreadId();
 
-      this.messagesUnsub?.();
-      this.messagesUnsub = null;
-      this.pendingMessages.set([]);
-      this.replyingTo.set(null);
-      this.isEditingThreadTitle.set(false);
+      untracked(() => {
+        this.messagesUnsub?.();
+        this.messagesUnsub = null;
+        this.pendingMessages.set([]);
+        this.replyingTo.set(null);
+        this.isEditingThreadTitle.set(false);
 
-      if (!entry || !channel || !threadId) {
-        this.messages.set([]);
-        this.isLoadingMessages.set(false);
-        return;
-      }
+        if (!schoolDocId || !channelId || !threadId) {
+          this.messages.set([]);
+          this.isLoadingMessages.set(false);
+          return;
+        }
 
-      this.isLoadingMessages.set(true);
-      this.messagesUnsub = this.chatService.watchThreadMessages(
-        entry.school.docId,
-        channel.docId,
-        threadId,
-        (list) => {
-          const prevCount = this.messages().length;
-          this.messages.set(list);
-          this.isLoadingMessages.set(false);
-          this.resolveAttachmentUrls(list);
-          if (list.length > prevCount) {
-            this.scrollToBottom();
-          }
-          this.markActiveThreadReadIfNeeded(entry.school.docId, channel.docId, threadId, list);
-        },
-        (err) => {
-          this.isLoadingMessages.set(false);
-          this.errorMessage.set(err.message || 'Could not load messages.');
-        },
-      );
+        this.isLoadingMessages.set(true);
+        this.messagesUnsub = this.chatService.watchThreadMessages(
+          schoolDocId,
+          channelId,
+          threadId,
+          (list) => {
+            const prevCount = this.messages().length;
+            this.messages.set(list);
+            this.isLoadingMessages.set(false);
+            this.resolveAttachmentUrls(list);
+            if (list.length > prevCount) {
+              this.scrollToBottom();
+            }
+            this.markActiveThreadReadIfNeeded(schoolDocId, channelId, threadId, list);
+          },
+          (err) => {
+            this.isLoadingMessages.set(false);
+            this.errorMessage.set(err.message || 'Could not load messages.');
+          },
+        );
+      });
     });
 
     // Update page header title
@@ -493,9 +545,7 @@ export class SchoolChatComponent {
 
   channelDisplayTitle(channel: SchoolChatChannel): string {
     if (channel.kind === SchoolChatChannelKind.StudentDm) {
-      return this.isManagerOrAdmin()
-        ? `DM · ${channel.studentMemberName || channel.name}`
-        : 'Message Instructors';
+      return getDmCounterpartName(channel, this.myMemberDocIds());
     }
     return `#${channel.name}`;
   }
@@ -921,14 +971,63 @@ export class SchoolChatComponent {
     }
   }
 
+  /** Sends the opening message directly from the pinned composer inside an empty 1:1 DM. */
+  async sendFirstDmMessage(): Promise<void> {
+    const entry = this.activeSchoolEntry();
+    const channel = this.activeChannel();
+    if (!entry || !channel || !this.canPostInActiveChannel()) return;
+
+    const bodyText = this.draftText().trim();
+    const attachments = this.pendingAttachments();
+    if (!bodyText && attachments.length === 0) return;
+
+    this.draftText.set('');
+    this.draftResetKey.update((k) => k + 1);
+    this.pendingAttachments.set([]);
+    this.isSending.set(true);
+    this.errorMessage.set('');
+    try {
+      const res = await this.chatService.createThread({
+        schoolDocId: entry.school.docId,
+        channelId: channel.docId,
+        bodyText,
+        attachments,
+        memberDocId: entry.memberDocId || undefined,
+      });
+      this.threads.update((prev) =>
+        prev.some((t) => t.docId === res.thread.docId) ? prev : [res.thread, ...prev],
+      );
+      this.selectThread(res.thread);
+    } catch (err: unknown) {
+      this.draftText.set(bodyText);
+      this.draftResetKey.update((k) => k + 1);
+      this.pendingAttachments.set(attachments);
+      this.errorMessage.set(err instanceof Error ? err.message : 'Failed to send message.');
+    } finally {
+      this.isSending.set(false);
+    }
+  }
+
   // -------------------------------------------------------------------------
   // Level 1: Direct Messages & Channel Management
   // -------------------------------------------------------------------------
 
-  async openMyInstructorsDm(): Promise<void> {
-    const existing = this.myStudentDmChannel();
-    if (existing) {
-      this.selectChannel(existing);
+  private upsertLocalChannel(channel: SchoolChatChannel): void {
+    this.optimisticChannels.update((prev) => ({ ...prev, [channel.docId]: channel }));
+    this.channels.update((prev) => {
+      if (prev.some((c) => c.docId === channel.docId)) {
+        return prev.map((c) => (c.docId === channel.docId ? channel : c));
+      }
+      return [...prev, channel];
+    });
+  }
+
+  async openDmWithInstructor(
+    instructor: SchoolChatInstructorEntry,
+    existingChannel: SchoolChatChannel | null,
+  ): Promise<void> {
+    if (existingChannel) {
+      this.selectChannel(existingChannel);
       return;
     }
     const entry = this.activeSchoolEntry();
@@ -938,8 +1037,10 @@ export class SchoolChatComponent {
     try {
       const res = await this.chatService.ensureStudentDm({
         schoolDocId: entry.school.docId,
-        studentMemberDocId: entry.memberDocId || undefined,
+        instructorMemberDocId: instructor.memberDocId,
+        memberDocId: entry.memberDocId || undefined,
       });
+      this.upsertLocalChannel(res.channel);
       this.selectChannel(res.channel);
     } catch (err: unknown) {
       this.errorMessage.set(err instanceof Error ? err.message : 'Could not start direct message.');
@@ -977,8 +1078,10 @@ export class SchoolChatComponent {
       const res = await this.chatService.ensureStudentDm({
         schoolDocId: entry.school.docId,
         studentMemberDocId: student.docId,
+        memberDocId: entry.memberDocId || undefined,
       });
       this.dmPickerOpen.set(false);
+      this.upsertLocalChannel(res.channel);
       this.selectChannel(res.channel);
     } catch (err: unknown) {
       this.errorMessage.set(err instanceof Error ? err.message : 'Could not open direct message.');
@@ -1025,6 +1128,7 @@ export class SchoolChatComponent {
         defaultSubscribed: this.channelDefaultSubInput(),
       });
       this.channelModalOpen.set(false);
+      this.upsertLocalChannel(res.channel);
       this.selectChannel(res.channel);
     } catch (err: unknown) {
       this.errorMessage.set(err instanceof Error ? err.message : 'Could not save channel.');
@@ -1069,17 +1173,26 @@ export class SchoolChatComponent {
     messages: SchoolChatMessage[],
   ): void {
     const latest = messages[messages.length - 1];
-    const key = `${schoolDocId}/${channelId}/${threadId}/${latest?.createdAt || 'empty'}`;
+    if (!latest?.createdAt) return;
+    // Skip redundant Cloud Function calls when the latest message is ours or already read
+    if (this.myMemberDocIds().includes(latest.authorMemberDocId)) return;
+    const state = this.memberState();
+    const threadKey = buildThreadReadKey(channelId, threadId);
+    const lastReadAt =
+      state?.lastReadAtByThread?.[threadKey] || state?.lastReadAtByChannel?.[channelId];
+    if (lastReadAt && latest.createdAt <= lastReadAt) return;
+
+    const key = `${schoolDocId}/${channelId}/${threadId}/${latest.createdAt}`;
     if (this.lastMarkedReadKey === key) return;
     this.lastMarkedReadKey = key;
 
-    const entry = this.activeSchoolEntry();
+    const memberDocId = this.activeMemberDocId();
     void this.chatService
       .markRead({
         schoolDocId,
         channelId,
         threadId,
-        memberDocId: entry?.memberDocId || undefined,
+        memberDocId: memberDocId || undefined,
       })
       .catch(() => {
         // Non-critical background read-receipt update
