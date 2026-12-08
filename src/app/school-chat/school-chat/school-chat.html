@@ -334,14 +334,35 @@
         </div>
 
         @if (ch.kind === SchoolChatChannelKind.StudentDm && !isLoadingThreads() && threads().length === 0 && canPostInActiveChannel()) {
+          @if (pendingChannelDmMessages().length > 0) {
+            <div class="dm-outbox-preview-list">
+              @for (item of pendingChannelDmMessages(); track item.msg.clientMessageId || item.msg.docId) {
+                <app-chat-message-item
+                  [message]="item.msg"
+                  [myMemberDocIds]="myMemberDocIds()"
+                  [isOwnMessage]="true"
+                  [canReply]="false"
+                  [canEdit]="false"
+                  [canDelete]="false"
+                  [isPending]="item.isPending"
+                  [deliveryState]="item.deliveryState"
+                  [deliveryError]="item.deliveryError"
+                  [attachmentUrls]="attachmentUrls()"
+                  (retrySend)="onRetryPendingMessage($event)"
+                  (discardPending)="onDiscardPendingMessage($event)"
+                  (openImage)="lightboxImage.set($event)"
+                ></app-chat-message-item>
+              }
+            </div>
+          }
           <app-chat-composer
             [resetKey]="draftResetKey()"
             [enabledFeatures]="editorFeatures"
             [placeholder]="'Message ' + channelDisplayTitle(ch) + '...'"
             sendLabel="Send"
             [sendDisabled]="!draftText().trim() && pendingAttachments().length === 0"
-            [isWorking]="isSending() || isUploading()"
-            [workingLabel]="isUploading() ? 'Uploading photo...' : 'Sending message...'"
+            [isWorking]="isUploading()"
+            workingLabel="Uploading photo..."
             [isUploading]="isUploading()"
             attachmentAccept="image/png,image/jpeg,image/webp,image/gif"
             attachmentTitle="Attach photo"
@@ -449,6 +470,13 @@
               <p>No messages in this topic yet.</p>
             </div>
           } @else {
+            @if (hiddenOlderCount() > 0) {
+              <div class="load-older-bar">
+                <button type="button" class="subtle-button load-older-btn" (click)="loadOlderMessages()">
+                  Load older messages ({{ hiddenOlderCount() }} more)
+                </button>
+              </div>
+            }
             @for (item of displayedMessages(); track item.msg.clientMessageId || item.msg.docId) {
               <app-chat-message-item
                 [message]="item.msg"
@@ -457,9 +485,14 @@
                 [canReply]="canPostInActiveChannel()"
                 [canEdit]="canEditMessage(item.msg)"
                 [canDelete]="canDeleteMessage(item.msg)"
+                [canRestore]="canRestoreMessage(item.msg)"
                 [isPending]="item.isPending"
+                [deliveryState]="item.deliveryState"
+                [deliveryError]="item.deliveryError"
                 [isSavingEdit]="savingEditMessageId() === item.msg.docId"
                 [isDeleting]="deletingMessageId() === item.msg.docId"
+                [isRestoring]="restoringMessageId() === item.msg.docId"
+                [deletedSnapshot]="deletedSnapshots()[item.msg.docId] ?? null"
                 [highlighted]="highlightedMessageId() === item.msg.docId"
                 [highlightQuote]="highlightedMessageId() === item.msg.docId ? highlightedQuoteText() : ''"
                 [attachmentUrls]="attachmentUrls()"
@@ -468,6 +501,9 @@
                 (jumpToMessage)="onJumpToMessage($event)"
                 (saveEdit)="onSaveMessageEdit($event)"
                 (deleteMessage)="onDeleteMessage($event)"
+                (restoreMessage)="onRestoreMessage($event)"
+                (retrySend)="onRetryPendingMessage($event)"
+                (discardPending)="onDiscardPendingMessage($event)"
                 (openImage)="lightboxImage.set($event)"
               ></app-chat-message-item>
             }

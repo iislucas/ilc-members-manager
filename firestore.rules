@@ -340,6 +340,18 @@ service cloud.firestore {
           match /messages/{messageId} {
             allow read: if isAdmin() || (hasAuthEmail() && canReadParentChannel());
             allow write: if false;
+
+            // Private 30-day soft-delete snapshot: readable only by the message
+            // author (for undelete), school managers, and HQ admins.
+            match /deleted_vault/{vaultDocId} {
+              allow read: if isAdmin() || (
+                hasAuthEmail() && (
+                  isSchoolManager() ||
+                  resource.data.get('authorMemberDocId', '') in getUserMemberDocIds()
+                )
+              );
+              allow write: if false;
+            }
           }
         }
       }

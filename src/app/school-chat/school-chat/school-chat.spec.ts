@@ -12,6 +12,8 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { SchoolChatComponent } from './school-chat';
 import { SchoolChatService, SchoolChatAccessEntry } from '../school-chat.service';
 import { FirebaseStateService } from '../../firebase-state.service';
+import { IdbStorageService } from '../../idb-storage.service';
+import { NetworkStateService } from '../../network-state.service';
 import { RoutingService } from '../../routing.service';
 import { Views } from '../../app.config';
 import { initSchool } from '../../../../functions/src/data-model/schools';
@@ -111,6 +113,14 @@ describe('SchoolChatComponent (3-level hierarchy)', () => {
   let accessibleSchoolsSignal: WritableSignal<SchoolChatAccessEntry[]>;
   let channelsEmitCb: ((channels: SchoolChatChannel[]) => void) | null;
   let threadsEmitCb: ((threads: SchoolChatThread[]) => void) | null;
+  let messagesEmitCb: ((msgs: SchoolChatMessage[]) => void) | null;
+  let mockNetwork: {
+    isOffline: WritableSignal<boolean>;
+    isOnline: WritableSignal<boolean>;
+    registerOnlineHandler: (cb: () => Promise<void> | void) => () => void;
+    goOffline: () => void;
+    goOnline: () => Promise<void>;
+  };
   let mockChatService: {
     accessibleChatSchools: WritableSignal<SchoolChatAccessEntry[]>;
     getSchoolInstructors: ReturnType<typeof vi.fn>;
@@ -123,6 +133,8 @@ describe('SchoolChatComponent (3-level hierarchy)', () => {
     sendMessage: ReturnType<typeof vi.fn>;
     editMessage: ReturnType<typeof vi.fn>;
     deleteMessage: ReturnType<typeof vi.fn>;
+    restoreMessage: ReturnType<typeof vi.fn>;
+    getDeletedMessageSnapshot: ReturnType<typeof vi.fn>;
     toggleReaction: ReturnType<typeof vi.fn>;
     updateSubscription: ReturnType<typeof vi.fn>;
     markRead: ReturnType<typeof vi.fn>;
@@ -136,6 +148,43 @@ describe('SchoolChatComponent (3-level hierarchy)', () => {
   beforeEach(async () => {
     channelsEmitCb = null;
     threadsEmitCb = null;
+    messagesEmitCb = null;
+    const onlineHandlers: Array<() => Promise<void> | void> = [];
+    const isOfflineSig = signal(false);
+    const isOnlineSig = signal(true);
+    mockNetwork = {
+      isOffline: isOfflineSig,
+      isOnline: isOnlineSig,
+      registerOnlineHandler: (cb) => {
+        onlineHandlers.push(cb);
+        return () => {
+          const idx = onlineHandlers.indexOf(cb);
+          if (idx >= 0) onlineHandlers.splice(idx, 1);
+        };
+      },
+      goOffline: () => {
+        isOfflineSig.set(true);
+        isOnlineSig.set(false);
+      },
+      goOnline: async () => {
+        isOfflineSig.set(false);
+        isOnlineSig.set(true);
+        for (const h of [...onlineHandlers]) {
+          await h();
+        }
+      },
+    };
+    const idbStore = new Map<string, unknown>();
+    const mockIdb = {
+      get: vi.fn(async (key: string) => idbStore.get(key)),
+      set: vi.fn(async (key: string, val: unknown) => {
+        idbStore.set(key, structuredClone(val));
+      }),
+      delete: vi.fn(async (key: string) => {
+        idbStore.delete(key);
+      }),
+    };
+
     accessibleSchoolsSignal = signal<SchoolChatAccessEntry[]>([
       {
         school: parisSchool,
@@ -175,6 +224,7 @@ describe('SchoolChatComponent (3-level hierarchy)', () => {
         return () => {};
       }),
       watchThreadMessages: vi.fn((_s, _ch, _thr, cb) => {
+        messagesEmitCb = cb;
         cb(sampleMessages);
         return () => {};
       }),
@@ -187,7 +237,18 @@ describe('SchoolChatComponent (3-level hierarchy)', () => {
       updateThreadTitle: vi.fn().mockResolvedValue({ success: true, threadId: 'thr_1', title: 'Updated' }),
       sendMessage: vi.fn().mockResolvedValue({ success: true, messageId: 'msg_2', notifiedCount: 1 }),
       editMessage: vi.fn().mockResolvedValue({ success: true, messageId: 'msg_1', editedAt: '2026-12-06T12:05:00.000Z' }),
-      deleteMessage: vi.fn().mockResolvedValue({ success: true, messageId: 'msg_1' }),
+      deleteMessage: vi.fn().mockResolvedValue({
+        success: true,
+        messageId: 'msg_1',
+        deletedAt: '2026-12-08T10:00:00.000Z',
+        purgeAfterAt: '2027-01-07T10:00:00.000Z',
+      }),
+      restoreMessage: vi.fn().mockResolvedValue({
+        success: true,
+        messageId: 'msg_deleted_mine',
+        restoredAt: '2026-12-08T10:05:00.000Z',
+      }),
+      getDeletedMessageSnapshot: vi.fn().mockResolvedValue(null),
       toggleReaction: vi.fn().mockResolvedValue({ success: true, messageId: 'msg_1', emoji: '🐉', added: true, reactions: {} }),
       updateSubscription: vi.fn().mockResolvedValue({ success: true, channelId: 'class-updates', subscribed: false }),
       markRead: vi.fn().mockResolvedValue({ success: true, lastReadAt: '2026-12-06T12:01:00.000Z' }),
@@ -216,6 +277,8 @@ describe('SchoolChatComponent (3-level hierarchy)', () => {
       imports: [SchoolChatComponent],
       providers: [
         { provide: SchoolChatService, useValue: mockChatService },
+        { provide: IdbStorageService, useValue: mockIdb },
+        { provide: NetworkStateService, useValue: mockNetwork },
         {
           provide: FirebaseStateService,
           useValue: {
@@ -396,5 +459,159 @@ describe('SchoolChatComponent (3-level hierarchy)', () => {
 
     resolveSend();
     await sendPromise;
+  });
+
+  it('queues message locally when offline, shows retry/discard UI without losing text, and auto-sends when connectivity returns', async () => {
+    component.selectChannel(sampleChannels[1]); // #general
+    component.selectThread(sampleThreads[0]);
+    fixture.detectChanges();
+
+    mockNetwork.goOffline();
+    component.draftText.set('Saved safely while offline');
+    await component.sendMessage();
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    expect(mockChatService.sendMessage).not.toHaveBeenCalled();
+    expect(el.textContent).toContain('Saved safely while offline');
+    expect(el.querySelector('.delivery-retry-bar.is-queued')).toBeTruthy();
+
+    // Connectivity returns -> automatically delivers queued message
+    await mockNetwork.goOnline();
+    fixture.detectChanges();
+    expect(mockChatService.sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        bodyText: 'Saved safely while offline',
+        threadId: 'thr_1',
+      }),
+    );
+  });
+
+  it('hides other users deleted tombstones from regular students while showing author own tombstone with Undelete button', async () => {
+    component.selectChannel(sampleChannels[1]); // #general
+    component.selectThread(sampleThreads[0]);
+    fixture.detectChanges();
+
+    const futurePurge = new Date(Date.now() + 29 * 24 * 60 * 60 * 1000).toISOString();
+    mockChatService.getDeletedMessageSnapshot.mockResolvedValue({
+      authorMemberDocId: 'm_alice',
+      bodyText: 'My deleted draft text',
+      attachments: [],
+      reactions: {},
+      deletedAt: new Date().toISOString(),
+      deletedByMemberDocId: 'm_alice',
+      deletedByName: 'Alice Student',
+      deletedByRole: SchoolChatAuthorRole.Student,
+      purgeAfterAt: futurePurge,
+    });
+
+    messagesEmitCb?.([
+      ...sampleMessages,
+      {
+        docId: 'msg_deleted_other',
+        schoolDocId: 'sch_paris',
+        channelId: 'general',
+        threadId: 'thr_1',
+        authorMemberDocId: 'm_bob',
+        authorName: 'Bob Student',
+        authorRole: SchoolChatAuthorRole.Student,
+        bodyText: '',
+        attachments: [],
+        reactions: {},
+        createdAt: '2026-12-06T12:02:00.000Z',
+        deleted: true,
+        deletedAt: '2026-12-06T12:03:00.000Z',
+        deletedByMemberDocId: 'm_bob',
+        deletedByName: 'Bob Student',
+        purgeAfterAt: futurePurge,
+      },
+      {
+        docId: 'msg_deleted_mine',
+        schoolDocId: 'sch_paris',
+        channelId: 'general',
+        threadId: 'thr_1',
+        authorMemberDocId: 'm_alice',
+        authorName: 'Alice Student',
+        authorRole: SchoolChatAuthorRole.Student,
+        bodyText: '',
+        attachments: [],
+        reactions: {},
+        createdAt: '2026-12-06T12:04:00.000Z',
+        deleted: true,
+        deletedAt: '2026-12-06T12:05:00.000Z',
+        deletedByMemberDocId: 'm_alice',
+        deletedByName: 'Alice Student',
+        purgeAfterAt: futurePurge,
+      },
+    ]);
+    await new Promise((r) => setTimeout(r, 0));
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    // Bob's deleted message is completely hidden from Alice!
+    expect(el.querySelector('[data-message-id="msg_deleted_other"]')).toBeNull();
+    // Alice's own deleted message IS shown with Deleted note, vault preview, and Undelete button
+    const ownTombstone = el.querySelector('[data-message-id="msg_deleted_mine"]');
+    expect(ownTombstone).toBeTruthy();
+    expect(ownTombstone?.textContent).toContain('Deleted');
+    expect(ownTombstone?.textContent).toContain('My deleted draft text');
+    const undeleteBtn = ownTombstone?.querySelector('.undelete-btn') as HTMLButtonElement | null;
+    expect(undeleteBtn).toBeTruthy();
+    undeleteBtn?.click();
+    fixture.detectChanges();
+
+    expect(mockChatService.restoreMessage).toHaveBeenCalledWith({
+      schoolDocId: 'sch_paris',
+      channelId: 'general',
+      threadId: 'thr_1',
+      messageId: 'msg_deleted_mine',
+    });
+
+    // When viewer is a school manager/admin, Bob's deleted tombstone IS visible with Deleted note
+    accessibleSchoolsSignal.set([
+      {
+        school: parisSchool,
+        isManager: true,
+        isStudent: false,
+        memberDocId: 'm_mgr',
+      },
+    ]);
+    fixture.detectChanges();
+    expect(el.querySelector('[data-message-id="msg_deleted_other"]')).toBeTruthy();
+  });
+
+  it('windows large threads to the latest 50 messages initially and loads older messages on demand', () => {
+    component.selectChannel(sampleChannels[1]); // #general
+    component.selectThread(sampleThreads[0]);
+    fixture.detectChanges();
+
+    const manyMessages: SchoolChatMessage[] = Array.from({ length: 75 }, (_, i) => ({
+      docId: `msg_${i + 1}`,
+      schoolDocId: 'sch_paris',
+      channelId: 'general',
+      threadId: 'thr_1',
+      authorMemberDocId: 'm_mgr',
+      authorName: 'Lucas',
+      authorRole: SchoolChatAuthorRole.Manager,
+      bodyText: `Message number ${i + 1}`,
+      attachments: [],
+      reactions: {},
+      createdAt: new Date(Date.UTC(2026, 11, 6, 10, i)).toISOString(),
+    }));
+    messagesEmitCb?.(manyMessages);
+    fixture.detectChanges();
+
+    expect(component.displayedMessages().length).toBe(50);
+    expect(component.hiddenOlderCount()).toBe(25);
+    const el = fixture.nativeElement as HTMLElement;
+    const loadOlderBtn = el.querySelector('.load-older-btn') as HTMLButtonElement | null;
+    expect(loadOlderBtn?.textContent).toContain('25 more');
+
+    loadOlderBtn?.click();
+    fixture.detectChanges();
+    expect(component.displayedMessages().length).toBe(75);
+    expect(component.hiddenOlderCount()).toBe(0);
   });
 });

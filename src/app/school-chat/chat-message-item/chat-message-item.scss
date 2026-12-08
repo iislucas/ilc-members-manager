@@ -17,25 +17,40 @@
   transition: box-shadow 0.25s ease, border-color 0.25s ease, background-color 0.25s ease;
 
   &.from-us {
-    margin-left: 0;
-    margin-right: 2.5rem;
-    border-left: 4px solid v.$heading-accent-color;
+    margin-left: 2.5rem;
+    margin-right: 0;
+    border-right: 4px solid v.$heading-accent-color;
     background-color: v.$theme-bg-color;
   }
 
   &.from-them {
-    margin-left: 2.5rem;
-    margin-right: 0;
-    border-right: 4px solid v.$theme-border-color;
+    margin-left: 0;
+    margin-right: 2.5rem;
+    border-left: 4px solid v.$theme-border-color;
     background-color: v.$separator-color;
   }
 
   &.is-pending {
     opacity: 0.85;
+    border-style: dashed;
+    border-right-style: dashed;
+  }
+
+  &.is-queued {
+    border-style: dashed;
+    border-right: 4px dashed v.$text-muted;
+    opacity: 0.92;
+  }
+
+  &.is-failed {
+    border-color: v.$theme-error-border-color;
+    border-right: 4px solid v.$danger-color;
+    background-color: v.$theme-error-bg-color;
   }
 
   &.is-deleted {
-    opacity: 0.72;
+    opacity: 0.82;
+    border-style: dashed;
   }
 
   &.is-highlighted {
@@ -406,16 +421,104 @@
   gap: 0.4rem;
 }
 
+.deleted-tombstone-chip {
+  font-size: 0.7rem;
+  font-weight: 600;
+  padding: 0.08rem 0.4rem;
+  border-radius: 4px;
+  border: 1px dashed v.$danger-color;
+  color: v.$danger-color;
+  line-height: 1.3;
+}
+
+.chat-msg-deleted-box {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding: 0.5rem 0.65rem;
+  border-radius: 6px;
+  background-color: rgba(0, 0, 0, 0.03);
+  border: 1px dashed v.$border-color-light;
+}
+
+.chat-msg-deleted-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+  font-size: 0.8rem;
+  color: v.$text-muted;
+}
+
+.undelete-btn {
+  font-size: 0.8rem;
+  padding: 0.2rem 0.55rem;
+  flex-shrink: 0;
+}
+
+.chat-msg-deleted-preview {
+  font-size: 0.9rem;
+  color: v.$text-secondary;
+  padding-top: 0.25rem;
+  border-top: 1px dashed v.$border-color-light;
+}
+
+.delivery-retry-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  padding: 0.4rem 0.6rem;
+  border-radius: 5px;
+  font-size: 0.8rem;
+
+  &.is-queued {
+    background-color: v.$separator-color;
+    border: 1px dashed v.$border-color-light;
+    color: v.$text-secondary;
+  }
+
+  &.is-failed {
+    background-color: v.$theme-error-bg-color;
+    border: 1px solid v.$theme-error-border-color;
+    color: v.$danger-color;
+  }
+}
+
+.delivery-retry-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+  flex: 1;
+}
+
+.delivery-retry-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-shrink: 0;
+}
+
+.compact-btn {
+  padding: 0.2rem 0.55rem;
+  font-size: 0.78rem;
+}
+
 @media (max-width: 600px) {
   .chat-message {
     padding: 0.6rem 0.7rem;
 
     &.from-us {
-      margin-right: 1rem;
+      margin-left: 1rem;
+      margin-right: 0;
     }
 
     &.from-them {
-      margin-left: 1rem;
+      margin-left: 0;
+      margin-right: 1rem;
     }
   }
 }

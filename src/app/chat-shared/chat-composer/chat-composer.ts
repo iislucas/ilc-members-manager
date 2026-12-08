@@ -3,9 +3,11 @@ import {
   Component,
   ElementRef,
   computed,
+  effect,
   input,
   output,
   signal,
+  untracked,
   viewChild,
 } from '@angular/core';
 import { IconComponent } from '../../icons/icon.component';
@@ -80,6 +82,24 @@ export class ChatComposerComponent {
     const ed = this.editorRef();
     return Boolean(ed && (ed.menuOpen() || ed.isRawMode()));
   });
+
+  private lastHandledResetKey: number | null = null;
+
+  constructor() {
+    effect(() => {
+      const key = this.resetKey();
+      const ed = this.editorRef();
+      if (!ed) return;
+      if (this.lastHandledResetKey === null) {
+        this.lastHandledResetKey = key;
+        return;
+      }
+      if (key !== this.lastHandledResetKey) {
+        this.lastHandledResetKey = key;
+        untracked(() => ed.resetContent(this.initialValue()));
+      }
+    });
+  }
 
   focus() {
     this.editorRef()?.focus();

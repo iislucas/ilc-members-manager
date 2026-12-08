@@ -17,6 +17,9 @@ import {
   editSchoolChatMessageCore,
   ensureSchoolStudentDmCore,
   markSchoolChatReadCore,
+  onSchoolChatMessageCreatedCore,
+  purgeExpiredDeletedSchoolChatMessagesCore,
+  restoreSchoolChatMessageCore,
   saveSchoolChatChannelCore,
   sendSchoolChatMessageCore,
   setSchoolChatEnabledCore,
@@ -25,6 +28,8 @@ import {
   updateSchoolChatThreadTitleCore,
 } from './school-chat-actions';
 import {
+  DELETED_VAULT_DOC_ID,
+  DELETED_VAULT_SUBCOLLECTION,
   SchoolChatChannelKind,
   SchoolChatPostingPolicy,
   buildSchoolChatNotificationDocId,
@@ -62,9 +67,17 @@ function createMockFirestore(initialDocs: Record<string, Record<string, unknown>
           out[k] = Number(out[k] ?? 0) + operand;
         } else if (method === 'FieldValue.serverTimestamp') {
           out[k] = new Date().toISOString();
+        } else if (method === 'FieldValue.delete') {
+          delete out[k];
         } else {
           out[k] = v;
         }
+      } else if (
+        v &&
+        typeof v === 'object' &&
+        v.constructor?.name === 'DeleteTransform'
+      ) {
+        delete out[k];
       } else if (
         v &&
         typeof v === 'object' &&
@@ -89,12 +102,23 @@ function createMockFirestore(initialDocs: Record<string, Record<string, unknown>
 
   function listCollectionDocs(colPath: string) {
     const prefix = `${colPath}/`;
-    const docs: Array<{ id: string; data: Record<string, unknown> }> = [];
+    const docs: Array<{ id: string; path: string; data: Record<string, unknown> }> = [];
     for (const [path, data] of store.entries()) {
       if (!path.startsWith(prefix)) continue;
       const rest = path.slice(prefix.length);
       if (!rest.includes('/')) {
-        docs.push({ id: rest, data: structuredClone(data) });
+        docs.push({ id: rest, path, data: structuredClone(data) });
+      }
+    }
+    return docs;
+  }
+
+  function listCollectionGroupDocs(groupName: string) {
+    const docs: Array<{ id: string; path: string; data: Record<string, unknown> }> = [];
+    for (const [path, data] of store.entries()) {
+      const parts = path.split('/');
+      if (parts.length >= 2 && parts[parts.length - 2] === groupName) {
+        docs.push({ id: parts[parts.length - 1], path, data: structuredClone(data) });
       }
     }
     return docs;
@@ -111,22 +135,27 @@ function createMockFirestore(initialDocs: Record<string, Record<string, unknown>
   }
 
   function makeQuery(
-    colPath: string,
+    source: { kind: 'collection'; colPath: string } | { kind: 'group'; groupName: string },
     filters: Array<{ field: string; op: string; value: unknown }> = [],
     maxLimit?: number,
   ) {
     return {
       where(field: string, op: string, value: unknown) {
-        return makeQuery(colPath, [...filters, { field, op, value }], maxLimit);
+        return makeQuery(source, [...filters, { field, op, value }], maxLimit);
       },
       limit(n: number) {
-        return makeQuery(colPath, filters, n);
+        return makeQuery(source, filters, n);
       },
       async get() {
-        let matched = listCollectionDocs(colPath).filter((d) =>
+        const rawDocs =
+          source.kind === 'collection'
+            ? listCollectionDocs(source.colPath)
+            : listCollectionGroupDocs(source.groupName);
+        let matched = rawDocs.filter((d) =>
           filters.every((f) => {
             const val = d.data[f.field];
             if (f.op === '==') return val === f.value;
+            if (f.op === '<=') return typeof val === 'string' && typeof f.value === 'string' && val <= f.value;
             if (f.op === 'array-contains') return Array.isArray(val) && val.includes(f.value);
             return true;
           }),
@@ -134,7 +163,7 @@ function createMockFirestore(initialDocs: Record<string, Record<string, unknown>
         if (typeof maxLimit === 'number') {
           matched = matched.slice(0, maxLimit);
         }
-        const docs = matched.map((d) => makeSnap(`${colPath}/${d.id}`, d.id));
+        const docs = matched.map((d) => makeSnap(d.path, d.id));
         return { empty: docs.length === 0, size: docs.length, docs };
       },
     };
@@ -181,7 +210,7 @@ function createMockFirestore(initialDocs: Record<string, Record<string, unknown>
   }
 
   function makeCollectionRef(colPath: string) {
-    const q = makeQuery(colPath);
+    const q = makeQuery({ kind: 'collection', colPath });
     return {
       doc(id?: string) {
         const docId = id || `auto_${autoIdCounter++}`;
@@ -196,6 +225,9 @@ function createMockFirestore(initialDocs: Record<string, Record<string, unknown>
   const db = {
     collection(colPath: string) {
       return makeCollectionRef(colPath);
+    },
+    collectionGroup(groupName: string) {
+      return makeQuery({ kind: 'group', groupName });
     },
     batch() {
       const ops: Array<() => void> = [];
@@ -658,5 +690,200 @@ describe('School Chat 3-level Cloud Function handlers', () => {
       studentMemberDocId: 'm_alice',
     });
     expect(mgrDmRes.channel.docId).toBe('dm_m_alice__m_mgr');
+  });
+
+  it('soft-deletes with a 30-day private vault tombstone, allows author/admin undelete, blocks author undelete of moderator deletions, and purges after 30 days', async () => {
+    const { db, store } = seedBaseSchoolFixture();
+    await setSchoolChatEnabledCore(db, makeAuth('manager@example.com'), {
+      schoolDocId: 'sch_paris',
+      enabled: true,
+    });
+
+    const thread = await createSchoolChatThreadCore(db, makeAuth('alice@example.com'), {
+      schoolDocId: 'sch_paris',
+      channelId: 'general',
+      title: 'Park entrance',
+      bodyText: 'First visible message',
+    });
+    const reply = await sendSchoolChatMessageCore(db, makeAuth('alice@example.com'), {
+      schoolDocId: 'sch_paris',
+      channelId: 'general',
+      threadId: thread.thread.docId,
+      bodyText: 'Oops wrong gate photo',
+      attachments: [
+        {
+          id: 'att_1',
+          fileName: 'gate.jpg',
+          contentType: 'image/jpeg',
+          sizeBytes: 12345,
+          storagePath: 'schools/sch_paris/chat/general/att_1_gate.jpg',
+        },
+      ],
+    });
+
+    const msgPath = `schools/sch_paris/chat_channels/general/threads/${thread.thread.docId}/messages/${reply.messageId}`;
+    const vaultPath = `${msgPath}/${DELETED_VAULT_SUBCOLLECTION}/${DELETED_VAULT_DOC_ID}`;
+    const threadPath = `schools/sch_paris/chat_channels/general/threads/${thread.thread.docId}`;
+
+    // 1. Alice deletes her own message -> public doc cleared, vault populated, purgeAfterAt ~30 days out, preview falls back to first visible message
+    const delRes = await deleteSchoolChatMessageCore(db, makeAuth('alice@example.com'), {
+      schoolDocId: 'sch_paris',
+      channelId: 'general',
+      threadId: thread.thread.docId,
+      messageId: reply.messageId,
+    });
+    expect(delRes.success).toBe(true);
+    expect(delRes.purgeAfterAt).toBeTruthy();
+    const diffDays = (Date.parse(delRes.purgeAfterAt) - Date.parse(delRes.deletedAt)) / (24 * 60 * 60 * 1000);
+    expect(Math.round(diffDays)).toBe(30);
+
+    const publicDeleted = store.get(msgPath);
+    expect(publicDeleted?.['deleted']).toBe(true);
+    expect(publicDeleted?.['bodyText']).toBe('');
+    expect(publicDeleted?.['attachments']).toEqual([]);
+    expect(publicDeleted?.['deletedByMemberDocId']).toBe('m_alice');
+
+    const vaultDoc = store.get(vaultPath);
+    expect(vaultDoc?.['bodyText']).toBe('Oops wrong gate photo');
+    expect((vaultDoc?.['attachments'] as unknown[])?.length).toBe(1);
+    expect(store.get(threadPath)?.['lastMessagePreview']).toBe('First visible message');
+
+    // 2. Another student (Bob) CANNOT undelete Alice's message
+    await expect(
+      restoreSchoolChatMessageCore(db, makeAuth('bob@example.com'), {
+        schoolDocId: 'sch_paris',
+        channelId: 'general',
+        threadId: thread.thread.docId,
+        messageId: reply.messageId,
+      }),
+    ).rejects.toThrow('Only the message author or a school manager');
+
+    // 3. Alice CAN undelete her own deleted message -> restores body, attachments, preview, and removes vault
+    const restoreRes = await restoreSchoolChatMessageCore(db, makeAuth('alice@example.com'), {
+      schoolDocId: 'sch_paris',
+      channelId: 'general',
+      threadId: thread.thread.docId,
+      messageId: reply.messageId,
+    });
+    expect(restoreRes.success).toBe(true);
+    const restoredDoc = store.get(msgPath);
+    expect(restoredDoc?.['deleted']).toBe(false);
+    expect(restoredDoc?.['bodyText']).toBe('Oops wrong gate photo');
+    expect((restoredDoc?.['attachments'] as unknown[])?.length).toBe(1);
+    expect(restoredDoc?.['deletedAt']).toBeUndefined();
+    expect(restoredDoc?.['purgeAfterAt']).toBeUndefined();
+    expect(store.get(vaultPath)).toBeUndefined();
+    expect(store.get(threadPath)?.['lastMessagePreview']).toBe('Oops wrong gate photo');
+
+    // 4. Manager deletes Alice's message -> Alice CANNOT self-restore moderator deletion, Manager CAN
+    await deleteSchoolChatMessageCore(db, makeAuth('manager@example.com'), {
+      schoolDocId: 'sch_paris',
+      channelId: 'general',
+      threadId: thread.thread.docId,
+      messageId: reply.messageId,
+    });
+    await expect(
+      restoreSchoolChatMessageCore(db, makeAuth('alice@example.com'), {
+        schoolDocId: 'sch_paris',
+        channelId: 'general',
+        threadId: thread.thread.docId,
+        messageId: reply.messageId,
+      }),
+    ).rejects.toThrow('removed by a school manager or admin');
+
+    // 5. Scheduled purge BEFORE 30 days leaves tombstone intact; AFTER 30 days permanently deletes doc, vault, and storage file
+    const deletedPaths: string[] = [];
+    const deleteFile = async (p: string) => {
+      deletedPaths.push(p);
+    };
+
+    const earlyPurge = await purgeExpiredDeletedSchoolChatMessagesCore(
+      db,
+      new Date(Date.now() + 10 * 24 * 60 * 60 * 1000).toISOString(),
+      deleteFile,
+    );
+    expect(earlyPurge.purgedMessages).toBe(0);
+    expect(store.get(msgPath)).toBeDefined();
+
+    // Also verify restore rejects once past the 30-day window
+    const expiredDoc = store.get(msgPath)!;
+    store.set(msgPath, { ...expiredDoc, purgeAfterAt: '2020-01-01T00:00:00.000Z' });
+    await expect(
+      restoreSchoolChatMessageCore(db, makeAuth('manager@example.com'), {
+        schoolDocId: 'sch_paris',
+        channelId: 'general',
+        threadId: thread.thread.docId,
+        messageId: reply.messageId,
+      }),
+    ).rejects.toThrow('30-day recovery window');
+
+    const finalPurge = await purgeExpiredDeletedSchoolChatMessagesCore(
+      db,
+      new Date().toISOString(),
+      deleteFile,
+    );
+    expect(finalPurge.purgedMessages).toBe(1);
+    expect(finalPurge.deletedFiles).toBe(1);
+    expect(deletedPaths).toEqual(['schools/sch_paris/chat/general/att_1_gate.jpg']);
+    expect(store.get(msgPath)).toBeUndefined();
+    expect(store.get(vaultPath)).toBeUndefined();
+  });
+
+  it('deduplicates retried createSchoolChatThread calls by clientMessageId and dispatches notifications via onSchoolChatMessageCreatedCore', async () => {
+    const { db, store } = seedBaseSchoolFixture();
+    await setSchoolChatEnabledCore(db, makeAuth('manager@example.com'), {
+      schoolDocId: 'sch_paris',
+      enabled: true,
+    });
+
+    const first = await createSchoolChatThreadCore(
+      db,
+      makeAuth('alice@example.com'),
+      {
+        schoolDocId: 'sch_paris',
+        channelId: 'general',
+        title: 'Offline retry test',
+        bodyText: 'Sent over flaky train Wi-Fi',
+        clientMessageId: 'offline-thread-uuid-1',
+      },
+      '',
+      false,
+    );
+    // Async mode returns immediately without waiting for notifications
+    expect(first.notifiedCount).toBe(0);
+
+    // Retrying with the same clientMessageId returns the existing thread without creating a duplicate
+    const retry = await createSchoolChatThreadCore(
+      db,
+      makeAuth('alice@example.com'),
+      {
+        schoolDocId: 'sch_paris',
+        channelId: 'general',
+        title: 'Offline retry test',
+        bodyText: 'Sent over flaky train Wi-Fi',
+        clientMessageId: 'offline-thread-uuid-1',
+      },
+      '',
+      false,
+    );
+    expect(retry.thread.docId).toBe(first.thread.docId);
+
+    // Background trigger dispatches notifications cleanly
+    const msgData = store.get(
+      `schools/sch_paris/chat_channels/general/threads/${first.thread.docId}/messages/${first.messageId}`,
+    );
+    const notified = await onSchoolChatMessageCreatedCore(
+      db,
+      {
+        schoolDocId: 'sch_paris',
+        channelId: 'general',
+        threadId: first.thread.docId,
+        messageId: first.messageId,
+        messageData: msgData as Record<string, unknown>,
+      },
+      'fake-vapid',
+    );
+    expect(notified).toBe(2); // manager + bob
+    expect(sendWebPushForNotification).toHaveBeenCalled();
   });
 });

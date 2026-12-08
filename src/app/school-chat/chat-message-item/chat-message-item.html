@@ -1,9 +1,12 @@
 @let msg = message();
+@let state = effectiveDeliveryState();
 <article
   class="chat-message"
   [class.from-us]="isOwnMessage()"
   [class.from-them]="!isOwnMessage()"
-  [class.is-pending]="isPending()"
+  [class.is-pending]="state === 'sending'"
+  [class.is-queued]="state === 'queued'"
+  [class.is-failed]="state === 'failed'"
   [class.is-deleted]="msg.deleted"
   [class.is-highlighted]="highlighted()"
   [attr.data-message-id]="msg.docId"
@@ -20,6 +23,9 @@
           {{ badge }}
         </span>
       }
+      @if (msg.deleted) {
+        <span class="deleted-tombstone-chip">Deleted</span>
+      }
       @if (msg.editedAt && !msg.deleted) {
         <span class="chat-msg-edited" [title]="'Edited ' + (msg.editedAt | date: 'short')">(edited)</span>
       }
@@ -27,10 +33,23 @@
 
     <div class="chat-msg-meta-right">
       <time class="chat-msg-time" [attr.datetime]="msg.createdAt" [title]="msg.createdAt | date: 'medium'">
-        {{ isPending() ? 'Sending...' : formattedTime() }}
+        @switch (state) {
+          @case ('sending') {
+            Sending...
+          }
+          @case ('queued') {
+            Queued offline
+          }
+          @case ('failed') {
+            Not sent
+          }
+          @default {
+            {{ formattedTime() }}
+          }
+        }
       </time>
 
-      @if (!isPending() && !msg.deleted && !isEditing()) {
+      @if (!isUnsent() && !msg.deleted && !isEditing()) {
         <div class="chat-msg-actions">
           @if (canReply()) {
             <button
@@ -146,9 +165,57 @@
   }
 
   @if (msg.deleted) {
-    <p class="chat-msg-deleted-text">
-      <em>Message deleted@if (msg.deletedByName) { by {{ msg.deletedByName }} }.</em>
-    </p>
+    <div class="chat-msg-deleted-box" role="note">
+      <div class="chat-msg-deleted-meta">
+        <span>
+          Deleted@if (msg.deletedByName) { by <strong>{{ msg.deletedByName }}</strong> }
+          @if (msg.deletedAt) { on {{ msg.deletedAt | date: 'short' }} }
+          · Hidden from other members ·
+          @if (purgeDaysRemaining() > 0) {
+            Permanently removed in {{ purgeDaysRemaining() }} {{ purgeDaysRemaining() === 1 ? 'day' : 'days' }}
+          } @else {
+            Scheduled for permanent removal
+          }
+        </span>
+        @if (canRestore()) {
+          <button
+            type="button"
+            class="subtle-button undelete-btn"
+            [disabled]="isRestoring()"
+            (click)="onRestoreClick()"
+          >
+            {{ isRestoring() ? 'Restoring...' : 'Undelete' }}
+          </button>
+        }
+      </div>
+
+      @if (deletedSnapshot(); as snap) {
+        @if (snap.bodyText) {
+          <div class="chat-msg-deleted-preview">
+            <app-markdown-viewer [markdown]="snap.bodyText"></app-markdown-viewer>
+          </div>
+        }
+        @if (snap.attachments && snap.attachments.length > 0) {
+          <div class="chat-msg-attachments">
+            @for (att of snap.attachments; track att.id) {
+              @if (getAttachmentUrl(att); as url) {
+                <button
+                  type="button"
+                  class="chat-attachment-thumb"
+                  [title]="'View ' + att.fileName"
+                  (click)="onImageClick(att)"
+                >
+                  <img [src]="url" [alt]="att.fileName" loading="lazy" />
+                </button>
+              } @else {
+                <span class="chat-attachment-loading">{{ att.fileName }}</span>
+              }
+            }
+          </div>
+        }
+      }
+      <app-activity-bar [active]="isRestoring()" label="Restoring message..."></app-activity-bar>
+    </div>
   } @else if (isEditing()) {
     <div class="chat-edit-box">
       @for (k of [editSessionKey()]; track k) {
@@ -164,14 +231,25 @@
         <button type="button" class="subtle-button" [disabled]="isSavingEdit()" (click)="cancelEdit()">
           Cancel
         </button>
-        <button
-          type="button"
-          class="primary-button"
-          [disabled]="!canSaveEdit()"
-          (click)="submitEdit()"
-        >
-          {{ isSavingEdit() ? 'Saving...' : 'Save' }}
-        </button>
+        @if (isEditClearedToEmpty() && canDelete()) {
+          <button
+            type="button"
+            class="delete-button"
+            [disabled]="isDeleting()"
+            (click)="deleteFromEmptyEdit()"
+          >
+            Delete message
+          </button>
+        } @else {
+          <button
+            type="button"
+            class="primary-button"
+            [disabled]="!canSaveEdit()"
+            (click)="submitEdit()"
+          >
+            {{ isSavingEdit() ? 'Saving...' : 'Save' }}
+          </button>
+        }
       </div>
       <app-activity-bar [active]="isSavingEdit()" label="Saving edit..."></app-activity-bar>
     </div>
@@ -224,7 +302,7 @@
 
   @if (confirmingDelete()) {
     <div class="delete-confirm-bar" role="alertdialog" aria-label="Confirm delete message">
-      <span>Delete this message?</span>
+      <span>Delete this message? Others won't see it; you can undo within 30 days.</span>
       <div class="delete-confirm-actions">
         <button type="button" class="subtle-button" (click)="cancelDelete()">Cancel</button>
         <button type="button" class="delete-button" (click)="confirmDelete()">Delete</button>
@@ -247,7 +325,7 @@
           <span class="reaction-count">{{ pill.count }}</span>
         </button>
       }
-      @if (!isPending()) {
+      @if (!isUnsent()) {
         <button
           type="button"
           class="reaction-pill reaction-add-pill"
@@ -261,7 +339,29 @@
     </div>
   }
 
-  @if (isPending()) {
+  @if (state === 'sending') {
     <app-activity-bar [active]="true" label="Sending message..."></app-activity-bar>
+  } @else if (state === 'queued') {
+    <div class="delivery-retry-bar is-queued" role="status">
+      <span class="delivery-retry-text">
+        <app-icon name="schedule" width="14px" height="14px"></app-icon>
+        <span>{{ deliveryError() || 'Saved locally — waiting for connection to send automatically.' }}</span>
+      </span>
+      <div class="delivery-retry-actions">
+        <button type="button" class="subtle-button compact-btn" (click)="onRetrySendClick()">Retry now</button>
+        <button type="button" class="delete-button compact-btn" (click)="onDiscardPendingClick()">Discard</button>
+      </div>
+    </div>
+  } @else if (state === 'failed') {
+    <div class="delivery-retry-bar is-failed" role="alert">
+      <span class="delivery-retry-text">
+        <app-icon name="warning" width="14px" height="14px"></app-icon>
+        <span>{{ deliveryError() || 'Message could not be sent yet (saved locally).' }}</span>
+      </span>
+      <div class="delivery-retry-actions">
+        <button type="button" class="primary-button compact-btn" (click)="onRetrySendClick()">Retry</button>
+        <button type="button" class="delete-button compact-btn" (click)="onDiscardPendingClick()">Discard</button>
+      </div>
+    </div>
   }
 </article>
