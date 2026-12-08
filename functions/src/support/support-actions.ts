@@ -215,10 +215,45 @@ export async function isActiveAdminEmail(
   db: admin.firestore.Firestore,
   email: string,
 ): Promise<boolean> {
-  const normalized = normalizeEmail(email);
-  if (!normalized) return false;
-  const aclSnap = await db.collection(FirestoreCollection.Acl).doc(normalized).get();
-  return aclSnap.exists && aclSnap.data()?.isAdmin === true;
+  const variants = emailLookupVariants(email);
+  if (variants.length === 0) return false;
+
+  const checked = new Set<string>();
+  for (const variant of variants) {
+    checked.add(variant);
+    const aclSnap = await db.collection(FirestoreCollection.Acl).doc(variant).get();
+    if (aclSnap.exists && aclSnap.data()?.isAdmin === true) {
+      return true;
+    }
+  }
+
+  // Also check sibling emails on the same member profile (e.g. an admin whose
+  // primary @gmail.com has isAdmin: true emailing from a linked @iliqchuan.com address).
+  const resolved = await resolveMemberByEmailOptional(db, variants[0]);
+  if (resolved?.memberDocId) {
+    const memberSnap = await db
+      .collection(FirestoreCollection.Members)
+      .doc(resolved.memberDocId)
+      .get();
+    if (memberSnap.exists) {
+      const member = memberSnap.data() as Member;
+      for (const rawSibling of member.emails || []) {
+        for (const siblingVariant of emailLookupVariants(rawSibling)) {
+          if (checked.has(siblingVariant)) continue;
+          checked.add(siblingVariant);
+          const aclSnap = await db
+            .collection(FirestoreCollection.Acl)
+            .doc(siblingVariant)
+            .get();
+          if (aclSnap.exists && aclSnap.data()?.isAdmin === true) {
+            return true;
+          }
+        }
+      }
+    }
+  }
+
+  return false;
 }
 
 function sanitizeAttachments(

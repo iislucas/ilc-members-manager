@@ -428,6 +428,16 @@ export async function ingestInboundEmailMessage(
     }
   }
 
+  const resolvedMember = await resolveMemberByEmailOptional(db, sender.email);
+  const senderIsAdmin = await isActiveAdminEmail(db, sender.email);
+
+  // 3b. Never turn an admin's own outgoing/CC'd email into a new support request
+  //     or blast notifications to other admins. Replies from an admin that match
+  //     an existing support thread still append to keep thread history intact.
+  if (!existingThread && senderIsAdmin) {
+    return { action: 'skipped', reason: 'admin_initiated_email' };
+  }
+
   const threadRef = existingThread
     ? db.collection(FirestoreCollection.SupportThreads).doc(existingThread.docId)
     : db.collection(FirestoreCollection.SupportThreads).doc();
@@ -459,8 +469,6 @@ export async function ingestInboundEmailMessage(
   const cleanText = stripQuotedEmailReply(rawBodyText) || '(No message body)';
   const sanitizedHtml = sanitizeInboundHtml(parsed.bodyHtml);
   const nowIso = parsed.receivedAtIso || new Date().toISOString();
-  const resolvedMember = await resolveMemberByEmailOptional(db, sender.email);
-  const senderIsAdmin = await isActiveAdminEmail(db, sender.email);
   const authorName =
     resolvedMember?.name || sender.name || sender.email.split('@')[0] || sender.email;
   const allRefs = mergeEmailReferences(existingThread?.emailReferences, [
@@ -667,7 +675,10 @@ export async function ingestInboundEmailMessage(
         },
       );
     }
-  } else if (existingThread.memberDocId) {
+  } else if (
+    existingThread.memberDocId &&
+    existingThread.memberDocId !== resolvedMember?.memberDocId
+  ) {
     await notifyMemberDocIds(db, [existingThread.memberDocId], {
       kind: NotificationKind.SupportThreadAdminReplied,
       audience: NotificationAudience.You,
