@@ -692,6 +692,11 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // Server-only Google Calendar push notification watch channels (events.watch).
+    match /class_calendar_watches/{watchId} {
+      allow read, write: if false;
+    }
+
     // Recorded class attendance check-ins.
     // All mutations go through validated Callable Cloud Functions (class-attendance-actions.ts).
     // Readable by admins, the checked-in student, school owners/managers for their school's

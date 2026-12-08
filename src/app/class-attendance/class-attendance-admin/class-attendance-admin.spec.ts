@@ -508,4 +508,23 @@ describe('ClassAttendanceAdminComponent', () => {
     expect(ids).toContain('mem-inst-1');
     expect(ids).not.toContain('mem-inst-2');
   });
+
+  it('displays a warning banner when calendar sync health reports the calendar is private', async () => {
+    const { fixture } = setup({
+      canManage: true,
+      tab: AttendanceAdminTab.QrCodes,
+      settings: {
+        calendarSyncStatus: 'private_or_not_found' as never,
+        calendarSyncError:
+          'Google Calendar is private or could not be found. Make the calendar public ("See all event details") in Google Calendar settings.',
+      },
+    });
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const text = fixture.nativeElement.textContent as string;
+    expect(text).toContain('Google Calendar is not publicly readable');
+    expect(text).toContain('Make the calendar public');
+  });
 });

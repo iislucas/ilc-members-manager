@@ -1,0 +1,75 @@
+@if (rawCalendarId().trim()) {
+  <div class="calendar-verify-wrap">
+    <div class="calendar-verify-actions">
+      @if (checking()) {
+        <app-spinner>Checking public calendar access...</app-spinner>
+      } @else {
+        <button
+          type="button"
+          class="subtle-button verify-calendar-btn"
+          (click)="verify(true)"
+        >
+          <app-icon name="check_circle" width="15px" height="15px"></app-icon>
+          <span>{{ result() ? 'Re-check Calendar' : 'Verify Public Calendar' }}</span>
+        </button>
+      }
+    </div>
+
+    @if (result(); as res) {
+      @switch (res.status) {
+        @case (ClassCalendarVerificationStatus.PublicOk) {
+          <div class="verify-banner verify-ok" role="status">
+            <app-icon name="check_circle" width="16px" height="16px"></app-icon>
+            <div>
+              <strong>{{ res.message }}</strong>
+              <span class="verify-meta">
+                @if (res.upcomingEventCount > 0) {
+                  {{ res.upcomingEventCount }} upcoming
+                  {{ res.upcomingEventCount === 1 ? 'class' : 'classes' }} found.
+                } @else {
+                  No upcoming events found yet (calendar is readable).
+                }
+              </span>
+            </div>
+          </div>
+        }
+
+        @case (ClassCalendarVerificationStatus.FreeBusyOnly) {
+          <div class="verify-banner verify-warn" role="alert">
+            <app-icon name="warning" width="16px" height="16px"></app-icon>
+            <div>
+              <strong>Calendar hides class details (Free/Busy only)</strong>
+              <p>{{ res.message }}</p>
+            </div>
+          </div>
+        }
+
+        @case (ClassCalendarVerificationStatus.PrivateOrNotFound) {
+          <div class="verify-banner verify-error" role="alert">
+            <app-icon name="error" width="16px" height="16px"></app-icon>
+            <div>
+              <strong>Calendar is not publicly accessible</strong>
+              <p>
+                Class Check-In and automatic calendar updates require a public Google Calendar:
+              </p>
+              <ol class="verify-steps">
+                <li>Open Google Calendar → <strong>Settings and sharing</strong> for this calendar.</li>
+                <li>Under <strong>Access permissions for events</strong>, check <strong>Make available to public</strong>.</li>
+                <li>Choose <strong>See all event details</strong> (not Free/Busy only), then click <strong>Re-check Calendar</strong>.</li>
+              </ol>
+            </div>
+          </div>
+        }
+
+        @default {
+          <div class="verify-banner verify-warn" role="status">
+            <app-icon name="info" width="16px" height="16px"></app-icon>
+            <div>
+              <p>{{ res.message }}</p>
+            </div>
+          </div>
+        }
+      }
+    }
+  </div>
+}

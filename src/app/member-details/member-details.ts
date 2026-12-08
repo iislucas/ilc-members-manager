@@ -10,6 +10,7 @@ import {
   linkedSignal,
   resource,
   effect,
+  viewChild,
 } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import {
@@ -35,7 +36,11 @@ import { NotificationKind } from '../../../functions/src/data-model/notification
 import { School } from '../../../functions/src/data-model/schools';
 import { normalizeEmails, emailListIncludes } from '../../../functions/src/data-model/email';
 import { extractGoogleCalendarId } from '../../../functions/src/calendar.types';
-import { findLinkedSchoolForInstructorCalendar } from '../../../functions/src/data-model/class-attendance';
+import {
+  ClassCalendarVerificationStatus,
+  findLinkedSchoolForInstructorCalendar,
+  VerifyClassCalendarResponse,
+} from '../../../functions/src/data-model/class-attendance';
 import {
   form,
   FormField,
@@ -77,6 +82,7 @@ import { PasswordSetupComponent } from '../inline-auth/password-setup.component'
 import { environment } from '../../environments/environment';
 import { NotificationService } from '../notification.service';
 import { FeatureFlagsService } from '../feature-flags.service';
+import { CalendarVerifyStatusComponent } from '../class-attendance/calendar-verify-status/calendar-verify-status.component';
 
 @Component({
   selector: 'app-member-details',
@@ -94,6 +100,7 @@ import { FeatureFlagsService } from '../feature-flags.service';
     ConfirmDeleteModalComponent,
     MergeMembersModalComponent,
     PasswordSetupComponent,
+    CalendarVerifyStatusComponent,
   ],
   templateUrl: './member-details.html',
   styleUrl: './member-details.scss',
@@ -1347,6 +1354,9 @@ export class MemberDetailsComponent {
     });
   }
 
+  protected calendarVerifyRef = viewChild(CalendarVerifyStatusComponent);
+  protected calendarVerifyResult = signal<VerifyClassCalendarResponse | null>(null);
+
   async saveMember(event: Event) {
     event.preventDefault();
     this.isSaving.set(true);
@@ -1364,6 +1374,22 @@ export class MemberDetailsComponent {
         normalizedCalendarId && this.form.classCheckInSeparateFromSchool().value(),
       );
       this.form.classCheckInSeparateFromSchool().value.set(keepSeparate);
+
+      const origCalendarId = extractGoogleCalendarId(
+        this.member()?.publicClassGoogleCalendarId || '',
+      );
+      if (normalizedCalendarId && (checkInEnabled || normalizedCalendarId !== origCalendarId)) {
+        const verified =
+          this.calendarVerifyResult() ?? (await this.calendarVerifyRef()?.verify());
+        if (
+          verified &&
+          (verified.status === ClassCalendarVerificationStatus.PrivateOrNotFound ||
+            verified.status === ClassCalendarVerificationStatus.FreeBusyOnly ||
+            verified.status === ClassCalendarVerificationStatus.InvalidFormat)
+        ) {
+          throw new Error(verified.message);
+        }
+      }
 
       // Ensure we have a separate copy, and explicitly sync the array
       // fields which don't use conventional two-way bindings.

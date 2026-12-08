@@ -31,6 +31,7 @@ export enum FirestoreCollection {
   ClassBalanceGrants = 'class_balance_grants',
   ClassAttendanceSummaries = 'class_attendance_summaries',
   ClassCalendarSettings = 'class_calendar_settings',
+  ClassCalendarWatches = 'class_calendar_watches',
 }
 
 export enum FirestoreSubcollection {

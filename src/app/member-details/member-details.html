@@ -893,6 +893,7 @@
               id="publicClassGoogleCalendarId"
               placeholder="e.g. abc123@group.calendar.google.com or Google Calendar link"
               [formField]="form.publicClassGoogleCalendarId"
+              (blur)="calendarVerifyRef()?.verify()"
             />
             <span class="note">
               Google Calendar ID or public Google Calendar link for your class schedule
@@ -909,6 +910,10 @@
                 }
               }
             </span>
+            <app-calendar-verify-status
+              [rawCalendarId]="editableMember().publicClassGoogleCalendarId"
+              (verificationChange)="calendarVerifyResult.set($event)"
+            />
           </div>
 
           <label for="instructorClassCheckInEnabled">Class Check-In</label>

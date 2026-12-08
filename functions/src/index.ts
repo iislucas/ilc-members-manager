@@ -263,6 +263,18 @@ lazyAll(
   ['refreshClassIndex', 'syncClassCalendarIndex'],
 );
 
+lazyAll(
+  () =>
+    require('./class-attendance/class-calendar-watch') as typeof import('./class-attendance/class-calendar-watch'),
+  [
+    'verifyClassCalendar',
+    'googleCalendarWebhook',
+    'renewCalendarWatches',
+    'onSchoolCalendarConfigWritten',
+    'onMemberCalendarConfigWritten',
+  ],
+);
+
 lazy(
   () =>
     require('./class-attendance/checkin-manifest') as typeof import('./class-attendance/checkin-manifest'),
