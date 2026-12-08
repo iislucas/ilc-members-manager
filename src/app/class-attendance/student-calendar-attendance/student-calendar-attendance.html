@@ -37,8 +37,8 @@
         </div>
       </div>
 
-      <div class="ledger-header-actions">
-        @if (canManage()) {
+      @if (canManage()) {
+        <div class="ledger-header-actions">
           <button
             type="button"
             class="primary-button"
@@ -47,12 +47,8 @@
             <app-icon name="add" width="16px" height="16px"></app-icon>
             <span>{{ showGrantForm() ? 'Close Grant Form' : 'Grant Classes / Pass' }}</span>
           </button>
-        }
-        <button type="button" (click)="loadAll()">
-          <app-icon name="refresh" width="16px" height="16px"></app-icon>
-          <span>Refresh</span>
-        </button>
-      </div>
+        </div>
+      }
     </div>
 
     @if (errorMessage(); as err) {

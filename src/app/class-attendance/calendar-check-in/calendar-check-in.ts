@@ -222,6 +222,9 @@ export class CalendarCheckInComponent implements OnDestroy {
     );
   });
 
+  private unsubClasses: (() => void) | null = null;
+  private loadSeq = 0;
+
   constructor() {
     effect(() => {
       const type = this.ownerType();
@@ -232,19 +235,30 @@ export class CalendarCheckInComponent implements OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.stopClassesWatcher();
     this.pwaManifest.resetToDefaultManifest();
+  }
+
+  private stopClassesWatcher(): void {
+    if (this.unsubClasses) {
+      this.unsubClasses();
+      this.unsubClasses = null;
+    }
   }
 
   protected async loadOwnerAndClasses(
     ownerType: ClassCalendarOwnerType,
     rawOwnerId: string,
   ): Promise<void> {
+    const seq = ++this.loadSeq;
+    this.stopClassesWatcher();
     this.ownerLoading.set(true);
     this.ownerError.set(null);
     this.classesError.set(null);
 
     try {
       const meta = await this.resolveOwner(ownerType, rawOwnerId);
+      if (seq !== this.loadSeq) return;
       if (!meta) {
         this.ownerMeta.set(null);
         this.ownerError.set(
@@ -276,33 +290,76 @@ export class CalendarCheckInComponent implements OnDestroy {
         return;
       }
 
-      await this.refreshClasses(meta);
+      this.startClassesWatcher(meta, seq);
     } catch (err) {
+      if (seq !== this.loadSeq) return;
       const msg = err instanceof Error ? err.message : 'Failed to load class calendar.';
       this.ownerError.set(msg);
     } finally {
-      this.ownerLoading.set(false);
+      if (seq === this.loadSeq) {
+        this.ownerLoading.set(false);
+      }
     }
   }
 
-  protected async refreshClasses(metaArg?: CalendarOwnerMetadata): Promise<void> {
-    const meta = metaArg ?? this.ownerMeta();
-    if (!meta || !meta.calendarId) return;
+  private startClassesWatcher(meta: CalendarOwnerMetadata, seq: number): void {
+    this.stopClassesWatcher();
     this.classesLoading.set(true);
     this.classesError.set(null);
-    try {
-      const items = await this.attendanceService.loadLiveCalendarClasses(meta, {
-        lookbackHours: 7 * 24,
-        lookaheadDays: 14,
-        maxResults: 40,
-      });
-      this.classes.set(items);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Could not load upcoming classes.';
-      this.classesError.set(msg);
-    } finally {
-      this.classesLoading.set(false);
-    }
+    let fallbackAttempted = false;
+
+    this.unsubClasses = this.attendanceService.watchIndexedClassesForOwner(
+      meta.ownerType,
+      meta.ownerId,
+      {
+        onData: (items, watchMeta) => {
+          if (seq !== this.loadSeq) return;
+          if (items.length > 0 || watchMeta.fromCache) {
+            this.classes.set(items);
+            this.classesLoading.set(false);
+            this.classesError.set(null);
+            return;
+          }
+
+          // Server confirmed `/class_index` is empty for this owner; fall back once
+          // to live Google Calendar so newly enabled calendars still work immediately.
+          if (!fallbackAttempted && typeof this.attendanceService.loadLiveCalendarClasses === 'function') {
+            fallbackAttempted = true;
+            void this.attendanceService
+              .loadLiveCalendarClasses(meta, {
+                lookbackHours: 7 * 24,
+                lookaheadDays: 30,
+                maxResults: 50,
+              })
+              .then((liveItems) => {
+                if (seq !== this.loadSeq) return;
+                this.classes.set(liveItems);
+                this.classesLoading.set(false);
+                this.classesError.set(null);
+              })
+              .catch((err) => {
+                if (seq !== this.loadSeq) return;
+                this.classes.set([]);
+                this.classesError.set(
+                  err instanceof Error ? err.message : 'Could not load upcoming classes.',
+                );
+                this.classesLoading.set(false);
+              });
+            return;
+          }
+
+          this.classes.set([]);
+          this.classesLoading.set(false);
+        },
+        onError: (err) => {
+          if (seq !== this.loadSeq) return;
+          this.classesError.set(
+            err instanceof Error ? err.message : 'Could not load upcoming classes.',
+          );
+          this.classesLoading.set(false);
+        },
+      },
+    );
   }
 
   private async resolveOwner(

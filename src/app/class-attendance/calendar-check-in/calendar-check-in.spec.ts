@@ -113,6 +113,10 @@ describe('CalendarCheckInComponent', () => {
     } as never as PwaManifestService;
 
     const mockAttendance = {
+      watchIndexedClassesForOwner: vi.fn((_t, _id, cb) => {
+        cb.onData(sampleClasses, { fromCache: false });
+        return () => {};
+      }),
       loadLiveCalendarClasses: vi.fn(async () => sampleClasses),
       isFavorite: vi.fn(() => false),
       activeCheckInByClassKey: signal(new Map()),

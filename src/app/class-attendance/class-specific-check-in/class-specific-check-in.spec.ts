@@ -93,7 +93,10 @@ describe('ClassSpecificCheckInComponent', () => {
     }));
 
     const mockAttendance = {
-      loadSingleClassOccurrence: vi.fn(async () => occurrence),
+      watchSingleClassOccurrence: vi.fn((_t, _id, _evId, cb) => {
+        cb.onData(occurrence, { fromCache: false });
+        return () => {};
+      }),
       checkIn: checkInSpy,
       cancelCheckIn: vi.fn(async () => ({
         checkInDocId: 'school__SCH-PARIS__evt-42__mem-1',

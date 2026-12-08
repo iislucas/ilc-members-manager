@@ -312,8 +312,8 @@
             />
           </div>
 
-          <div class="now-toolbar-actions">
-            @if (attendanceService.preferences().useGeolocation) {
+          @if (attendanceService.preferences().useGeolocation) {
+            <div class="now-toolbar-actions">
               @if (attendanceService.geolocationStatus() === GeolocationStatus.Requesting) {
                 <app-spinner>Locating...</app-spinner>
               } @else {
@@ -328,12 +328,8 @@
                   </span>
                 </button>
               }
-            }
-            <button type="button" (click)="loadIndex()">
-              <app-icon name="refresh" width="16px" height="16px"></app-icon>
-              <span>Refresh</span>
-            </button>
-          </div>
+            </div>
+          }
         </div>
 
         <div class="location-status-row">

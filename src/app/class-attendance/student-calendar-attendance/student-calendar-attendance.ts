@@ -312,69 +312,124 @@ export class StudentCalendarAttendanceComponent {
       }
     });
 
-    effect(() => {
+    effect((onCleanup) => {
       const owner = this.ownerMeta();
       const targetDocId = this.memberDocId();
       const allowed = this.canView();
       if (!owner || !targetDocId || !allowed || !this.featureFlags.classCheckInEnabled()) {
         return;
       }
+
+      const unsubs: Array<() => void> = [];
+      let pendingInitialStreams = 3;
+      const seenSummary = { done: false };
+      const seenCheckIns = { done: false };
+      const seenGrants = { done: false };
+      const markReady = (flag: { done: boolean }) => {
+        if (!flag.done) {
+          flag.done = true;
+          pendingInitialStreams = Math.max(0, pendingInitialStreams - 1);
+          if (pendingInitialStreams === 0) {
+            this.loading.set(false);
+          }
+        }
+      };
+
       untracked(() => {
-        void this.loadAll(owner, targetDocId);
+        this.loading.set(true);
+        this.errorMessage.set(null);
+
+        unsubs.push(
+          this.attendanceService.watchStudentCalendarSummary(
+            owner.ownerType,
+            owner.ownerId,
+            targetDocId,
+            {
+              onData: (summaryDoc) => {
+                this.summary.set(summaryDoc);
+                markReady(seenSummary);
+              },
+              onError: (err) => {
+                this.errorMessage.set(
+                  err instanceof Error
+                    ? err.message
+                    : 'Failed to load student attendance and balance.',
+                );
+                markReady(seenSummary);
+              },
+            },
+          ),
+        );
+
+        unsubs.push(
+          this.attendanceService.watchCalendarSettings(
+            owner.ownerType,
+            owner.ownerId,
+            owner.ownerDocId,
+            owner.ownerName,
+            {
+              onData: (calSettings) => {
+                this.settings.set(calSettings);
+                this.grantCredits.set(calSettings.defaultClassPackSize || 10);
+                if (calSettings.defaultPaymentModel === ClassPaymentModel.Monthly) {
+                  this.grantType.set(ClassGrantType.MonthlyPass);
+                } else {
+                  this.grantType.set(ClassGrantType.ClassCredits);
+                }
+              },
+            },
+          ),
+        );
+
+        unsubs.push(
+          this.attendanceService.watchStudentCalendarCheckIns(
+            owner.ownerType,
+            owner.ownerDocId,
+            targetDocId,
+            {
+              onData: (ciList) => {
+                this.checkIns.set(ciList);
+                markReady(seenCheckIns);
+              },
+              onError: (err) => {
+                this.errorMessage.set(
+                  err instanceof Error
+                    ? err.message
+                    : 'Failed to load student attendance records.',
+                );
+                markReady(seenCheckIns);
+              },
+            },
+          ),
+        );
+
+        unsubs.push(
+          this.attendanceService.watchStudentCalendarGrants(
+            owner.ownerType,
+            owner.ownerDocId,
+            targetDocId,
+            {
+              onData: (grantList) => {
+                this.grants.set(grantList);
+                markReady(seenGrants);
+              },
+              onError: (err) => {
+                this.errorMessage.set(
+                  err instanceof Error ? err.message : 'Failed to load student class grants.',
+                );
+                markReady(seenGrants);
+              },
+            },
+          ),
+        );
+      });
+
+      onCleanup(() => {
+        for (const unsub of unsubs) {
+          unsub();
+        }
       });
     });
-  }
-
-  protected async loadAll(
-    owner: CalendarOwnerMetadata | null = this.ownerMeta(),
-    targetDocId: string = this.memberDocId(),
-  ): Promise<void> {
-    if (!owner || !targetDocId) return;
-    this.loading.set(true);
-    this.errorMessage.set(null);
-    try {
-      const [summaryDoc, calSettings, ciList, grantList] = await Promise.all([
-        this.attendanceService.loadStudentCalendarSummary(
-          owner.ownerType,
-          owner.ownerId,
-          targetDocId,
-        ),
-        this.attendanceService.loadCalendarSettings(
-          owner.ownerType,
-          owner.ownerId,
-          owner.ownerDocId,
-          owner.ownerName,
-        ),
-        this.attendanceService.loadStudentCalendarCheckIns(
-          owner.ownerType,
-          owner.ownerDocId,
-          targetDocId,
-        ),
-        this.attendanceService.loadStudentCalendarGrants(
-          owner.ownerType,
-          owner.ownerDocId,
-          targetDocId,
-        ),
-      ]);
-      this.summary.set(summaryDoc);
-      this.settings.set(calSettings);
-      this.checkIns.set(ciList);
-      this.grants.set(grantList);
-
-      // Initialize grant form defaults from the calendar's configured defaults.
-      this.grantCredits.set(calSettings.defaultClassPackSize || 10);
-      if (calSettings.defaultPaymentModel === ClassPaymentModel.Monthly) {
-        this.grantType.set(ClassGrantType.MonthlyPass);
-      } else {
-        this.grantType.set(ClassGrantType.ClassCredits);
-      }
-    } catch (err: unknown) {
-      this.errorMessage.set(
-        err instanceof Error ? err.message : 'Failed to load student attendance and balance.',
-      );
-    } finally {
-      this.loading.set(false);
-    }
   }
 
   protected isCoveredByMonthlyPass(ci: ClassCheckIn): boolean {
@@ -480,7 +535,6 @@ export class StudentCalendarAttendanceComponent {
     try {
       await this.attendanceService.cancelCheckIn(ci.docId);
       this.confirmCancelCheckInId.set(null);
-      await this.loadAll();
       this.statusMessage.set(`Removed attendance for "${ci.classSummary}".`);
     } catch (err: unknown) {
       this.errorMessage.set(err instanceof Error ? err.message : 'Failed to remove attendance.');

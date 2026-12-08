@@ -100,11 +100,15 @@
             <span>Preview Student Check-In</span>
           </a>
           @if (syncingIndex()) {
-            <app-spinner>Syncing index...</app-spinner>
+            <app-spinner>Syncing calendar...</app-spinner>
           } @else {
-            <button type="button" (click)="syncIndexNow()">
+            <button
+              type="button"
+              (click)="syncIndexNow()"
+              title="Pull immediate changes from Google Calendar without waiting for the hourly sync"
+            >
               <app-icon name="sync" width="16px" height="16px"></app-icon>
-              <span>Refresh Nearby Index</span>
+              <span>Sync Google Calendar</span>
             </button>
           }
         </div>
@@ -196,11 +200,6 @@
                 }
               </button>
             </div>
-
-            <button type="button" class="subtle-button" (click)="loadData()">
-              <app-icon name="refresh" width="16px" height="16px"></app-icon>
-              <span>Refresh Schedule</span>
-            </button>
           </div>
 
           @switch (qrSubTab()) {
@@ -478,10 +477,6 @@
           </div>
 
           <div class="roster-toolbar-btns">
-            <button type="button" (click)="loadData()">
-              <app-icon name="refresh" width="16px" height="16px"></app-icon>
-              <span>Refresh</span>
-            </button>
             <button
               type="button"
               [disabled]="filteredCheckIns().length === 0"

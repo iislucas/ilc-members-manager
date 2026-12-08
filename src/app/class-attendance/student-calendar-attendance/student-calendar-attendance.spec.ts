@@ -57,30 +57,48 @@ describe('StudentCalendarAttendanceComponent', () => {
     };
 
     const mockAttendance = {
-      loadStudentCalendarSummary: vi.fn(async () => summary),
-      loadCalendarSettings: vi.fn(async () => initClassCalendarSettings()),
-      loadStudentCalendarCheckIns: vi.fn(async () => [
-        {
-          ...initClassCheckIn(),
-          docId: 'ci-1',
-          classSummary: 'Evening Form',
-          classDate: '2026-12-05',
-          classStartTime: '2026-12-05T18:00:00Z',
-          checkedInAt: '2026-12-05T17:58:00Z',
-          status: ClassCheckInStatus.CheckedIn,
-        },
-      ]),
-      loadStudentCalendarGrants: vi.fn(async () => [
-        {
-          ...initClassBalanceGrant(),
-          docId: 'g-1',
-          grantType: ClassGrantType.ClassCredits,
-          classesGranted: 5,
-          status: ClassGrantStatus.Active,
-          grantedAt: '2026-12-01T10:00:00Z',
-          grantedByName: 'Sifu Jean',
-        },
-      ]),
+      watchStudentCalendarSummary: vi.fn((_t, _id, _m, cb) => {
+        cb.onData(summary, { fromCache: false });
+        return () => {};
+      }),
+      watchCalendarSettings: vi.fn((_t, _id, _docId, _name, cb) => {
+        cb.onData(initClassCalendarSettings(), { fromCache: false });
+        return () => {};
+      }),
+      watchStudentCalendarCheckIns: vi.fn((_t, _docId, _m, opts) => {
+        opts.onData(
+          [
+            {
+              ...initClassCheckIn(),
+              docId: 'ci-1',
+              classSummary: 'Evening Form',
+              classDate: '2026-12-05',
+              classStartTime: '2026-12-05T18:00:00Z',
+              checkedInAt: '2026-12-05T17:58:00Z',
+              status: ClassCheckInStatus.CheckedIn,
+            },
+          ],
+          { fromCache: false },
+        );
+        return () => {};
+      }),
+      watchStudentCalendarGrants: vi.fn((_t, _docId, _m, opts) => {
+        opts.onData(
+          [
+            {
+              ...initClassBalanceGrant(),
+              docId: 'g-1',
+              grantType: ClassGrantType.ClassCredits,
+              classesGranted: 5,
+              status: ClassGrantStatus.Active,
+              grantedAt: '2026-12-01T10:00:00Z',
+              grantedByName: 'Sifu Jean',
+            },
+          ],
+          { fromCache: false },
+        );
+        return () => {};
+      }),
       grantClassBalance: vi.fn(),
       revokeClassBalanceGrant: vi.fn(),
       cancelCheckIn: vi.fn(),

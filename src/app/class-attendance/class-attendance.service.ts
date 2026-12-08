@@ -12,6 +12,8 @@ import { computed, effect, inject, Injectable, OnDestroy, signal } from '@angula
 import {
   collection,
   doc,
+  DocumentData,
+  DocumentReference,
   Firestore,
   getDoc,
   getDocs,
@@ -19,6 +21,7 @@ import {
   limit,
   onSnapshot,
   orderBy,
+  Query,
   query,
   serverTimestamp,
   setDoc,
@@ -28,6 +31,7 @@ import {
 import { getFunctions, httpsCallable } from 'firebase/functions';
 import { FirebaseStateService } from '../firebase-state.service';
 import { ClassCalendarService } from '../class-calendar.service';
+import { IncrementalSyncService } from '../incremental-sync.service';
 import { FirestoreCollection, FirestoreSubcollection } from '../../../functions/src/data-model/collections';
 import {
   buildClassCalendarSettingsDocId,
@@ -101,6 +105,10 @@ export interface CalendarOwnerMetadata {
   country: string;
 }
 
+export interface AttendanceWatchMeta {
+  fromCache: boolean;
+}
+
 const LOCAL_PREFS_STORAGE_KEY = 'ilc_class_checkin_prefs_v1';
 
 @Injectable({
@@ -109,6 +117,7 @@ const LOCAL_PREFS_STORAGE_KEY = 'ilc_class_checkin_prefs_v1';
 export class ClassAttendanceService implements OnDestroy {
   private firebaseState = inject(FirebaseStateService);
   private classCalendarService = inject(ClassCalendarService);
+  private syncService = inject(IncrementalSyncService, { optional: true });
 
   readonly preferences = signal<CheckInPreferences>(this.readLocalPreferences());
   readonly preferencesLoaded = signal(false);
@@ -221,24 +230,39 @@ export class ClassAttendanceService implements OnDestroy {
       CHECK_IN_PREFERENCES_DOC_ID,
     );
 
-    this.unsubPrefs = onSnapshot(
-      prefRef,
-      (snap) => {
-        if (snap.exists()) {
-          const prefs = firestoreDocToCheckInPreferences(snap);
-          this.preferences.set(prefs);
-          this.writeLocalPreferences(prefs);
-        } else {
-          const fallback = this.readLocalPreferences();
-          this.preferences.set(fallback);
-        }
-        this.preferencesLoaded.set(true);
-      },
-      (err) => {
-        console.warn('[ClassAttendanceService] Preferences listener error:', err);
-        this.preferencesLoaded.set(true);
-      },
-    );
+    const handlePrefs = (prefs: CheckInPreferences | null) => {
+      if (prefs) {
+        this.preferences.set(prefs);
+        this.writeLocalPreferences(prefs);
+      } else {
+        this.preferences.set(this.readLocalPreferences());
+      }
+      this.preferencesLoaded.set(true);
+    };
+
+    if (this.syncService) {
+      this.unsubPrefs = this.syncService.watchCachedDocRealtime<CheckInPreferences>({
+        cacheKey: `class_checkin_prefs_${memberDocId}`,
+        docRef: prefRef,
+        docConverter: firestoreDocToCheckInPreferences,
+        onData: (prefs) => handlePrefs(prefs),
+        onError: (err) => {
+          console.warn('[ClassAttendanceService] Preferences listener error:', err);
+          this.preferencesLoaded.set(true);
+        },
+      });
+    } else {
+      this.unsubPrefs = onSnapshot(
+        prefRef,
+        (snap) => {
+          handlePrefs(snap.exists() ? firestoreDocToCheckInPreferences(snap) : null);
+        },
+        (err) => {
+          console.warn('[ClassAttendanceService] Preferences listener error:', err);
+          this.preferencesLoaded.set(true);
+        },
+      );
+    }
 
     const checkInsQuery = query(
       collection(db, FirestoreCollection.ClassCheckIns),
@@ -246,16 +270,29 @@ export class ClassAttendanceService implements OnDestroy {
       orderBy('classStartMs', 'desc'),
       limit(150),
     );
-    this.unsubMyCheckIns = onSnapshot(
-      checkInsQuery,
-      (snap) => {
-        const items = snap.docs.map((d) => firestoreDocToClassCheckIn(d));
-        this.myRecentCheckIns.set(items);
-      },
-      (err) => {
-        console.warn('[ClassAttendanceService] My check-ins listener error:', err);
-      },
-    );
+    if (this.syncService) {
+      this.unsubMyCheckIns = this.syncService.watchCachedRealtime<ClassCheckIn>({
+        cacheKey: `class_my_checkins_${memberDocId}`,
+        firestoreQuery: checkInsQuery,
+        docConverter: firestoreDocToClassCheckIn,
+        maxCachedEntries: 150,
+        keepTail: false,
+        onData: (items) => this.myRecentCheckIns.set(items),
+        onError: (err) => {
+          console.warn('[ClassAttendanceService] My check-ins listener error:', err);
+        },
+      });
+    } else {
+      this.unsubMyCheckIns = onSnapshot(
+        checkInsQuery,
+        (snap) => {
+          this.myRecentCheckIns.set(snap.docs.map((d) => firestoreDocToClassCheckIn(d)));
+        },
+        (err) => {
+          console.warn('[ClassAttendanceService] My check-ins listener error:', err);
+        },
+      );
+    }
 
     const summariesQuery = query(
       collection(db, FirestoreCollection.ClassAttendanceSummaries),
@@ -263,16 +300,31 @@ export class ClassAttendanceService implements OnDestroy {
       orderBy('lastUpdated', 'desc'),
       limit(50),
     );
-    this.unsubMySummaries = onSnapshot(
-      summariesQuery,
-      (snap) => {
-        const items = snap.docs.map((d) => firestoreDocToStudentCalendarAttendanceSummary(d));
-        this.myAttendanceSummaries.set(items);
-      },
-      (err) => {
-        console.warn('[ClassAttendanceService] My summaries listener error:', err);
-      },
-    );
+    if (this.syncService) {
+      this.unsubMySummaries = this.syncService.watchCachedRealtime<StudentCalendarAttendanceSummary>({
+        cacheKey: `class_my_summaries_${memberDocId}`,
+        firestoreQuery: summariesQuery,
+        docConverter: firestoreDocToStudentCalendarAttendanceSummary,
+        maxCachedEntries: 50,
+        keepTail: false,
+        onData: (items) => this.myAttendanceSummaries.set(items),
+        onError: (err) => {
+          console.warn('[ClassAttendanceService] My summaries listener error:', err);
+        },
+      });
+    } else {
+      this.unsubMySummaries = onSnapshot(
+        summariesQuery,
+        (snap) => {
+          this.myAttendanceSummaries.set(
+            snap.docs.map((d) => firestoreDocToStudentCalendarAttendanceSummary(d)),
+          );
+        },
+        (err) => {
+          console.warn('[ClassAttendanceService] My summaries listener error:', err);
+        },
+      );
+    }
   }
 
   private readLocalPreferences(): CheckInPreferences {
@@ -410,6 +462,157 @@ export class ClassAttendanceService implements OnDestroy {
     });
   }
 
+  private watchQueryCached<T>(
+    cacheKey: string,
+    firestoreQuery: Query<DocumentData>,
+    docConverter: (doc: Parameters<typeof firestoreDocToClassIndexEntry>[0]) => T,
+    maxCachedEntries: number,
+    onData: (items: T[], meta: AttendanceWatchMeta) => void,
+    onError?: (err: Error) => void,
+  ): Unsubscribe {
+    if (this.syncService) {
+      return this.syncService.watchCachedRealtime<T>({
+        cacheKey,
+        firestoreQuery,
+        docConverter,
+        maxCachedEntries,
+        keepTail: false,
+        onData: (items, meta) => onData(items, { fromCache: meta.fromCache }),
+        onError,
+      });
+    }
+    return onSnapshot(
+      firestoreQuery,
+      (snap) => {
+        onData(
+          snap.docs.map((d) => docConverter(d)),
+          { fromCache: Boolean(snap.metadata?.fromCache) },
+        );
+      },
+      (err) => onError?.(err),
+    );
+  }
+
+  private watchDocCached<T>(
+    cacheKey: string,
+    docRef: DocumentReference<DocumentData>,
+    docConverter: (doc: Parameters<typeof firestoreDocToClassIndexEntry>[0]) => T,
+    onData: (item: T | null, meta: AttendanceWatchMeta) => void,
+    onError?: (err: Error) => void,
+  ): Unsubscribe {
+    if (this.syncService) {
+      return this.syncService.watchCachedDocRealtime<T>({
+        cacheKey,
+        docRef,
+        docConverter,
+        onData: (item, meta) => onData(item, { fromCache: meta.fromCache }),
+        onError,
+      });
+    }
+    return onSnapshot(
+      docRef,
+      (snap) => {
+        onData(
+          snap.exists() ? docConverter(snap) : null,
+          { fromCache: Boolean(snap.metadata?.fromCache) },
+        );
+      },
+      (err) => onError?.(err),
+    );
+  }
+
+  // Watches `/class_index` for classes within a time window around now (IndexedDB cache + realtime).
+  watchIndexedClassesWindow(options: {
+    lookbackHours?: number;
+    lookaheadDays?: number;
+    nowMs?: number;
+    onData: (items: ClassIndexEntry[], meta: AttendanceWatchMeta) => void;
+    onError?: (err: Error) => void;
+  }): Unsubscribe {
+    const db = this.db;
+    if (!db) {
+      options.onData([], { fromCache: false });
+      return () => {};
+    }
+    const nowMs = options.nowMs ?? Date.now();
+    const lookbackHours = options.lookbackHours ?? 6;
+    const lookaheadDays = options.lookaheadDays ?? 7;
+    const minMs = nowMs - lookbackHours * 3600 * 1000;
+    const maxMs = nowMs + lookaheadDays * 24 * 3600 * 1000;
+
+    const q = query(
+      collection(db, FirestoreCollection.ClassIndex),
+      where('startMs', '>=', minMs),
+      where('startMs', '<=', maxMs),
+      orderBy('startMs', 'asc'),
+      limit(200),
+    );
+    return this.watchQueryCached(
+      'class_index_window',
+      q,
+      firestoreDocToClassIndexEntry,
+      200,
+      options.onData,
+      options.onError,
+    );
+  }
+
+  // Watches `/class_index` for a specific school or instructor calendar (IndexedDB cache + realtime).
+  watchIndexedClassesForOwner(
+    ownerType: ClassCalendarOwnerType,
+    ownerId: string,
+    callbacks: {
+      onData: (items: ClassIndexEntry[], meta: AttendanceWatchMeta) => void;
+      onError?: (err: Error) => void;
+    },
+  ): Unsubscribe {
+    const db = this.db;
+    if (!db || !ownerId) {
+      callbacks.onData([], { fromCache: false });
+      return () => {};
+    }
+    const q = query(
+      collection(db, FirestoreCollection.ClassIndex),
+      where('ownerType', '==', ownerType),
+      where('ownerId', '==', ownerId),
+      orderBy('startMs', 'asc'),
+      limit(100),
+    );
+    return this.watchQueryCached(
+      `class_index_owner_${ownerType}_${ownerId}`,
+      q,
+      firestoreDocToClassIndexEntry,
+      100,
+      callbacks.onData,
+      callbacks.onError,
+    );
+  }
+
+  // Watches a single `/class_index/{docId}` document (IndexedDB cache + realtime).
+  watchSingleClassOccurrence(
+    ownerType: ClassCalendarOwnerType,
+    ownerId: string,
+    calendarEventId: string,
+    callbacks: {
+      onData: (item: ClassIndexEntry | null, meta: AttendanceWatchMeta) => void;
+      onError?: (err: Error) => void;
+    },
+  ): Unsubscribe {
+    const db = this.db;
+    if (!db || !ownerId || !calendarEventId) {
+      callbacks.onData(null, { fromCache: false });
+      return () => {};
+    }
+    const idxDocId = buildClassIndexDocId(ownerType, ownerId, calendarEventId);
+    return this.watchDocCached(
+      `class_index_doc_${idxDocId}`,
+      doc(db, FirestoreCollection.ClassIndex, idxDocId),
+      firestoreDocToClassIndexEntry,
+      callbacks.onData,
+      callbacks.onError,
+    );
+  }
+
   // Queries `/class_index` for classes within a time window around now.
   async loadIndexedClassesWindow(
     lookbackHours = 6,
@@ -444,22 +647,22 @@ export class ClassAttendanceService implements OnDestroy {
       where('ownerType', '==', ownerType),
       where('ownerId', '==', ownerId),
       orderBy('startMs', 'asc'),
-      limit(60),
+      limit(100),
     );
     const snap = await getDocs(q);
     return snap.docs.map((d) => firestoreDocToClassIndexEntry(d));
   }
 
-  // Loads classes for a specific calendar owner, preferring live Google Calendar data
-  // and falling back to `/class_index` if the live API call fails.
+  // Loads classes directly from live Google Calendar API (used only as fallback when
+  // `/class_index` has not yet been populated for a newly enabled or far-future event).
   async loadLiveCalendarClasses(
     owner: CalendarOwnerMetadata,
     options: { lookbackHours?: number; lookaheadDays?: number; maxResults?: number } = {},
   ): Promise<ClassIndexEntry[]> {
     const nowMs = Date.now();
-    const lookbackHours = options.lookbackHours ?? 12;
-    const lookaheadDays = options.lookaheadDays ?? 14;
-    const maxResults = options.maxResults ?? 30;
+    const lookbackHours = options.lookbackHours ?? 7 * 24;
+    const lookaheadDays = options.lookaheadDays ?? 30;
+    const maxResults = options.maxResults ?? 50;
     const timeMin = new Date(nowMs - lookbackHours * 3600 * 1000).toISOString();
     const timeMax = new Date(nowMs + lookaheadDays * 24 * 3600 * 1000).toISOString();
 
@@ -535,7 +738,7 @@ export class ClassAttendanceService implements OnDestroy {
     return result.data;
   }
 
-  // Calls `syncClassCalendarIndex` Cloud Function to refresh indexed classes on demand.
+  // Calls `syncClassCalendarIndex` Cloud Function to sync Google Calendar into `/class_index`.
   async syncCalendarIndex(
     request: SyncClassCalendarIndexRequest = {},
   ): Promise<SyncClassCalendarIndexResponse> {
@@ -545,6 +748,201 @@ export class ClassAttendanceService implements OnDestroy {
     );
     const result = await fn(request);
     return result.data;
+  }
+
+  // Watches attendance check-ins for a school or instructor calendar (IndexedDB cache + realtime).
+  watchOwnerCheckIns(
+    ownerType: ClassCalendarOwnerType,
+    ownerDocId: string,
+    options: {
+      maxCount?: number;
+      onData: (items: ClassCheckIn[], meta: AttendanceWatchMeta) => void;
+      onError?: (err: Error) => void;
+    },
+  ): Unsubscribe {
+    const db = this.db;
+    if (!db || !ownerDocId) {
+      options.onData([], { fromCache: false });
+      return () => {};
+    }
+    const maxCount = options.maxCount ?? 250;
+    const q = query(
+      collection(db, FirestoreCollection.ClassCheckIns),
+      where('ownerType', '==', ownerType),
+      where('ownerDocId', '==', ownerDocId),
+      orderBy('classStartMs', 'desc'),
+      limit(maxCount),
+    );
+    return this.watchQueryCached(
+      `class_owner_checkins_${ownerType}_${ownerDocId}`,
+      q,
+      firestoreDocToClassCheckIn,
+      maxCount,
+      options.onData,
+      options.onError,
+    );
+  }
+
+  // Watches all per-student attendance & balance summaries for a calendar (IndexedDB cache + realtime).
+  watchOwnerAttendanceSummaries(
+    ownerType: ClassCalendarOwnerType,
+    ownerDocId: string,
+    options: {
+      maxCount?: number;
+      onData: (items: StudentCalendarAttendanceSummary[], meta: AttendanceWatchMeta) => void;
+      onError?: (err: Error) => void;
+    },
+  ): Unsubscribe {
+    const db = this.db;
+    if (!db || !ownerDocId) {
+      options.onData([], { fromCache: false });
+      return () => {};
+    }
+    const maxCount = options.maxCount ?? 300;
+    const q = query(
+      collection(db, FirestoreCollection.ClassAttendanceSummaries),
+      where('ownerType', '==', ownerType),
+      where('ownerDocId', '==', ownerDocId),
+      orderBy('lastUpdated', 'desc'),
+      limit(maxCount),
+    );
+    return this.watchQueryCached(
+      `class_owner_summaries_${ownerType}_${ownerDocId}`,
+      q,
+      firestoreDocToStudentCalendarAttendanceSummary,
+      maxCount,
+      options.onData,
+      options.onError,
+    );
+  }
+
+  // Watches calendar-level attendance & class balance defaults (IndexedDB cache + realtime).
+  watchCalendarSettings(
+    ownerType: ClassCalendarOwnerType,
+    ownerId: string,
+    ownerDocId: string,
+    ownerName: string,
+    callbacks: {
+      onData: (settings: ClassCalendarSettings, meta: AttendanceWatchMeta) => void;
+      onError?: (err: Error) => void;
+    },
+  ): Unsubscribe {
+    const settingsDocId = buildClassCalendarSettingsDocId(ownerType, ownerId);
+    const fallback: ClassCalendarSettings = {
+      ...initClassCalendarSettings(),
+      docId: settingsDocId,
+      ownerType,
+      ownerId,
+      ownerDocId,
+      ownerName,
+    };
+    const db = this.db;
+    if (!db || !ownerId) {
+      callbacks.onData(fallback, { fromCache: false });
+      return () => {};
+    }
+    return this.watchDocCached(
+      `class_calendar_settings_${settingsDocId}`,
+      doc(db, FirestoreCollection.ClassCalendarSettings, settingsDocId),
+      firestoreDocToClassCalendarSettings,
+      (item, meta) => callbacks.onData(item ?? fallback, meta),
+      callbacks.onError,
+    );
+  }
+
+  // Watches the single cached summary document for one (calendar, student) pair.
+  watchStudentCalendarSummary(
+    ownerType: ClassCalendarOwnerType,
+    ownerId: string,
+    memberDocId: string,
+    callbacks: {
+      onData: (summary: StudentCalendarAttendanceSummary | null, meta: AttendanceWatchMeta) => void;
+      onError?: (err: Error) => void;
+    },
+  ): Unsubscribe {
+    const db = this.db;
+    if (!db || !ownerId || !memberDocId) {
+      callbacks.onData(null, { fromCache: false });
+      return () => {};
+    }
+    const summaryDocId = buildStudentCalendarSummaryDocId(ownerType, ownerId, memberDocId);
+    return this.watchDocCached(
+      `class_student_summary_${summaryDocId}`,
+      doc(db, FirestoreCollection.ClassAttendanceSummaries, summaryDocId),
+      firestoreDocToStudentCalendarAttendanceSummary,
+      callbacks.onData,
+      callbacks.onError,
+    );
+  }
+
+  // Watches all attendance check-ins for one student on one calendar (IndexedDB cache + realtime).
+  watchStudentCalendarCheckIns(
+    ownerType: ClassCalendarOwnerType,
+    ownerDocId: string,
+    memberDocId: string,
+    options: {
+      maxCount?: number;
+      onData: (items: ClassCheckIn[], meta: AttendanceWatchMeta) => void;
+      onError?: (err: Error) => void;
+    },
+  ): Unsubscribe {
+    const db = this.db;
+    if (!db || !ownerDocId || !memberDocId) {
+      options.onData([], { fromCache: false });
+      return () => {};
+    }
+    const maxCount = options.maxCount ?? 300;
+    const q = query(
+      collection(db, FirestoreCollection.ClassCheckIns),
+      where('ownerType', '==', ownerType),
+      where('ownerDocId', '==', ownerDocId),
+      where('memberDocId', '==', memberDocId),
+      orderBy('classStartMs', 'desc'),
+      limit(maxCount),
+    );
+    return this.watchQueryCached(
+      `class_student_checkins_${ownerType}_${ownerDocId}_${memberDocId}`,
+      q,
+      firestoreDocToClassCheckIn,
+      maxCount,
+      options.onData,
+      options.onError,
+    );
+  }
+
+  // Watches all class balance grants for one student on one calendar (IndexedDB cache + realtime).
+  watchStudentCalendarGrants(
+    ownerType: ClassCalendarOwnerType,
+    ownerDocId: string,
+    memberDocId: string,
+    options: {
+      maxCount?: number;
+      onData: (items: ClassBalanceGrant[], meta: AttendanceWatchMeta) => void;
+      onError?: (err: Error) => void;
+    },
+  ): Unsubscribe {
+    const db = this.db;
+    if (!db || !ownerDocId || !memberDocId) {
+      options.onData([], { fromCache: false });
+      return () => {};
+    }
+    const maxCount = options.maxCount ?? 200;
+    const q = query(
+      collection(db, FirestoreCollection.ClassBalanceGrants),
+      where('ownerType', '==', ownerType),
+      where('ownerDocId', '==', ownerDocId),
+      where('memberDocId', '==', memberDocId),
+      orderBy('grantedAt', 'desc'),
+      limit(maxCount),
+    );
+    return this.watchQueryCached(
+      `class_student_grants_${ownerType}_${ownerDocId}_${memberDocId}`,
+      q,
+      firestoreDocToClassBalanceGrant,
+      maxCount,
+      options.onData,
+      options.onError,
+    );
   }
 
   // Loads attendance check-ins for a school or instructor calendar (owner/manager/admin only).

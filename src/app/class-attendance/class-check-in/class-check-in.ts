@@ -371,12 +371,18 @@ export class ClassCheckInComponent implements OnInit, OnDestroy {
     });
   }
 
+  private unsubIndex: (() => void) | null = null;
+
   ngOnInit(): void {
     this.pwaManifest.setCheckInManifest();
-    this.loadIndex();
+    this.startIndexWatcher();
   }
 
   ngOnDestroy(): void {
+    if (this.unsubIndex) {
+      this.unsubIndex();
+      this.unsubIndex = null;
+    }
     this.pwaManifest.resetToDefaultManifest();
   }
 
@@ -385,18 +391,27 @@ export class ClassCheckInComponent implements OnInit, OnDestroy {
     this.routingService.signals[Views.ClassCheckIn].urlParams.tab.set(tab);
   }
 
-  protected async loadIndex(): Promise<void> {
+  private startIndexWatcher(): void {
+    if (this.unsubIndex) {
+      this.unsubIndex();
+      this.unsubIndex = null;
+    }
     this.indexLoading.set(true);
     this.indexError.set(null);
-    try {
-      const entries = await this.attendanceService.loadIndexedClassesWindow(6, 7);
-      this.indexedClasses.set(entries);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Could not load class schedule index.';
-      this.indexError.set(msg);
-    } finally {
-      this.indexLoading.set(false);
-    }
+    this.unsubIndex = this.attendanceService.watchIndexedClassesWindow({
+      lookbackHours: 6,
+      lookaheadDays: 7,
+      onData: (entries) => {
+        this.indexedClasses.set(entries);
+        this.indexLoading.set(false);
+        this.indexError.set(null);
+      },
+      onError: (err) => {
+        const msg = err instanceof Error ? err.message : 'Could not load class schedule index.';
+        this.indexError.set(msg);
+        this.indexLoading.set(false);
+      },
+    });
   }
 
   protected async refreshLocation(): Promise<void> {

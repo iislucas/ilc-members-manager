@@ -13,6 +13,7 @@ import { inject, Injectable, signal, computed } from '@angular/core';
 import {
   collection,
   DocumentData,
+  DocumentReference,
   getDocs,
   getFirestore,
   onSnapshot,
@@ -102,6 +103,15 @@ export interface WatchCachedRealtimeConfig<T> {
   /** Forward Firestore metadata updates (needed by Support Chat delivery state indicators). */
   includeMetadataChanges?: boolean;
   onData: (items: T[], meta: RealtimeSnapshotMeta) => void;
+  onError?: (err: Error) => void;
+}
+
+export interface WatchCachedDocRealtimeConfig<T> {
+  cacheKey: string;
+  docRef: DocumentReference<DocumentData>;
+  docConverter: (doc: GenericFsDoc) => T;
+  includeMetadataChanges?: boolean;
+  onData: (item: T | null, meta: { fromCache: boolean; hasPendingWrites: boolean }) => void;
   onError?: (err: Error) => void;
 }
 
@@ -360,6 +370,84 @@ export class IncrementalSyncService {
     const unsub = includeMetadataChanges
       ? onSnapshot(firestoreQuery, { includeMetadataChanges: true }, handleSnapshot as never, handleError)
       : onSnapshot(firestoreQuery, handleSnapshot as never, handleError);
+
+    return () => {
+      disposed = true;
+      unsub();
+    };
+  }
+
+  /**
+   * Race-free single-document bridge combining instant IndexedDB hydration
+   * with a live Firestore document `onSnapshot` listener.
+   *
+   * Stores the document as a 0- or 1-element `CachedCollectionBundle<T>` so
+   * cache inspection, schema-version invalidation, and `clearAllCaches` apply
+   * uniformly alongside collection caches.
+   */
+  watchCachedDocRealtime<T>(config: WatchCachedDocRealtimeConfig<T>): Unsubscribe {
+    const {
+      cacheKey,
+      docRef,
+      docConverter,
+      includeMetadataChanges = false,
+      onData,
+      onError,
+    } = config;
+
+    let disposed = false;
+    let hasAuthoritativeEmission = false;
+    let hasServerSnapshot = false;
+    let hadHydratedItem = false;
+
+    void this.readValidCachedEntries<T>(cacheKey).then((cached) => {
+      if (disposed || hasAuthoritativeEmission || !cached) return;
+      const item = cached[0] ?? null;
+      hadHydratedItem = item !== null;
+      onData(item, { fromCache: true, hasPendingWrites: false });
+    });
+
+    const handleSnapshot = (
+      snap: GenericFsDoc & {
+        exists: () => boolean;
+        metadata?: { fromCache?: boolean; hasPendingWrites?: boolean };
+      },
+    ) => {
+      if (disposed) return;
+
+      const fromCache = Boolean(snap.metadata?.fromCache);
+      const hasPendingWrites = Boolean(snap.metadata?.hasPendingWrites);
+      const exists = typeof snap.exists === 'function' ? snap.exists() : Boolean(snap.data());
+
+      if (fromCache && !exists && hadHydratedItem) {
+        return;
+      }
+
+      const item = exists ? docConverter(snap) : null;
+
+      if (!fromCache || item !== null) {
+        hasAuthoritativeEmission = true;
+      }
+      if (!fromCache) {
+        hasServerSnapshot = true;
+      }
+
+      onData(item, { fromCache, hasPendingWrites });
+
+      const shouldPersist = !fromCache || (item !== null && !hasServerSnapshot);
+      if (shouldPersist) {
+        void this.saveCachedBundle(cacheKey, item ? [item] : []);
+      }
+    };
+
+    const handleError = (err: Error) => {
+      if (disposed) return;
+      onError?.(err);
+    };
+
+    const unsub = includeMetadataChanges
+      ? onSnapshot(docRef, { includeMetadataChanges: true }, handleSnapshot as never, handleError)
+      : onSnapshot(docRef, handleSnapshot as never, handleError);
 
     return () => {
       disposed = true;
