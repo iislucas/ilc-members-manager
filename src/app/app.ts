@@ -140,6 +140,8 @@ const VIEWS_WITH_OWN_PASSWORD_SETUP: ReadonlySet<Views> = new Set([
   Views.ClassCheckIn,
   Views.SchoolCalendarCheckIn,
   Views.InstructorCalendarCheckIn,
+  Views.SchoolAttendance,
+  Views.InstructorAttendance,
 ]);
 
 @Component({

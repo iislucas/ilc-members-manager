@@ -72,6 +72,27 @@ describe('ClassAttendanceAdminComponent', () => {
     };
 
     const now = Date.now();
+    const todayDate = new Date(now);
+    const todayStartMs = new Date(
+      todayDate.getFullYear(),
+      todayDate.getMonth(),
+      todayDate.getDate(),
+      19,
+      0,
+      0,
+    ).getTime();
+    const tomorrowStartMs = new Date(
+      todayDate.getFullYear(),
+      todayDate.getMonth(),
+      todayDate.getDate() + 1,
+      19,
+      0,
+      0,
+    ).getTime();
+    const todayYmd = `${todayDate.getFullYear()}-${String(todayDate.getMonth() + 1).padStart(2, '0')}-${String(todayDate.getDate()).padStart(2, '0')}`;
+    const tomorrowDate = new Date(tomorrowStartMs);
+    const tomorrowYmd = `${tomorrowDate.getFullYear()}-${String(tomorrowDate.getMonth() + 1).padStart(2, '0')}-${String(tomorrowDate.getDate()).padStart(2, '0')}`;
+
     const classes: ClassIndexEntry[] = [
       {
         ...initClassIndexEntry(),
@@ -83,11 +104,27 @@ describe('ClassAttendanceAdminComponent', () => {
         calendarId: 'paris@group.calendar.google.com',
         calendarEventId: 'evt-1',
         summary: 'Tuesday Forms',
-        startTime: new Date(now + 15 * 60000).toISOString(),
-        endTime: new Date(now + 75 * 60000).toISOString(),
-        startMs: now + 15 * 60000,
-        endMs: now + 75 * 60000,
-        classDate: '2026-12-05',
+        startTime: new Date(todayStartMs).toISOString(),
+        endTime: new Date(todayStartMs + 60 * 60000).toISOString(),
+        startMs: todayStartMs,
+        endMs: todayStartMs + 60 * 60000,
+        classDate: todayYmd,
+      },
+      {
+        ...initClassIndexEntry(),
+        docId: 'school__SCH-PARIS__evt-2',
+        ownerType: ClassCalendarOwnerType.School,
+        ownerId: 'SCH-PARIS',
+        ownerDocId: 'school-doc-1',
+        ownerName: 'ILC Paris',
+        calendarId: 'paris@group.calendar.google.com',
+        calendarEventId: 'evt-2',
+        summary: 'Wednesday Spinning Hands',
+        startTime: new Date(tomorrowStartMs).toISOString(),
+        endTime: new Date(tomorrowStartMs + 60 * 60000).toISOString(),
+        startMs: tomorrowStartMs,
+        endMs: tomorrowStartMs + 60 * 60000,
+        classDate: tomorrowYmd,
       },
     ];
 
@@ -103,7 +140,7 @@ describe('ClassAttendanceAdminComponent', () => {
         classSummary: 'Tuesday Forms',
         classStartTime: classes[0].startTime,
         classStartMs: classes[0].startMs,
-        classDate: '2026-12-05',
+        classDate: todayYmd,
         memberDocId: 'mem-1',
         memberId: 'FR101',
         memberName: 'Alice Martin',
@@ -131,7 +168,7 @@ describe('ClassAttendanceAdminComponent', () => {
         classesUsedFromCredits: 9,
         remainingClassCredits: 1,
         balanceStatus: ClassBalanceStatus.CreditsLow,
-        lastAttendedDate: '2026-12-05',
+        lastAttendedDate: todayYmd,
       },
     ];
 
@@ -184,7 +221,15 @@ describe('ClassAttendanceAdminComponent', () => {
       imports: [ClassAttendanceAdminComponent],
       providers: [
         { provide: RoutingService, useValue: mockRouting },
-        { provide: FirebaseStateService, useValue: { user: signal(mockUser) } as never },
+        {
+          provide: FirebaseStateService,
+          useValue: {
+            user: signal(mockUser),
+            offerPasswordSetup: signal(false),
+            passwordSavedNotice: signal(false),
+            completedEmailLinkSignIn: signal(null),
+          } as never,
+        },
         {
           provide: FeatureFlagsService,
           useValue: { classCheckInEnabled: signal(true) } as never,
@@ -230,17 +275,68 @@ describe('ClassAttendanceAdminComponent', () => {
     expect(fixture.nativeElement.textContent).toContain('do not have permission');
   });
 
-  it('renders calendar and class-specific QR codes for school managers', async () => {
+  it('renders flush top pill-tabs and splits QR codes into School QR, Today\'s Classes (inline QR under each class), and Forthcoming Classes', async () => {
     const { fixture } = setup({ canManage: true, tab: AttendanceAdminTab.QrCodes });
     fixture.detectChanges();
     await fixture.whenStable();
     fixture.detectChanges();
 
-    const text = fixture.nativeElement.textContent as string;
-    expect(text).toContain('Calendar Check-In QR Code');
-    expect(text).toContain('https://app.iliqchuan.com/check-in/school/SCH-PARIS');
-    expect(text).toContain('Tuesday Forms');
-    expect(text).toContain('https://app.iliqchuan.com/check-in/school/SCH-PARIS/class/evt-1');
+    const host = fixture.nativeElement as HTMLElement;
+    const page = host.querySelector('.attendance-admin-page') as HTMLElement;
+    expect(page.classList.contains('has-header-tabs')).toBe(true);
+    expect(page.firstElementChild?.classList.contains('header-extension-tabs')).toBe(true);
+
+    // Default QR sub-tab shows the permanent School QR Code.
+    const qrSubTabs = Array.from(
+      host.querySelectorAll('.qr-subtabs-bar .pill-tab'),
+    ) as HTMLButtonElement[];
+    expect(qrSubTabs.length).toBe(3);
+    expect(qrSubTabs[0].textContent).toContain('School QR Code');
+    expect(qrSubTabs[1].textContent).toContain("Today's Classes");
+    expect(qrSubTabs[2].textContent).toContain('Forthcoming Classes');
+
+    expect(host.textContent).toContain('Calendar Check-In QR Code');
+    expect(host.textContent).toContain('https://app.iliqchuan.com/check-in/school/SCH-PARIS');
+    expect(host.querySelector('.today-class-qr-card')).toBeNull();
+
+    // Switch to Today's Classes: today's class renders with its QR directly inside the same card.
+    qrSubTabs[1].click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const todayCards = host.querySelectorAll('.today-class-qr-card');
+    expect(todayCards.length).toBe(1);
+    const todayCardText = todayCards[0].textContent || '';
+    expect(todayCardText).toContain('Tuesday Forms');
+    expect(todayCardText).toContain('https://app.iliqchuan.com/check-in/school/SCH-PARIS/class/evt-1');
+    expect(todayCards[0].querySelector('.inline-class-qr-panel app-qr-code')).toBeTruthy();
+    expect(host.textContent).not.toContain('Wednesday Spinning Hands');
+
+    // Switch to Forthcoming Classes: tomorrow's class renders and expands its QR directly underneath.
+    qrSubTabs[2].click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const forthcomingCards = host.querySelectorAll('.forthcoming-class-card');
+    expect(forthcomingCards.length).toBe(1);
+    expect(forthcomingCards[0].textContent).toContain('Wednesday Spinning Hands');
+    expect(forthcomingCards[0].querySelector('.inline-class-qr-panel')).toBeNull();
+
+    const expandTrigger = forthcomingCards[0].querySelector(
+      '.forthcoming-class-trigger',
+    ) as HTMLButtonElement;
+    expandTrigger.click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const expandedPanel = forthcomingCards[0].querySelector('.inline-class-qr-panel');
+    expect(expandedPanel).toBeTruthy();
+    expect(expandedPanel?.textContent).toContain(
+      'https://app.iliqchuan.com/check-in/school/SCH-PARIS/class/evt-2',
+    );
   });
 
   it('renders roster check-ins and summary counts on Roster tab', async () => {

@@ -39,6 +39,7 @@ import { QrCodeComponent } from '../qr-code/qr-code.component';
 import { IconComponent } from '../../icons/icon.component';
 import { SpinnerComponent } from '../../spinner/spinner.component';
 import { MemberSelectorComponent } from '../../member-selector/member-selector';
+import { PasswordSetupComponent } from '../../inline-auth/password-setup.component';
 import { SearchableSet } from '../../searchable-set';
 import { initMember, Member } from '../../../../functions/src/data-model/members';
 import { extractGoogleCalendarId } from '../../../../functions/src/calendar.types';
@@ -71,6 +72,12 @@ export enum AttendanceAdminTab {
   Settings = 'settings',
 }
 
+export enum QrCodeSubTab {
+  Calendar = 'calendar',
+  Today = 'today',
+  Forthcoming = 'forthcoming',
+}
+
 export enum StudentBalanceFilter {
   All = 'all',
   NeedsAttention = 'attention',
@@ -96,6 +103,7 @@ const METHOD_LABELS: Record<ClassCheckInMethod, string> = {
     IconComponent,
     SpinnerComponent,
     MemberSelectorComponent,
+    PasswordSetupComponent,
   ],
   templateUrl: './class-attendance-admin.html',
   styleUrl: './class-attendance-admin.scss',
@@ -115,6 +123,7 @@ export class ClassAttendanceAdminComponent {
 
   protected readonly Views = Views;
   protected readonly AttendanceAdminTab = AttendanceAdminTab;
+  protected readonly QrCodeSubTab = QrCodeSubTab;
   protected readonly StudentBalanceFilter = StudentBalanceFilter;
   protected readonly ClassCalendarOwnerType = ClassCalendarOwnerType;
   protected readonly ClassTimeProximity = ClassTimeProximity;
@@ -291,8 +300,10 @@ export class ClassAttendanceAdminComponent {
   protected readonly settingsSaving = signal(false);
   protected readonly recomputingSummaries = signal(false);
 
-  // Selected class for class-specific QR display on the QR Codes tab.
-  protected readonly activeQrClass = signal<ClassIndexEntry | null>(null);
+  // Active QR sub-tab (School/Instructor Code vs Today's Classes vs Forthcoming Classes)
+  // and currently expanded forthcoming class event ID.
+  protected readonly qrSubTab = signal<QrCodeSubTab>(QrCodeSubTab.Calendar);
+  protected readonly expandedForthcomingEventId = signal<string | null>(null);
 
   // Manual check-in state.
   protected readonly manualMember = signal<Member | null>(null);
@@ -314,6 +325,47 @@ export class ClassAttendanceAdminComponent {
     rankCalendarClassesByTime(this.classes()),
   );
 
+  /** Classes happening today (local calendar day) or currently in progress, sorted chronologically. */
+  protected readonly todayClasses = computed<RankedClassProposal[]>(() => {
+    const now = new Date();
+    const nowMs = now.getTime();
+    const startOfTodayMs = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate(),
+    ).getTime();
+    const startOfTomorrowMs = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate() + 1,
+    ).getTime();
+
+    return this.rankedClasses()
+      .filter((p) => {
+        const start = p.entry.startMs;
+        const end = p.entry.endMs;
+        return (
+          (start >= startOfTodayMs && start < startOfTomorrowMs) ||
+          (start < startOfTodayMs && end > nowMs)
+        );
+      })
+      .sort((a, b) => a.entry.startMs - b.entry.startMs);
+  });
+
+  /** Upcoming classes starting after today (tomorrow onward), sorted chronologically. */
+  protected readonly forthcomingClasses = computed<RankedClassProposal[]>(() => {
+    const now = new Date();
+    const startOfTomorrowMs = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate() + 1,
+    ).getTime();
+
+    return this.rankedClasses()
+      .filter((p) => p.entry.startMs >= startOfTomorrowMs)
+      .sort((a, b) => a.entry.startMs - b.entry.startMs);
+  });
+
   protected readonly calendarQrUrl = computed(() => {
     const meta = this.ownerMeta();
     if (!meta) return '';
@@ -322,10 +374,9 @@ export class ClassAttendanceAdminComponent {
     );
   });
 
-  protected readonly selectedClassQrUrl = computed(() => {
+  protected classQrUrl(cls: ClassIndexEntry): string {
     const meta = this.ownerMeta();
-    const cls = this.activeQrClass();
-    if (!meta || !cls) return '';
+    if (!meta) return '';
     return this.attendanceService.toAbsoluteUrl(
       this.attendanceService.classCheckInPath(
         meta.ownerType,
@@ -333,7 +384,17 @@ export class ClassAttendanceAdminComponent {
         cls.calendarEventId,
       ),
     );
-  });
+  }
+
+  protected setQrSubTab(tab: QrCodeSubTab): void {
+    this.qrSubTab.set(tab);
+  }
+
+  protected toggleForthcomingQr(eventId: string): void {
+    this.expandedForthcomingEventId.update((current) =>
+      current === eventId ? null : eventId,
+    );
+  }
 
   // Active (non-cancelled) check-ins indexed by calendarEventId for quick counts.
   protected readonly checkInCountByEventId = computed(() => {
@@ -658,10 +719,7 @@ export class ClassAttendanceAdminComponent {
         maxResults: 50,
       });
       this.classes.set(entries);
-      const ranked = rankCalendarClassesByTime(entries);
-      if (!this.activeQrClass() && ranked.length > 0) {
-        this.activeQrClass.set(ranked[0].entry);
-      }
+      this.expandedForthcomingEventId.set(null);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Could not load class calendar.';
       this.classesError.set(msg);
