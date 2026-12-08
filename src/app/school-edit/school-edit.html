@@ -210,6 +210,7 @@
             id="schoolClassGoogleCalendarId"
             placeholder="e.g. abc123@group.calendar.google.com or Google Calendar link"
             [formField]="form.schoolClassGoogleCalendarId"
+            (blur)="calendarVerifyRef()?.verify()"
           />
           <span class="note">
             Google Calendar ID or public Google Calendar link for the school's class schedule
@@ -223,6 +224,10 @@
               }
             }
           </span>
+          <app-calendar-verify-status
+            [rawCalendarId]="editableSchool().schoolClassGoogleCalendarId"
+            (verificationChange)="calendarVerifyResult.set($event)"
+          />
         </div>
 
         <label for="schoolClassCheckInEnabled">Class Check-In</label>

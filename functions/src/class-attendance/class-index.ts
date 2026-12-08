@@ -30,7 +30,9 @@ import {
   GoogleCalendarResponse,
 } from '../calendar.types';
 import {
+  buildClassCalendarSettingsDocId,
   ClassCalendarOwnerType,
+  ClassCalendarSyncStatus,
   ClassIndexEntryFsDoc,
   findLinkedSchoolForInstructorCalendar,
   GeoCoordinates,
@@ -410,6 +412,61 @@ export async function syncSingleCalendarToIndex(
   return { entriesUpserted, entriesRemoved };
 }
 
+// Persists sync/visibility health onto /class_calendar_settings/{ownerType}__{ownerId}
+// using merge so user-configured balance defaults are always preserved.
+export async function recordCalendarSyncHealth(
+  db: admin.firestore.Firestore,
+  owner: IndexableCalendarOwner,
+  status: ClassCalendarSyncStatus,
+  errorMessage = '',
+  nowMs: number = Date.now(),
+): Promise<void> {
+  const settingsDocId = buildClassCalendarSettingsDocId(owner.ownerType, owner.ownerId);
+  try {
+    await db
+      .collection(FirestoreCollection.ClassCalendarSettings)
+      .doc(settingsDocId)
+      .set(
+        {
+          ownerType: owner.ownerType,
+          ownerId: owner.ownerId,
+          ownerDocId: owner.ownerDocId,
+          ownerName: owner.ownerName,
+          calendarSyncStatus: status,
+          calendarSyncError: errorMessage,
+          calendarLastSyncedAt: new Date(nowMs).toISOString(),
+          lastUpdated: FieldValue.serverTimestamp(),
+        },
+        { merge: true },
+      );
+  } catch (err) {
+    logger.warn('Failed to persist calendar sync health:', {
+      settingsDocId,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
+// Removes all /class_index entries belonging to a single owner (used when check-in
+// is disabled or a calendar ID is cleared).
+export async function pruneOwnerIndexEntries(
+  db: admin.firestore.Firestore,
+  ownerType: ClassCalendarOwnerType,
+  ownerId: string,
+): Promise<number> {
+  const snap = await db
+    .collection(FirestoreCollection.ClassIndex)
+    .where('ownerType', '==', ownerType)
+    .where('ownerId', '==', ownerId)
+    .get();
+  let removed = 0;
+  for (const d of snap.docs) {
+    await d.ref.delete();
+    removed++;
+  }
+  return removed;
+}
+
 // Syncs all matching calendar owners and aggregates totals/errors.
 export async function syncCalendarsToIndex(
   db: admin.firestore.Firestore,
@@ -442,7 +499,27 @@ export async function syncCalendarsToIndex(
       calendarsSynced++;
       entriesUpserted += result.entriesUpserted;
       entriesRemoved += result.entriesRemoved;
+      await recordCalendarSyncHealth(
+        db,
+        owner,
+        ClassCalendarSyncStatus.Ok,
+        '',
+        options.nowMs,
+      );
     } catch (err) {
+      const statusCode = axios.isAxiosError(err) ? err.response?.status : undefined;
+      const isPrivateOrMissing = statusCode === 403 || statusCode === 404;
+      const syncStatus = isPrivateOrMissing
+        ? ClassCalendarSyncStatus.PrivateOrNotFound
+        : ClassCalendarSyncStatus.Error;
+      const friendlyError = isPrivateOrMissing
+        ? 'Google Calendar is private or could not be found. Make the calendar public ("See all event details") in Google Calendar settings.'
+        : err instanceof Error
+          ? err.message
+          : String(err);
+
+      await recordCalendarSyncHealth(db, owner, syncStatus, friendlyError, options.nowMs);
+
       const msg = `${owner.ownerType}:${owner.ownerId}: ${
         err instanceof Error ? err.message : String(err)
       }`;

@@ -115,6 +115,22 @@
       }
     </div>
 
+    @if (
+      owner.calendarId &&
+      (calendarSettings().calendarSyncStatus === ClassCalendarSyncStatus.PrivateOrNotFound ||
+        calendarSettings().calendarSyncStatus === ClassCalendarSyncStatus.FreeBusyOnly)
+    ) {
+      <div class="error-container" role="alert">
+        <span class="error-message">
+          <strong>Google Calendar is not publicly readable:</strong>
+          {{
+            calendarSettings().calendarSyncError ||
+              'Make the calendar public ("See all event details") in Google Calendar Settings and sharing so classes stay synced.'
+          }}
+        </span>
+      </div>
+    }
+
     @if (errorMessage(); as err) {
       <div class="error-container" role="alert">
         <span class="error-message">{{ err }}</span>

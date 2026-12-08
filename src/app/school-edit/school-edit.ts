@@ -15,11 +15,16 @@ import {
   signal,
   computed,
   linkedSignal,
+  viewChild,
   ChangeDetectionStrategy,
 } from '@angular/core';
 import { Member, InstructorPublicData, ExpiryStatus } from '../../../functions/src/data-model/members';
 import { School, initSchool } from '../../../functions/src/data-model/schools';
 import { extractGoogleCalendarId } from '../../../functions/src/calendar.types';
+import {
+  ClassCalendarVerificationStatus,
+  VerifyClassCalendarResponse,
+} from '../../../functions/src/data-model/class-attendance';
 import {
   form,
   FormField,
@@ -48,6 +53,7 @@ import { FirebaseStateService } from '../firebase-state.service';
 import { FeatureFlagsService } from '../feature-flags.service';
 import { SchoolChatService } from '../school-chat/school-chat.service';
 import { ActivityBarComponent } from '../activity-bar/activity-bar.component';
+import { CalendarVerifyStatusComponent } from '../class-attendance/calendar-verify-status/calendar-verify-status.component';
 
 @Component({
   selector: 'app-school-edit',
@@ -62,6 +68,7 @@ import { ActivityBarComponent } from '../activity-bar/activity-bar.component';
     ImageUploadPreviewComponent,
     MarkdownEditor,
     ConfirmDeleteModalComponent,
+    CalendarVerifyStatusComponent,
   ],
   templateUrl: './school-edit.html',
   styleUrl: './school-edit.scss',
@@ -698,6 +705,9 @@ export class SchoolEditComponent {
     );
   });
 
+  protected calendarVerifyRef = viewChild(CalendarVerifyStatusComponent);
+  protected calendarVerifyResult = signal<VerifyClassCalendarResponse | null>(null);
+
   async saveSchool(event: Event) {
     event.preventDefault();
     this.isSaving.set(true);
@@ -713,6 +723,23 @@ export class SchoolEditComponent {
       school.classCheckInEnabled = checkInEnabled;
       this.form.classCheckInEnabled().value.set(checkInEnabled);
 
+      const origSchool = this.school();
+      const origCalendarId = extractGoogleCalendarId(
+        origSchool?.schoolClassGoogleCalendarId || '',
+      );
+      if (normalizedCalendarId && (checkInEnabled || normalizedCalendarId !== origCalendarId)) {
+        const verified =
+          this.calendarVerifyResult() ?? (await this.calendarVerifyRef()?.verify());
+        if (
+          verified &&
+          (verified.status === ClassCalendarVerificationStatus.PrivateOrNotFound ||
+            verified.status === ClassCalendarVerificationStatus.FreeBusyOnly ||
+            verified.status === ClassCalendarVerificationStatus.InvalidFormat)
+        ) {
+          throw new Error(verified.message);
+        }
+      }
+
       const schoolIdAssignment = this.schoolIdAssignment().kind;
       if (schoolIdAssignment === AssignKind.AssignNewAutoId) {
         school.schoolId = await this.membersService.createNextSchoolId();
@@ -720,7 +747,6 @@ export class SchoolEditComponent {
         throw new Error(`School ID cannot be empty.`);
       }
 
-      const origSchool = this.school();
       const origId = origSchool?.schoolId || '';
 
       if (this.updateStudentsCheckbox() && this.studentsToUpdateCount() > 0 && origId && school.schoolId && origId !== school.schoolId) {
