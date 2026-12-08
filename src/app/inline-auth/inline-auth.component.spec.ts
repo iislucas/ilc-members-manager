@@ -1589,4 +1589,41 @@ describe('InlineAuthComponent', () => {
       await inFlight;
     });
   });
+
+  describe('Browser password manager integration', () => {
+    it('wraps email entry in a form with autocomplete="username" and submit button', async () => {
+      await createComponent();
+      const form = html().querySelector('form.auth-step-form');
+      const emailInput = form?.querySelector<HTMLInputElement>('#email-input');
+      const continueBtn = form?.querySelector<HTMLButtonElement>('#continue-btn');
+
+      expect(form).not.toBeNull();
+      expect(emailInput?.getAttribute('autocomplete')).toBe('username');
+      expect(emailInput?.getAttribute('name')).toBe('username');
+      expect(continueBtn?.type).toBe('submit');
+    });
+
+    it('wraps password login in a form with a visually-hidden username input, current-password input, and submit button', async () => {
+      remember({ email: 'member@example.com', method: 'password', canUseGoogle: false });
+      await createComponent();
+
+      const form = html().querySelector('form.auth-step-form');
+      const usernameInput = form?.querySelector<HTMLInputElement>(
+        'input[autocomplete="username"]',
+      );
+      const passwordInput = form?.querySelector<HTMLInputElement>('#password-input');
+      const loginBtn = form?.querySelector<HTMLButtonElement>('#login-btn');
+      const emailLinkBtn = form?.querySelector<HTMLButtonElement>('#use-email-link-btn');
+
+      expect(form).not.toBeNull();
+      expect(usernameInput).not.toBeNull();
+      expect(usernameInput?.value).toBe('member@example.com');
+      expect(usernameInput?.readOnly).toBe(true);
+      expect(usernameInput?.classList.contains('visually-hidden')).toBe(true);
+      expect(passwordInput?.getAttribute('autocomplete')).toBe('current-password');
+      expect(passwordInput?.getAttribute('name')).toBe('password');
+      expect(loginBtn?.type).toBe('submit');
+      expect(emailLinkBtn?.type).toBe('button');
+    });
+  });
 });

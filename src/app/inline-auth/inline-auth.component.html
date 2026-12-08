@@ -202,58 +202,25 @@
     @if (firebaseService.pendingEmailLink()) {
       <!-- Opened a sign-in link on a device that doesn't know which address
            it was sent to: ask, then finish. -->
-      <p class="step-guidance">
-        To finish signing in, please confirm the email address the sign-in
-        link was sent to.
-      </p>
-      <div class="input-field">
-        <label for="link-email-input">Email</label>
-        <input
-          id="link-email-input"
-          autocomplete="email"
-          type="email"
-          name="email"
-          required
-          [ngModel]="email()"
-          (ngModelChange)="onEmailChange($event)"
-          (keyup.enter)="finishEmailLinkSignIn()"
-          [disabled]="busy()"
-          placeholder="you@example.com"
-        />
-      </div>
-      @if (busy()) {
-        <ng-container *ngTemplateOutlet="busySpinner"></ng-container>
-      } @else {
-        @if (emailLinkError(); as message) {
-          <div class="error-container">
-            <span class="error-message">{{ message }}</span>
-          </div>
-        }
-        <div class="step-actions">
-          <button
-            id="finish-link-btn"
-            (click)="finishEmailLinkSignIn()"
-            [disabled]="!email().trim()"
-          >
-            Finish signing in
-          </button>
-        </div>
-      }
-    } @else {
-    @switch (step()) {
-      <!-- ──────────── STEP: ENTER EMAIL ──────────── -->
-      @case (InlineAuthStep.Email) {
+      <form
+        class="auth-step-form"
+        (ngSubmit)="finishEmailLinkSignIn()"
+        novalidate
+      >
+        <p class="step-guidance">
+          To finish signing in, please confirm the email address the sign-in
+          link was sent to.
+        </p>
         <div class="input-field">
-          <label for="email-input">Login with Email:</label>
+          <label for="link-email-input">Email</label>
           <input
-            id="email-input"
-            autocomplete="email"
+            id="link-email-input"
+            autocomplete="username"
             type="email"
-            name="email"
+            name="username"
             required
             [ngModel]="email()"
             (ngModelChange)="onEmailChange($event)"
-            (keyup.enter)="checkEmail()"
             [disabled]="busy()"
             placeholder="you@example.com"
           />
@@ -261,31 +228,70 @@
         @if (busy()) {
           <ng-container *ngTemplateOutlet="busySpinner"></ng-container>
         } @else {
-          @if (checkEmailError(); as message) {
+          @if (emailLinkError(); as message) {
             <div class="error-container">
               <span class="error-message">{{ message }}</span>
-              <button
-                type="button"
-                id="close-error-btn"
-                class="close-btn"
-                (click)="checkEmailError.set(null)"
-                aria-label="Close error"
-                title="Close"
-              >
-                <app-icon name="close" width="12px" height="12px"></app-icon>
-              </button>
             </div>
           }
           <div class="step-actions">
             <button
-              id="continue-btn"
-              (click)="checkEmail()"
+              type="submit"
+              id="finish-link-btn"
               [disabled]="!email().trim()"
             >
-              Continue
+              Finish signing in
             </button>
           </div>
         }
+      </form>
+    } @else {
+    @switch (step()) {
+      <!-- ──────────── STEP: ENTER EMAIL ──────────── -->
+      @case (InlineAuthStep.Email) {
+        <form class="auth-step-form" (ngSubmit)="checkEmail()" novalidate>
+          <div class="input-field">
+            <label for="email-input">Login with Email:</label>
+            <input
+              id="email-input"
+              autocomplete="username"
+              type="email"
+              name="username"
+              required
+              [ngModel]="email()"
+              (ngModelChange)="onEmailChange($event)"
+              [disabled]="busy()"
+              placeholder="you@example.com"
+            />
+          </div>
+          @if (busy()) {
+            <ng-container *ngTemplateOutlet="busySpinner"></ng-container>
+          } @else {
+            @if (checkEmailError(); as message) {
+              <div class="error-container">
+                <span class="error-message">{{ message }}</span>
+                <button
+                  type="button"
+                  id="close-error-btn"
+                  class="close-btn"
+                  (click)="checkEmailError.set(null)"
+                  aria-label="Close error"
+                  title="Close"
+                >
+                  <app-icon name="close" width="12px" height="12px"></app-icon>
+                </button>
+              </div>
+            }
+            <div class="step-actions">
+              <button
+                type="submit"
+                id="continue-btn"
+                [disabled]="!email().trim()"
+              >
+                Continue
+              </button>
+            </div>
+          }
+        </form>
       }
 
       <!-- ──────────── STEP: CHECKING ──────────── -->
@@ -351,105 +357,124 @@
 
       <!-- ──────────── STEP: PASSWORD LOGIN ──────────── -->
       @case (InlineAuthStep.PasswordLogin) {
-        <ng-container *ngTemplateOutlet="emailChip"></ng-container>
+        <form
+          class="auth-step-form"
+          (ngSubmit)="loginWithEmail()"
+          novalidate
+        >
+          <ng-container *ngTemplateOutlet="emailChip"></ng-container>
 
-        @if (pendingGoogleCredential()) {
-          <div class="account-link-notice">
-            <app-icon name="info" width="20px" height="20px"></app-icon>
-            <div class="notice-text">
-              An account already exists for <strong>{{ email() }}</strong> using a password.
-              Enter your password once to connect Google Sign-In.
-            </div>
-          </div>
-        }
+          <!-- Associated username so browser password managers match, autofill,
+               and offer to save credentials for this email address. -->
+          <input
+            type="email"
+            name="username"
+            autocomplete="username"
+            [value]="email()"
+            readonly
+            tabindex="-1"
+            class="visually-hidden"
+            aria-hidden="true"
+          />
 
-        <div class="input-field">
-          <label for="password-input">Password</label>
-          <div class="password-input-row">
-            <input
-              id="password-input"
-              autocomplete="current-password"
-              [type]="showPassword() ? 'text' : 'password'"
-              name="password"
-              required
-              [ngModel]="password()"
-              (ngModelChange)="password.set($event)"
-              (keyup.enter)="loginWithEmail()"
-              [disabled]="busy()"
-              placeholder="Password"
-            />
-            <button
-              class="icon-only-button"
-              type="button"
-              (click)="showPassword.set(!showPassword())"
-              [attr.aria-label]="showPassword() ? 'Hide password' : 'Show password'"
-              [title]="showPassword() ? 'Hide password' : 'Show password'"
-            >
-              <app-icon
-                [name]="showPassword() ? 'visibility_off' : 'visibility'"
-              ></app-icon>
-            </button>
-          </div>
-        </div>
-
-        @if (busy()) {
-          <ng-container *ngTemplateOutlet="busySpinner"></ng-container>
-        } @else {
-          @if (loginError(); as message) {
-            <div class="error-container">
-              <span class="error-message">{{ message }}</span>
-              <button
-                type="button"
-                class="close-btn"
-                (click)="loginError.set(null)"
-                aria-label="Close error"
-                title="Close"
-              >
-                <app-icon name="close" width="12px" height="12px"></app-icon>
-              </button>
+          @if (pendingGoogleCredential()) {
+            <div class="account-link-notice">
+              <app-icon name="info" width="20px" height="20px"></app-icon>
+              <div class="notice-text">
+                An account already exists for <strong>{{ email() }}</strong> using a password.
+                Enter your password once to connect Google Sign-In.
+              </div>
             </div>
           }
-          <ng-container *ngTemplateOutlet="passwordResetOffer"></ng-container>
-          <p class="help-text email-link-offer" [class.emphasised]="highlightEmailLink()">
-            Or skip the password:
-            <button
-              id="use-email-link-btn"
-              class="inline-link-button"
-              (click)="useEmailLinkInstead()"
-            >email me a sign-in link</button>.
-          </p>
 
-          <div class="step-actions">
-            <button
-              id="login-btn"
-              (click)="loginWithEmail()"
-              [disabled]="!password()"
-            >
-              {{ pendingGoogleCredential() ? "Sign In & Connect Google" : "Sign In" }}
-            </button>
-            @if (pendingGoogleCredential()) {
+          <div class="input-field">
+            <label for="password-input">Password</label>
+            <div class="password-input-row">
+              <input
+                id="password-input"
+                autocomplete="current-password"
+                [type]="showPassword() ? 'text' : 'password'"
+                name="password"
+                required
+                [ngModel]="password()"
+                (ngModelChange)="password.set($event)"
+                [disabled]="busy()"
+                placeholder="Password"
+              />
               <button
+                class="icon-only-button"
                 type="button"
-                id="cancel-link-btn"
-                class="secondary-action"
-                (click)="cancelLinking()"
+                (click)="showPassword.set(!showPassword())"
+                [attr.aria-label]="showPassword() ? 'Hide password' : 'Show password'"
+                [title]="showPassword() ? 'Hide password' : 'Show password'"
               >
-                Cancel connecting Google
+                <app-icon
+                  [name]="showPassword() ? 'visibility_off' : 'visibility'"
+                ></app-icon>
               </button>
-            } @else if (canUseGoogle()) {
-              <!-- Unlike a password, Google is not always a route: it shows only
-                   when the account is known to have it. -->
-              <button
-                type="button"
-                id="use-google-btn"
-                class="secondary-action"
-                (click)="useGoogleInstead()"
-              >
-                Sign in with Google
-              </button>
-            }
+            </div>
           </div>
-        }
+
+          @if (busy()) {
+            <ng-container *ngTemplateOutlet="busySpinner"></ng-container>
+          } @else {
+            @if (loginError(); as message) {
+              <div class="error-container">
+                <span class="error-message">{{ message }}</span>
+                <button
+                  type="button"
+                  class="close-btn"
+                  (click)="loginError.set(null)"
+                  aria-label="Close error"
+                  title="Close"
+                >
+                  <app-icon name="close" width="12px" height="12px"></app-icon>
+                </button>
+              </div>
+            }
+            <ng-container *ngTemplateOutlet="passwordResetOffer"></ng-container>
+            <p class="help-text email-link-offer" [class.emphasised]="highlightEmailLink()">
+              Or skip the password:
+              <button
+                type="button"
+                id="use-email-link-btn"
+                class="inline-link-button"
+                (click)="useEmailLinkInstead()"
+              >email me a sign-in link</button>.
+            </p>
+
+            <div class="step-actions">
+              <button
+                type="submit"
+                id="login-btn"
+                [disabled]="!password()"
+              >
+                {{ pendingGoogleCredential() ? "Sign In & Connect Google" : "Sign In" }}
+              </button>
+              @if (pendingGoogleCredential()) {
+                <button
+                  type="button"
+                  id="cancel-link-btn"
+                  class="secondary-action"
+                  (click)="cancelLinking()"
+                >
+                  Cancel connecting Google
+                </button>
+              } @else if (canUseGoogle()) {
+                <!-- Unlike a password, Google is not always a route: it shows only
+                     when the account is known to have it. -->
+                <button
+                  type="button"
+                  id="use-google-btn"
+                  class="secondary-action"
+                  (click)="useGoogleInstead()"
+                >
+                  Sign in with Google
+                </button>
+              }
+            </div>
+          }
+        </form>
       }
 
       <!-- ──────────── STEP: EMAIL LINK ──────────── -->

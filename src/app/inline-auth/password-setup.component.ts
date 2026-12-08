@@ -21,6 +21,7 @@ import {
   output,
   signal,
 } from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { MIN_PASSWORD_LENGTH } from '../../../functions/src/data-model/auth';
 import { FirebaseStateService } from '../firebase-state.service';
@@ -31,7 +32,7 @@ import { readRememberedLogin, writeRememberedLogin } from './remembered-login';
 @Component({
   selector: 'app-password-setup',
   standalone: true,
-  imports: [FormsModule, IconComponent, SpinnerComponent],
+  imports: [NgTemplateOutlet, FormsModule, IconComponent, SpinnerComponent],
   templateUrl: './password-setup.component.html',
   styleUrl: './password-setup.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -178,5 +179,12 @@ export class PasswordSetupComponent {
   dismissSavedNotice(): void {
     this.passwordSaved.set(false);
     this.firebaseService.passwordSavedNotice.set(false);
+  }
+
+  onEnterKey(event: Event): void {
+    if (this.mode() === 'profile') {
+      event.preventDefault();
+      void this.savePassword();
+    }
   }
 }
