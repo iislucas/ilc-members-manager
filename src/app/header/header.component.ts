@@ -101,7 +101,11 @@ export class HeaderComponent {
     if (view === Views.MySupport) {
       return !!this.firebaseService.user() && (this.featureFlags?.supportChatEnabled() ?? true);
     }
-    if (view === Views.ClassCheckIn) {
+    if (
+      view === Views.ClassCheckIn ||
+      view === Views.SchoolAttendance ||
+      view === Views.InstructorAttendance
+    ) {
       return this.featureFlags?.classCheckInEnabled() ?? false;
     }
     if (

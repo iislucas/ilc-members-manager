@@ -741,6 +741,17 @@ describe('App', () => {
       fixture.detectChanges();
       await fixture.whenStable();
       expect(compiled.querySelector('main > app-password-setup')).toBeNull();
+
+      // 4. On Attendance Admin views: rendered underneath their top .header-extension-tabs, not above in <main>.
+      app.routingService.matchedPatternId.set(Views.SchoolAttendance);
+      fixture.detectChanges();
+      expect(app.viewRendersOwnPasswordSetup()).toBe(true);
+      expect(compiled.querySelector('main > app-password-setup')).toBeNull();
+
+      app.routingService.matchedPatternId.set(Views.InstructorAttendance);
+      fixture.detectChanges();
+      expect(app.viewRendersOwnPasswordSetup()).toBe(true);
+      expect(compiled.querySelector('main > app-password-setup')).toBeNull();
     });
   });
 
