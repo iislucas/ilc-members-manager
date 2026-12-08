@@ -124,6 +124,17 @@
     </div>
   </div>
 
+  @if (emailHeaders().length > 0) {
+    <dl class="email-metadata-list" aria-label="Email headers">
+      @for (row of emailHeaders(); track row.label) {
+        <div class="email-metadata-row">
+          <dt>{{ row.label }}:</dt>
+          <dd>{{ row.value }}</dd>
+        </div>
+      }
+    </dl>
+  }
+
   @if (isEditing()) {
     <div class="inline-edit-box">
       <div class="markdown-editor-slot">

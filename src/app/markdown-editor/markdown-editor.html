@@ -199,7 +199,7 @@
   }
 
   <div class="editor-content-wrapper" #contentWrapper [style.display]="isRawMode() ? 'none' : 'flex'">
-    @if (placeholder() && isEmpty() && !isRawMode()) {
+    @if (placeholder() && isEmpty() && !isComposing() && !isRawMode()) {
       <div class="editor-placeholder" aria-hidden="true">{{ placeholder() }}</div>
     }
     <div class="editor-content" #editorRef [style.padding]="resolvedTextPadding()"></div>

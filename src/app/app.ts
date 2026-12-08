@@ -291,8 +291,7 @@ export class App {
       view === Views.SchoolChat ||
       view === Views.SchoolChatChannel ||
       view === Views.SchoolChatThread ||
-      view === Views.MySupportThread ||
-      view === Views.AdminSupportThread
+      view === Views.MySupportThread
     );
   });
 

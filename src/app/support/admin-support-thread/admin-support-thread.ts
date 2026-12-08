@@ -8,6 +8,7 @@ import {
   input,
   output,
   signal,
+  viewChild,
 } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
@@ -151,13 +152,15 @@ export class AdminSupportThreadComponent {
   readonly subjectDraft = signal('');
   readonly isSavingSubject = signal(false);
 
-  // Composer state
+  // Composer state (collapsed by default so the full support request is readable)
+  readonly composerOpen = signal(false);
   readonly composerMode = signal<'reply' | 'note'>('reply');
   readonly draftText = signal('');
   readonly draftResetKey = signal(0);
   readonly sendEmailCopy = signal(true);
   readonly pendingAttachments = signal<SupportAttachment[]>([]);
   readonly isUploading = signal(false);
+  readonly chatComposerRef = viewChild(ChatComposerComponent);
 
   readonly composerAttachmentChips = computed<ChatComposerAttachmentChip[]>(() => {
     const urls = this.attachmentUrls();
@@ -191,6 +194,18 @@ export class AdminSupportThreadComponent {
 
   // Link member state
   readonly linkMemberQuery = signal('');
+
+  openComposer(mode: 'reply' | 'note'): void {
+    this.composerMode.set(mode);
+    this.composerOpen.set(true);
+    setTimeout(() => {
+      this.chatComposerRef()?.focus();
+    }, 0);
+  }
+
+  closeComposer(): void {
+    this.composerOpen.set(false);
+  }
 
   toggleMemberContext(): void {
     this.showMemberContext.update((open) => !open);
@@ -295,6 +310,7 @@ export class AdminSupportThreadComponent {
       this.errorMessage.set('');
       this.showHandoffPanel.set(false);
       this.showMemberContext.set(false);
+      this.composerOpen.set(false);
 
       this.unsubs.push(
         this.supportService.watchThread(
@@ -590,6 +606,7 @@ export class AdminSupportThreadComponent {
         });
         this.draftText.set('');
         this.draftResetKey.update((k) => k + 1);
+        this.composerOpen.set(false);
       } catch (err: unknown) {
         this.errorMessage.set(err instanceof Error ? err.message : 'Failed to add internal note.');
       } finally {
@@ -628,6 +645,7 @@ export class AdminSupportThreadComponent {
     this.draftText.set('');
     this.draftResetKey.update((k) => k + 1);
     this.pendingAttachments.set([]);
+    this.composerOpen.set(false);
     this.errorMessage.set('');
 
     await this.dispatchPendingReply(t.docId, clientMessageId, text, attachments, sendEmail);

@@ -99,6 +99,7 @@ export interface SupportThread {
   emailThreadIds?: string[];
   lastEmailMessageId?: string;
   emailReferences?: string[];
+  emailTo?: string;
   emailCc?: string[];
 
   createdAt: string; // ISO string
@@ -106,6 +107,14 @@ export interface SupportThread {
 }
 
 export const SUPPORT_MESSAGE_SCHEMA_VERSION = 2;
+
+export interface SupportEmailMetadata {
+  from?: string;
+  to?: string;
+  cc?: string;
+  replyTo?: string;
+  subject?: string;
+}
 
 export interface SupportMessageRevision {
   /** Message body before it was replaced by a newer edit. */
@@ -144,6 +153,8 @@ export interface SupportMessage {
   channel: SupportChannel;
   bodyText: string;
   bodyHtmlSanitized?: string;
+  /** Basic RFC 5322 email header metadata captured for inbound email messages. */
+  emailMetadata?: SupportEmailMetadata;
   attachments: SupportAttachment[];
   externalMessageId?: string; // RFC 5322 Message-ID for dedupe / loop prevention
   mailQueueDocId?: string;

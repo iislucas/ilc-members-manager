@@ -32,6 +32,7 @@ import {
   SupportAttachment,
   SupportCategory,
   SupportChannel,
+  SupportEmailMetadata,
   SupportEmailSyncState,
   SupportInternalNote,
   SupportInternalNoteKind,
@@ -482,6 +483,28 @@ export async function ingestInboundEmailMessage(
       ? SupportMessageAuthorRole.Member
       : SupportMessageAuthorRole.Guest;
 
+  const trimmedFrom = (parsed.fromRaw || '').trim();
+  const trimmedTo = (parsed.toRaw || '').trim();
+  const trimmedCc = (parsed.ccRaw || '').trim();
+  const trimmedReplyTo = (parsed.replyToRaw || '').trim();
+  const trimmedSubject = (parsed.subject || '').trim().slice(0, 200);
+  const emailMetadata: SupportEmailMetadata = {
+    ...(trimmedFrom ? { from: trimmedFrom } : {}),
+    ...(trimmedTo ? { to: trimmedTo } : {}),
+    ...(trimmedCc ? { cc: trimmedCc } : {}),
+    ...(trimmedReplyTo && trimmedReplyTo.toLowerCase() !== trimmedFrom.toLowerCase()
+      ? { replyTo: trimmedReplyTo }
+      : {}),
+    ...(trimmedSubject ? { subject: trimmedSubject } : {}),
+  };
+  const hasEmailMetadata = Object.keys(emailMetadata).length > 0;
+  const parsedCcList = trimmedCc
+    ? trimmedCc
+        .split(',')
+        .map((entry) => entry.trim())
+        .filter(Boolean)
+    : [];
+
   const messageDoc: Omit<SupportMessage, 'docId'> = {
     threadId: threadRef.id,
     schemaVersion: SUPPORT_MESSAGE_SCHEMA_VERSION,
@@ -492,6 +515,7 @@ export async function ingestInboundEmailMessage(
     channel: SupportChannel.Email,
     bodyText: cleanText,
     ...(sanitizedHtml ? { bodyHtmlSanitized: sanitizedHtml } : {}),
+    ...(hasEmailMetadata ? { emailMetadata } : {}),
     attachments: storedAttachments,
     ...(normalizedMsgId ? { externalMessageId: normalizedMsgId } : {}),
     createdAt: nowIso,
@@ -523,6 +547,8 @@ export async function ingestInboundEmailMessage(
         : {}),
       ...(normalizedMsgId ? { lastEmailMessageId: normalizedMsgId } : {}),
       emailReferences: allRefs,
+      ...(trimmedTo ? { emailTo: trimmedTo } : {}),
+      ...(parsedCcList.length > 0 ? { emailCc: parsedCcList } : {}),
       createdAt: nowIso,
       lastUpdated: admin.firestore.FieldValue.serverTimestamp(),
     };

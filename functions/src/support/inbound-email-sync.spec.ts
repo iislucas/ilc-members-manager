@@ -591,4 +591,36 @@ describe('ingestInboundEmailMessage', () => {
     expect(mem.list('members/admin_lucas/notifications').length).toBe(0);
     expect(mem.list('members/admin_other/notifications').length).toBe(0);
   });
+
+  it('persists emailMetadata (from, to, cc, replyTo, subject) on messages and emailTo/emailCc on new threads', async () => {
+    const res = await ingestInboundEmailMessage(
+      db,
+      mockWriter,
+      baseEmail({
+        gmailMessageId: 'gm_meta_1',
+        gmailThreadId: 'gt_meta_1',
+        messageIdHeader: '<meta-1@example.com>',
+        fromRaw: 'Alexander S <alex@googlemail.com>',
+        replyToRaw: 'alex-reply@googlemail.com',
+        toRaw: 'web-helper-team@iliqchuan.com',
+        ccRaw: 'helper1@iliqchuan.com, helper2@iliqchuan.com',
+        subject: 'Question about videos',
+        bodyText: 'Hello team!',
+      }),
+    );
+
+    expect(res.action).toBe('created');
+    const thread = mem.getDoc(`support_threads/${res.threadId}`);
+    expect(thread?.emailTo).toBe('web-helper-team@iliqchuan.com');
+    expect(thread?.emailCc).toEqual(['helper1@iliqchuan.com', 'helper2@iliqchuan.com']);
+
+    const msg = mem.getDoc(`support_threads/${res.threadId}/messages/${res.messageId}`);
+    expect(msg?.emailMetadata).toEqual({
+      from: 'Alexander S <alex@googlemail.com>',
+      to: 'web-helper-team@iliqchuan.com',
+      cc: 'helper1@iliqchuan.com, helper2@iliqchuan.com',
+      replyTo: 'alex-reply@googlemail.com',
+      subject: 'Question about videos',
+    });
+  });
 });

@@ -95,21 +95,28 @@
       font-size: 0.94rem;
 
       ::ng-deep .ProseMirror {
-        min-height: 22px;
-        line-height: 22px;
+        min-height: 22px !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        font-family: inherit !important;
+        font-size: 0.94rem !important;
+        line-height: 22px !important;
 
         p {
-          margin: 0;
-          line-height: 22px;
+          margin: 0 !important;
+          padding: 0 !important;
+          font-family: inherit !important;
+          font-size: 0.94rem !important;
+          line-height: 22px !important;
         }
 
         p + p {
-          margin-top: 0.35em;
+          margin-top: 0.35em !important;
         }
 
         ul,
         ol {
-          margin: 0.2em 0;
+          margin: 0.2em 0 !important;
         }
       }
     }
@@ -118,8 +125,11 @@
       top: 7px;
       left: 10px;
       right: 36px;
-      line-height: 22px;
+      margin: 0;
+      padding: 0;
+      font-family: inherit;
       font-size: 0.94rem;
+      line-height: 22px;
     }
 
     &.external-format-toggle {

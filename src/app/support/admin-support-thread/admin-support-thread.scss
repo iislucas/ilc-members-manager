@@ -2,32 +2,23 @@
 @use "../../edit-form.scss" as *;
 
 :host {
-  display: flex;
-  flex-direction: column;
-  flex: 1 1 0;
-  min-height: 0;
-  overflow: hidden;
+  display: block;
+  width: 100%;
 }
 
 .support-thread-page {
   display: flex;
   flex-direction: column;
-  flex: 1 1 0;
-  min-height: 0;
-  overflow: hidden;
+  width: 100%;
   gap: 0;
   padding: 0;
 }
 
 // Flat toolbar header — intentionally distinct from message bubbles below
 .thread-toolbar-header {
-  flex-shrink: 0;
-  max-height: 45vh;
-  overflow-y: auto;
-  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
-  gap: 0.55rem;
+  gap: 0.5rem;
   padding: 0.55rem 0.75rem 0.7rem;
   border-bottom: 1px solid v.$border-color-light;
   background-color: v.$theme-bg-color;
@@ -41,16 +32,26 @@
 
 .subject-display-row {
   display: flex;
-  align-items: center;
-  gap: 0.4rem;
-  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 0.45rem;
+  flex-wrap: nowrap;
 }
 
 .thread-subject-title {
   margin: 0;
+  flex: 0 1 auto;
+  min-width: 0;
   font-size: 1.15rem;
   font-weight: 600;
+  line-height: 1.3;
   color: v.$text-primary;
+  word-break: break-word;
+}
+
+.subject-edit-btn {
+  flex-shrink: 0;
+  margin-top: 0.05rem;
+  padding: 0.2rem 0.3rem;
 }
 
 .thread-alt-subject {
@@ -70,12 +71,37 @@
   min-width: 0;
 }
 
-.toolbar-meta-row {
+.toolbar-status-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
+  gap: 0.45rem;
   flex-wrap: wrap;
+}
+
+.from-context-row {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.from-label {
+  font-size: 0.85rem;
+  color: v.$text-muted;
+}
+
+.member-context-fold-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.15rem;
+  border-radius: 4px;
+  color: v.$text-secondary;
+
+  &:hover {
+    background-color: v.$button-hover-bg-color;
+    color: v.$text-primary;
+  }
 }
 
 .thread-action-row {
@@ -83,10 +109,6 @@
   align-items: center;
   gap: 0.5rem;
   flex-wrap: wrap;
-}
-
-.member-context-trigger {
-  white-space: nowrap;
 }
 
 .context-chevron {
@@ -181,24 +203,31 @@
   border-top: 1px solid v.$border-color-light;
 }
 
-// Full-width conversation column locked between header and pinned composer
+// Full-width conversation column flowing naturally with outer top-level page scroll
 .conversation-column {
   display: flex;
   flex-direction: column;
-  flex: 1 1 0;
-  min-height: 0;
   min-width: 0;
-  overflow: hidden;
 }
 
 .support-timeline {
-  flex: 1 1 0;
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
+  padding: 0.75rem 0.75rem;
+}
+
+.thread-bottom-section {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid v.$border-color-light;
+  background-color: v.$theme-bg-color;
+}
+
+.thread-bottom-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
   padding: 0.75rem 0.75rem;
 }
 
@@ -262,6 +291,22 @@
   flex-wrap: wrap;
 }
 
+.composer-top-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-left: auto;
+}
+
+.composer-close-btn {
+  padding: 0.2rem;
+  color: v.$text-muted;
+
+  &:hover {
+    color: v.$text-primary;
+  }
+}
+
 .composer-note-hint {
   display: inline-flex;
   align-items: center;
@@ -287,6 +332,10 @@
 
   .support-timeline {
     padding: 0.6rem 0.5rem;
+  }
+
+  .thread-bottom-actions {
+    padding: 0.65rem 0.55rem;
   }
 
   .support-message.from-us {
