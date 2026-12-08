@@ -49,9 +49,9 @@ import {
 
 const calendarApiKey = defineSecret('GOOGLE_CALENDAR_API_KEY');
 
-const INDEX_LOOKBACK_HOURS = 12;
-const INDEX_LOOKAHEAD_DAYS = 14;
-const STALE_CUTOFF_HOURS = 24;
+const INDEX_LOOKBACK_HOURS = 7 * 24;
+const INDEX_LOOKAHEAD_DAYS = 30;
+const STALE_CUTOFF_HOURS = 7 * 24;
 const GEOCODE_CACHE_TTL_MS = 90 * 24 * 60 * 60 * 1000;
 
 export interface IndexableCalendarOwner {

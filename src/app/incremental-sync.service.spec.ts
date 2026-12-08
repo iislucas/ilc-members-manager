@@ -923,6 +923,62 @@ describe('IncrementalSyncService', () => {
       unsub();
     });
   });
+
+  describe('watchCachedDocRealtime (race-free single-doc IndexedDB + onSnapshot bridge)', () => {
+    it('hydrates cached doc from IndexedDB, updates on server snapshot, and protects against empty offline snapshots', async () => {
+      await mockIdb.set('single_doc_test', {
+        schemaVersion: CACHE_SCHEMA_VERSION,
+        lastSyncTimestamp: '2026-12-08T10:00:00.000Z',
+        entries: [
+          { docId: 'doc_1', name: 'Cached Doc', country: 'FR', lastUpdated: '2026-12-08T10:00:00.000Z' },
+        ],
+      });
+
+      let snapHandler: ((snap: any) => void) | null = null;
+      const unsubSpy = vi.fn();
+      vi.mocked(firestore.onSnapshot).mockImplementation((_ref: any, cb: any) => {
+        snapHandler = cb;
+        return unsubSpy;
+      });
+
+      const emissions: Array<{ name: string | null; fromCache: boolean }> = [];
+      const unsub = service.watchCachedDocRealtime<TestItem>({
+        cacheKey: 'single_doc_test',
+        docRef: {} as any,
+        docConverter: firestoreDocToTestItem,
+        onData: (item, meta) => emissions.push({ name: item?.name ?? null, fromCache: meta.fromCache }),
+      });
+
+      // Wait for IDB hydration
+      await new Promise((r) => setTimeout(r, 15));
+      expect(emissions).toEqual([{ name: 'Cached Doc', fromCache: true }]);
+
+      // Empty offline fromCache snapshot must NOT wipe the hydrated doc
+      snapHandler!({
+        id: 'doc_1',
+        exists: () => false,
+        data: () => undefined,
+        metadata: { fromCache: true, hasPendingWrites: false },
+      });
+      expect(emissions).toEqual([{ name: 'Cached Doc', fromCache: true }]);
+
+      // Server-confirmed updated doc emits and persists to IndexedDB
+      snapHandler!({
+        id: 'doc_1',
+        exists: () => true,
+        data: () => ({ name: 'Live Doc', country: 'FR', lastUpdated: '2026-12-08T11:00:00.000Z' }),
+        metadata: { fromCache: false, hasPendingWrites: false },
+      });
+      await new Promise((r) => setTimeout(r, 15));
+      expect(emissions[emissions.length - 1]).toEqual({ name: 'Live Doc', fromCache: false });
+
+      const persisted = await service.readValidCachedEntries<TestItem>('single_doc_test');
+      expect(persisted?.map((x) => x.name)).toEqual(['Live Doc']);
+
+      unsub();
+      expect(unsubSpy).toHaveBeenCalledTimes(1);
+    });
+  });
 });
 
 

@@ -149,7 +149,10 @@ function setupComponent(options: {
     activeCheckInByClassKey: signal(new Map()),
     userCoords: signal(null),
     geolocationStatus: signal(GeolocationStatus.Idle),
-    loadIndexedClassesWindow: vi.fn(async () => []),
+    watchIndexedClassesWindow: vi.fn((opts) => {
+      opts.onData([], { fromCache: false });
+      return () => {};
+    }),
     requestUserLocation: vi.fn(async () => null),
     isFavorite: vi.fn(() => false),
     calendarCheckInPath: (t: ClassCalendarOwnerType, id: string) => `/check-in/${t}/${id}`,

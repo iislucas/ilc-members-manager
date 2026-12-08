@@ -669,18 +669,119 @@ export class ClassAttendanceAdminComponent {
       }
     });
 
-    // Load calendar classes, check-ins, summaries, and settings whenever owner resolves.
-    effect(() => {
+    // Watch indexed classes, check-ins, summaries, and calendar settings in real time
+    // (hydrated immediately from IndexedDB via IncrementalSyncService.watchCachedRealtime).
+    effect((onCleanup) => {
       const meta = this.ownerMeta();
       const allowed = this.canManage();
       if (!meta) return;
       this.titleLoaded.emit(`${meta.ownerName} – Attendance & Balances`);
       if (!allowed) return;
+
+      const ownerKey = `${meta.ownerType}:${meta.ownerId}:${meta.ownerDocId}`;
+      const unsubs: Array<() => void> = [];
+
       untracked(() => {
-        this.loadData(meta);
+        this.expandedForthcomingEventId.set(null);
+
+        if (!meta.calendarId) {
+          this.classes.set([]);
+          this.classesLoading.set(false);
+          this.classesError.set(null);
+        } else {
+          this.classesLoading.set(true);
+          this.classesError.set(null);
+          unsubs.push(
+            this.attendanceService.watchIndexedClassesForOwner(meta.ownerType, meta.ownerId, {
+              onData: (entries, watchMeta) => {
+                this.classes.set(entries);
+                this.classesLoading.set(false);
+                this.classesError.set(null);
+                // Auto-seed `/class_index` once if this calendar has not been indexed yet.
+                if (
+                  !watchMeta.fromCache &&
+                  entries.length === 0 &&
+                  !this.autoSyncedCalendarKeys.has(ownerKey) &&
+                  typeof this.attendanceService.syncCalendarIndex === 'function'
+                ) {
+                  this.autoSyncedCalendarKeys.add(ownerKey);
+                  void this.attendanceService
+                    .syncCalendarIndex({ ownerType: meta.ownerType, ownerId: meta.ownerId })
+                    .catch(() => {
+                      // Non-fatal; user can still trigger "Sync Google Calendar" manually.
+                    });
+                }
+              },
+              onError: (err) => {
+                this.classesError.set(
+                  err instanceof Error ? err.message : 'Could not load class calendar.',
+                );
+                this.classesLoading.set(false);
+              },
+            }),
+          );
+        }
+
+        this.checkInsLoading.set(true);
+        this.checkInsError.set(null);
+        unsubs.push(
+          this.attendanceService.watchOwnerCheckIns(meta.ownerType, meta.ownerDocId, {
+            onData: (rows) => {
+              this.checkIns.set(rows);
+              this.checkInsLoading.set(false);
+              this.checkInsError.set(null);
+            },
+            onError: (err) => {
+              this.checkInsError.set(
+                err instanceof Error ? err.message : 'Could not load attendance records.',
+              );
+              this.checkInsLoading.set(false);
+            },
+          }),
+        );
+
+        this.summariesLoading.set(true);
+        this.summariesError.set(null);
+        unsubs.push(
+          this.attendanceService.watchOwnerAttendanceSummaries(meta.ownerType, meta.ownerDocId, {
+            onData: (rows) => {
+              this.summaries.set(rows);
+              this.summariesLoading.set(false);
+              this.summariesError.set(null);
+            },
+            onError: (err) => {
+              this.summariesError.set(
+                err instanceof Error ? err.message : 'Could not load student balance summaries.',
+              );
+              this.summariesLoading.set(false);
+            },
+          }),
+        );
+
+        unsubs.push(
+          this.attendanceService.watchCalendarSettings(
+            meta.ownerType,
+            meta.ownerId,
+            meta.ownerDocId,
+            meta.ownerName,
+            {
+              onData: (s) => {
+                this.applyCalendarSettings(s);
+              },
+            },
+          ),
+        );
+      });
+
+      onCleanup(() => {
+        for (const unsub of unsubs) {
+          unsub();
+        }
       });
     });
   }
+
+  private readonly autoSyncedCalendarKeys = new Set<string>();
 
   protected setActiveTab(tab: AttendanceAdminTab): void {
     const view = this.routeView();
@@ -693,96 +794,17 @@ export class ClassAttendanceAdminComponent {
     this.routingService.signals[view].urlParams.eventId.set(eventId);
   }
 
-  protected async loadData(metaArg?: CalendarOwnerMetadata): Promise<void> {
-    const meta = metaArg ?? this.ownerMeta();
-    if (!meta) return;
-
-    await Promise.all([
-      this.loadClasses(meta),
-      this.loadCheckIns(meta),
-      this.loadSummaries(meta),
-      this.loadSettings(meta),
-    ]);
-  }
-
-  private async loadClasses(meta: CalendarOwnerMetadata): Promise<void> {
-    if (!meta.calendarId) {
-      this.classes.set([]);
-      return;
-    }
-    this.classesLoading.set(true);
-    this.classesError.set(null);
-    try {
-      const entries = await this.attendanceService.loadLiveCalendarClasses(meta, {
-        lookbackHours: 7 * 24,
-        lookaheadDays: 30,
-        maxResults: 50,
-      });
-      this.classes.set(entries);
-      this.expandedForthcomingEventId.set(null);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Could not load class calendar.';
-      this.classesError.set(msg);
-    } finally {
-      this.classesLoading.set(false);
-    }
-  }
-
-  private async loadCheckIns(meta: CalendarOwnerMetadata): Promise<void> {
-    this.checkInsLoading.set(true);
-    this.checkInsError.set(null);
-    try {
-      const rows = await this.attendanceService.loadOwnerCheckIns(
-        meta.ownerType,
-        meta.ownerDocId,
-      );
-      this.checkIns.set(rows);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Could not load attendance records.';
-      this.checkInsError.set(msg);
-    } finally {
-      this.checkInsLoading.set(false);
-    }
-  }
-
-  private async loadSummaries(meta: CalendarOwnerMetadata): Promise<void> {
-    this.summariesLoading.set(true);
-    this.summariesError.set(null);
-    try {
-      const rows = await this.attendanceService.loadOwnerAttendanceSummaries(
-        meta.ownerType,
-        meta.ownerDocId,
-      );
-      this.summaries.set(rows);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Could not load student balance summaries.';
-      this.summariesError.set(msg);
-    } finally {
-      this.summariesLoading.set(false);
-    }
-  }
-
-  private async loadSettings(meta: CalendarOwnerMetadata): Promise<void> {
-    try {
-      const s = await this.attendanceService.loadCalendarSettings(
-        meta.ownerType,
-        meta.ownerId,
-        meta.ownerDocId,
-        meta.ownerName,
-      );
-      this.calendarSettings.set(s);
-      this.settingsPaymentModel.set(s.defaultPaymentModel);
-      this.settingsDefaultPackSize.set(s.defaultClassPackSize);
-      this.settingsLowBalanceThreshold.set(s.lowBalanceWarningThreshold);
-      this.settingsMonthlyWarningDays.set(s.monthlyExpiryWarningDays);
-      this.settingsAllowEmptyCheckIn.set(s.allowCheckInWhenBalanceEmpty);
-      if (s.defaultPaymentModel === ClassPaymentModel.Monthly) {
-        this.grantType.set(ClassGrantType.MonthlyPass);
-      } else {
-        this.grantCredits.set(s.defaultClassPackSize || 10);
-      }
-    } catch {
-      // Non-fatal; sensible defaults remain in place.
+  private applyCalendarSettings(s: ClassCalendarSettings): void {
+    this.calendarSettings.set(s);
+    this.settingsPaymentModel.set(s.defaultPaymentModel);
+    this.settingsDefaultPackSize.set(s.defaultClassPackSize);
+    this.settingsLowBalanceThreshold.set(s.lowBalanceWarningThreshold);
+    this.settingsMonthlyWarningDays.set(s.monthlyExpiryWarningDays);
+    this.settingsAllowEmptyCheckIn.set(s.allowCheckInWhenBalanceEmpty);
+    if (s.defaultPaymentModel === ClassPaymentModel.Monthly) {
+      this.grantType.set(ClassGrantType.MonthlyPass);
+    } else {
+      this.grantCredits.set(s.defaultClassPackSize || 10);
     }
   }
 
@@ -892,7 +914,6 @@ export class ClassAttendanceAdminComponent {
       this.grantMemberQuery.set('');
       this.grantTargetSummary.set(null);
       this.grantNotes.set('');
-      await this.loadSummaries(meta);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to grant balance.';
       this.errorMessage.set(msg);
@@ -928,7 +949,6 @@ export class ClassAttendanceAdminComponent {
       this.statusMessage.set(
         'Saved calendar balance defaults and updated student summary statuses.',
       );
-      await this.loadSummaries(meta);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to save balance settings.';
       this.errorMessage.set(msg);
@@ -952,7 +972,6 @@ export class ClassAttendanceAdminComponent {
       this.statusMessage.set(
         `Recalculated ${res.summariesUpdated} student attendance summaries from check-ins and grants.`,
       );
-      await this.loadSummaries(meta);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to recalculate summaries.';
       this.errorMessage.set(msg);
@@ -973,11 +992,10 @@ export class ClassAttendanceAdminComponent {
         ownerId: meta.ownerId,
       });
       this.statusMessage.set(
-        `Class index refreshed (${res.entriesUpserted} classes indexed for nearby check-in).`,
+        `Synced Google Calendar (${res.entriesUpserted} classes updated).`,
       );
-      await this.loadClasses(meta);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to refresh class index.';
+      const msg = err instanceof Error ? err.message : 'Failed to sync Google Calendar.';
       this.errorMessage.set(msg);
     } finally {
       this.syncingIndex.set(false);
@@ -1014,7 +1032,6 @@ export class ClassAttendanceAdminComponent {
           ? `${member.name} was already checked in to "${classOpt.summary}".`
           : `Checked in ${member.name} to "${classOpt.summary}".`,
       );
-      await Promise.all([this.loadCheckIns(meta), this.loadSummaries(meta)]);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Manual check-in failed.';
       this.errorMessage.set(msg);
@@ -1024,16 +1041,12 @@ export class ClassAttendanceAdminComponent {
   }
 
   protected async cancelCheckIn(ci: ClassCheckIn): Promise<void> {
-    const meta = this.ownerMeta();
     this.confirmCancelDocId.set(null);
     this.errorMessage.set(null);
     this.statusMessage.set(null);
     try {
       await this.attendanceService.cancelCheckIn(ci.docId);
       this.statusMessage.set(`Removed check-in for ${ci.memberName}.`);
-      if (meta) {
-        await Promise.all([this.loadCheckIns(meta), this.loadSummaries(meta)]);
-      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to remove check-in.';
       this.errorMessage.set(msg);

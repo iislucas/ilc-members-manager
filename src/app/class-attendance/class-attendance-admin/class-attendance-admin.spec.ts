@@ -197,10 +197,28 @@ describe('ClassAttendanceAdminComponent', () => {
     };
 
     const mockAttendance = {
-      loadLiveCalendarClasses: vi.fn(async () => classes),
-      loadOwnerCheckIns: vi.fn(async () => checkIns),
-      loadOwnerAttendanceSummaries: vi.fn(async () => summaries),
-      loadCalendarSettings: vi.fn(async () => resolvedSettings),
+      watchIndexedClassesForOwner: vi.fn((_t, _id, cb) => {
+        cb.onData(classes, { fromCache: false });
+        return () => {};
+      }),
+      watchOwnerCheckIns: vi.fn((_t, _docId, opts) => {
+        opts.onData(checkIns, { fromCache: false });
+        return () => {};
+      }),
+      watchOwnerAttendanceSummaries: vi.fn((_t, _docId, opts) => {
+        opts.onData(summaries, { fromCache: false });
+        return () => {};
+      }),
+      watchCalendarSettings: vi.fn((_t, _id, _docId, _name, cb) => {
+        cb.onData(resolvedSettings, { fromCache: false });
+        return () => {};
+      }),
+      syncCalendarIndex: vi.fn(async () => ({
+        calendarsSynced: 1,
+        entriesUpserted: classes.length,
+        entriesRemoved: 0,
+        errors: [],
+      })),
       calendarCheckInPath: (t: ClassCalendarOwnerType, id: string) => `/check-in/${t}/${id}`,
       classCheckInPath: (t: ClassCalendarOwnerType, id: string, e: string) =>
         `/check-in/${t}/${id}/class/${e}`,

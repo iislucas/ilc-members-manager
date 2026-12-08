@@ -194,6 +194,9 @@ export class ClassSpecificCheckInComponent implements OnDestroy {
     );
   });
 
+  private unsubOccurrence: (() => void) | null = null;
+  private loadSeq = 0;
+
   constructor() {
     effect(() => {
       const type = this.ownerType();
@@ -205,7 +208,15 @@ export class ClassSpecificCheckInComponent implements OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.stopOccurrenceWatcher();
     this.pwaManifest.resetToDefaultManifest();
+  }
+
+  private stopOccurrenceWatcher(): void {
+    if (this.unsubOccurrence) {
+      this.unsubOccurrence();
+      this.unsubOccurrence = null;
+    }
   }
 
   private async loadClass(
@@ -213,14 +224,18 @@ export class ClassSpecificCheckInComponent implements OnDestroy {
     rawOwnerId: string,
     rawEventId: string,
   ): Promise<void> {
+    const seq = ++this.loadSeq;
+    this.stopOccurrenceWatcher();
     this.loading.set(true);
     this.loadError.set(null);
     this.localCheckIn.set(null);
 
     try {
       const meta = await this.resolveOwner(ownerType, rawOwnerId);
+      if (seq !== this.loadSeq) return;
       if (!meta) {
         this.loadError.set('School or instructor not found.');
+        this.loading.set(false);
         return;
       }
       this.ownerMeta.set(meta);
@@ -232,31 +247,84 @@ export class ClassSpecificCheckInComponent implements OnDestroy {
 
       if (!meta.calendarId) {
         this.loadError.set(`No class calendar is configured for ${meta.ownerName}.`);
+        this.loading.set(false);
         return;
       }
 
       if (meta.classCheckInEnabled !== true) {
         this.loadError.set(`Class check-in is not enabled for ${meta.ownerName}.`);
+        this.loading.set(false);
         return;
       }
 
-      const occurrence = await this.attendanceService.loadSingleClassOccurrence(
-        meta,
-        rawEventId.trim(),
+      const trimmedEventId = rawEventId.trim();
+      let fallbackAttempted = false;
+      this.unsubOccurrence = this.attendanceService.watchSingleClassOccurrence(
+        meta.ownerType,
+        meta.ownerId,
+        trimmedEventId,
+        {
+          onData: (occurrence, watchMeta) => {
+            if (seq !== this.loadSeq) return;
+            if (occurrence) {
+              this.classEntry.set(occurrence);
+              this.loadError.set(null);
+              this.loading.set(false);
+              this.titleLoaded.emit(`${occurrence.summary} – Check-In`);
+              return;
+            }
+            if (watchMeta.fromCache) {
+              return;
+            }
+            if (!fallbackAttempted && typeof this.attendanceService.loadLiveCalendarClasses === 'function') {
+              fallbackAttempted = true;
+              void this.attendanceService
+                .loadLiveCalendarClasses(meta, {
+                  lookbackHours: 30 * 24,
+                  lookaheadDays: 90,
+                  maxResults: 100,
+                })
+                .then((live) => {
+                  if (seq !== this.loadSeq) return;
+                  const found = live.find((entry) => entry.calendarEventId === trimmedEventId) ?? null;
+                  if (!found) {
+                    this.loadError.set(
+                      'This class could not be found on the calendar. It may have been cancelled or rescheduled.',
+                    );
+                  } else {
+                    this.classEntry.set(found);
+                    this.loadError.set(null);
+                    this.titleLoaded.emit(`${found.summary} – Check-In`);
+                  }
+                  this.loading.set(false);
+                })
+                .catch((err) => {
+                  if (seq !== this.loadSeq) return;
+                  this.loadError.set(
+                    err instanceof Error ? err.message : 'Failed to load class details.',
+                  );
+                  this.loading.set(false);
+                });
+              return;
+            }
+            this.loadError.set(
+              'This class could not be found on the calendar. It may have been cancelled or rescheduled.',
+            );
+            this.loading.set(false);
+          },
+          onError: (err) => {
+            if (seq !== this.loadSeq) return;
+            this.loadError.set(
+              err instanceof Error ? err.message : 'Failed to load class details.',
+            );
+            this.loading.set(false);
+          },
+        },
       );
-      if (!occurrence) {
-        this.loadError.set(
-          'This class could not be found on the calendar. It may have been cancelled or rescheduled.',
-        );
-        return;
-      }
-
-      this.classEntry.set(occurrence);
-      this.titleLoaded.emit(`${occurrence.summary} – Check-In`);
     } catch (err) {
+      if (seq !== this.loadSeq) return;
       const msg = err instanceof Error ? err.message : 'Failed to load class details.';
       this.loadError.set(msg);
-    } finally {
       this.loading.set(false);
     }
   }
