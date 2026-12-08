@@ -1077,6 +1077,9 @@ export class MarkdownEditor implements AfterViewInit, OnDestroy {
       this.editor?.action((ctx) => {
         if (this.isDestroyed) return;
         const view = ctx.get(editorViewCtx);
+        if (!normalized.trim() && !view.state.doc.textContent.trim() && view.state.doc.childCount <= 1) {
+          return;
+        }
         const parser = ctx.get(parserCtx);
         const doc = parser(normalized);
         const paragraphType = view.state.schema.nodes['paragraph'];
@@ -1088,6 +1091,21 @@ export class MarkdownEditor implements AfterViewInit, OnDestroy {
       });
     } catch {
       // ignore errors if editor is torn down concurrently
+    }
+  }
+
+  /**
+   * Resets the editor content in-place without tearing down & re-bootstrapping
+   * the Milkdown/ProseMirror instance (keeps mobile keyboards open and avoids jank).
+   */
+  public resetContent(markdown = ''): void {
+    const next = markdown ?? '';
+    this.lastInputMarkdown = next;
+    this.isEmpty.set(!next.trim());
+    if (this.isRawMode()) {
+      this.rawContent.set(next);
+    } else if (this.editor) {
+      this.setMarkdown(next);
     }
   }
 

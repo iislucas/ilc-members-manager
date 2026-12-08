@@ -25,6 +25,10 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Unsubscribe } from 'firebase/firestore';
 import { SchoolChatInstructorEntry, SchoolChatService } from '../school-chat.service';
+import {
+  SchoolChatOutboxService,
+  outboxItemToOptimisticMessage,
+} from '../school-chat-outbox.service';
 import { FirebaseStateService } from '../../firebase-state.service';
 import { RoutingService } from '../../routing.service';
 import { AppPathPatterns, Views } from '../../app.config';
@@ -39,6 +43,7 @@ import {
 } from '../../chat-shared/chat-composer/chat-composer';
 import {
   ChatJumpToMessageEvent,
+  ChatMessageDeliveryState,
   ChatMessageEditEvent,
   ChatMessageItemComponent,
   ChatReactionToggleEvent,
@@ -50,6 +55,7 @@ import {
   SchoolChatAuthorRole,
   SchoolChatChannel,
   SchoolChatChannelKind,
+  SchoolChatDeletedSnapshot,
   SchoolChatMemberState,
   SchoolChatMessage,
   SchoolChatPostingPolicy,
@@ -90,6 +96,7 @@ export interface PendingChatReply {
 })
 export class SchoolChatComponent {
   private chatService = inject(SchoolChatService);
+  private outbox = inject(SchoolChatOutboxService);
   public firebaseState = inject(FirebaseStateService);
   public routingService: RoutingService<AppPathPatterns> = inject(RoutingService);
   private destroyRef = inject(DestroyRef);
@@ -129,11 +136,13 @@ export class SchoolChatComponent {
   readonly threads = signal<SchoolChatThread[]>([]);
   readonly isLoadingThreads = signal<boolean>(false);
 
-  // Level 3: Messages in active thread
+  // Level 3: Messages in active thread (windowed rendering over up to 1,000 cached messages)
+  static readonly INITIAL_VISIBLE_MESSAGES = 50;
   readonly messages = signal<SchoolChatMessage[]>([]);
-  readonly pendingMessages = signal<SchoolChatMessage[]>([]);
+  readonly visibleMessageLimit = signal<number>(SchoolChatComponent.INITIAL_VISIBLE_MESSAGES);
   readonly isLoadingMessages = signal<boolean>(false);
   readonly attachmentUrls = signal<Record<string, string>>({});
+  readonly deletedSnapshots = signal<Record<string, SchoolChatDeletedSnapshot | null>>({});
 
   // Composer state (Level 3)
   readonly draftText = signal<string>('');
@@ -158,9 +167,10 @@ export class SchoolChatComponent {
   readonly highlightedQuoteText = signal<string>('');
   private highlightTimer: ReturnType<typeof setTimeout> | null = null;
 
-  // Message edit / delete / subscription state
+  // Message edit / delete / restore / subscription state
   readonly savingEditMessageId = signal<string>('');
   readonly deletingMessageId = signal<string>('');
+  readonly restoringMessageId = signal<string>('');
   readonly isTogglingSubscription = signal<boolean>(false);
   readonly errorMessage = signal<string>('');
 
@@ -327,18 +337,81 @@ export class SchoolChatComponent {
     };
   });
 
-  readonly displayedMessages = computed(() => {
+  /**
+   * Server messages visible to the current viewer:
+   * - Active (non-deleted) messages are visible to everyone in the channel.
+   * - Soft-deleted tombstones are HIDDEN from other users; only the message
+   *   author (for 30-day undelete) and school managers / HQ admins see them.
+   */
+  readonly visibleServerMessages = computed<SchoolChatMessage[]>(() => {
     const server = this.messages();
-    const serverClientIds = new Set(
-      server.map((m) => m.clientMessageId).filter((id): id is string => Boolean(id)),
+    const isMgrOrAdmin = this.isManagerOrAdmin();
+    const myIds = new Set(this.myMemberDocIds());
+    return server.filter((msg) => {
+      if (!msg.deleted) return true;
+      return isMgrOrAdmin || myIds.has(msg.authorMemberDocId);
+    });
+  });
+
+  readonly hiddenOlderCount = computed(() =>
+    Math.max(0, this.visibleServerMessages().length - this.visibleMessageLimit()),
+  );
+
+  readonly displayedMessages = computed<
+    Array<{
+      msg: SchoolChatMessage;
+      isPending: boolean;
+      deliveryState: ChatMessageDeliveryState;
+      deliveryError: string;
+    }>
+  >(() => {
+    const visible = this.visibleServerMessages();
+    const limit = this.visibleMessageLimit();
+    const windowed = visible.length > limit ? visible.slice(visible.length - limit) : visible;
+
+    const schoolDocId = this.activeSchoolDocId();
+    const channelId = this.selectedChannelId();
+    const threadId = this.selectedThreadId();
+    const allServerClientIds = new Set(
+      this.messages()
+        .map((m) => m.clientMessageId)
+        .filter((id): id is string => Boolean(id)),
     );
-    const pending = this.pendingMessages().filter(
-      (m) => !m.clientMessageId || !serverClientIds.has(m.clientMessageId),
-    );
+
+    const outboxItems =
+      schoolDocId && channelId && threadId
+        ? this.outbox
+            .getThreadItems(schoolDocId, channelId, threadId)
+            .filter((item) => !allServerClientIds.has(item.clientMessageId))
+        : [];
+
     return [
-      ...server.map((msg) => ({ msg, isPending: false })),
-      ...pending.map((msg) => ({ msg, isPending: true })),
+      ...windowed.map((msg) => ({
+        msg,
+        isPending: false,
+        deliveryState: 'sent' as ChatMessageDeliveryState,
+        deliveryError: '',
+      })),
+      ...outboxItems.map((item) => ({
+        msg: outboxItemToOptimisticMessage(item),
+        isPending: item.status === 'sending',
+        deliveryState: item.status as ChatMessageDeliveryState,
+        deliveryError: item.lastError || '',
+      })),
     ];
+  });
+
+  /** Queued/sending opening messages for an empty 1:1 DM (e.g. sent while offline). */
+  readonly pendingChannelDmMessages = computed(() => {
+    const schoolDocId = this.activeSchoolDocId();
+    const channelId = this.selectedChannelId();
+    if (!schoolDocId || !channelId) return [];
+    return this.outbox.getChannelNewThreadItems(schoolDocId, channelId).map((item) => ({
+      msg: outboxItemToOptimisticMessage(item),
+      isPending: item.status === 'sending',
+      deliveryState: item.status as ChatMessageDeliveryState,
+      deliveryError: item.lastError || '',
+    }));
   });
 
   readonly filteredStudentsForDm = computed(() => {
@@ -486,6 +559,21 @@ export class SchoolChatComponent {
       });
     });
 
+    // Auto-select newly created thread when a queued/in-flight empty-DM message finishes sending
+    const unsubThreadCreated = this.outbox.onThreadCreated((thread) => {
+      if (
+        thread.schoolDocId === this.activeSchoolDocId() &&
+        thread.channelId === this.selectedChannelId()
+      ) {
+        this.threads.update((prev) =>
+          prev.some((t) => t.docId === thread.docId) ? prev : [thread, ...prev],
+        );
+        if (!this.selectedThreadId()) {
+          this.selectThread(thread);
+        }
+      }
+    });
+
     // Level 3: Watch messages in the active thread (keyed strictly on primitive IDs)
     effect(() => {
       const schoolDocId = this.activeSchoolDocId();
@@ -495,7 +583,7 @@ export class SchoolChatComponent {
       untracked(() => {
         this.messagesUnsub?.();
         this.messagesUnsub = null;
-        this.pendingMessages.set([]);
+        this.visibleMessageLimit.set(SchoolChatComponent.INITIAL_VISIBLE_MESSAGES);
         this.replyingTo.set(null);
         this.isEditingThreadTitle.set(false);
 
@@ -514,7 +602,9 @@ export class SchoolChatComponent {
             const prevCount = this.messages().length;
             this.messages.set(list);
             this.isLoadingMessages.set(false);
+            this.outbox.reconcileWithServerMessages(schoolDocId, channelId, threadId, list);
             this.resolveAttachmentUrls(list);
+            this.resolveDeletedSnapshots(schoolDocId, channelId, threadId, list);
             if (list.length > prevCount) {
               this.scrollToBottom();
             }
@@ -546,12 +636,17 @@ export class SchoolChatComponent {
     });
 
     this.destroyRef.onDestroy(() => {
+      unsubThreadCreated();
       this.channelsUnsub?.();
       this.memberStateUnsub?.();
       this.threadsUnsub?.();
       this.messagesUnsub?.();
       if (this.highlightTimer) clearTimeout(this.highlightTimer);
     });
+  }
+
+  loadOlderMessages(): void {
+    this.visibleMessageLimit.update((n) => n + SchoolChatComponent.INITIAL_VISIBLE_MESSAGES);
   }
 
   channelDisplayTitle(channel: SchoolChatChannel): string {
@@ -777,18 +872,32 @@ export class SchoolChatComponent {
     if (!ev.messageId) return;
     if (this.highlightTimer) clearTimeout(this.highlightTimer);
 
+    // If the referenced message is above the current render window, expand the window to include it
+    const visible = this.visibleServerMessages();
+    const targetIdx = visible.findIndex((m) => m.docId === ev.messageId);
+    if (targetIdx >= 0) {
+      const needed = visible.length - targetIdx;
+      if (needed > this.visibleMessageLimit()) {
+        this.visibleMessageLimit.set(needed + 10);
+      }
+    }
+
     this.highlightedMessageId.set(ev.messageId);
     this.highlightedQuoteText.set(ev.quotedText || '');
 
-    const container = this.messageListEl?.nativeElement;
-    const target = container?.querySelector(`[data-message-id="${ev.messageId}"]`);
-    if (target && typeof target.scrollIntoView === 'function') {
-      try {
-        target.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      } catch {
-        // Ignore in jsdom
+    const scrollNow = () => {
+      const container = this.messageListEl?.nativeElement;
+      const target = container?.querySelector(`[data-message-id="${ev.messageId}"]`);
+      if (target && typeof target.scrollIntoView === 'function') {
+        try {
+          target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        } catch {
+          // Ignore in jsdom
+        }
       }
-    }
+    };
+    scrollNow();
+    setTimeout(scrollNow, 40);
 
     this.highlightTimer = setTimeout(() => {
       this.highlightedMessageId.set('');
@@ -874,11 +983,6 @@ export class SchoolChatComponent {
     if (!bodyText && attachments.length === 0) return;
 
     const replyTarget = this.replyingTo();
-    const clientMessageId =
-      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-        ? crypto.randomUUID()
-        : `msg_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-
     const user = this.firebaseState.user();
     const optimisticReplyRef: SchoolChatReplyRef | undefined = replyTarget
       ? {
@@ -889,63 +993,36 @@ export class SchoolChatComponent {
         }
       : undefined;
 
-    const optimisticMsg: SchoolChatMessage = {
-      docId: `pending_${clientMessageId}`,
+    this.draftText.set('');
+    this.draftResetKey.update((k) => k + 1);
+    this.pendingAttachments.set([]);
+    this.replyingTo.set(null);
+    this.errorMessage.set('');
+    this.scrollToBottom();
+
+    await this.outbox.enqueueReply({
       schoolDocId: entry.school.docId,
       channelId: channel.docId,
       threadId,
-      clientMessageId,
+      bodyText,
+      attachments,
+      ...(optimisticReplyRef ? { replyTo: optimisticReplyRef } : {}),
+      memberDocId: entry.memberDocId || undefined,
       authorMemberDocId: entry.memberDocId || user?.member?.docId || '',
       authorName: user?.member?.name || user?.firebaseUser?.email || 'You',
       authorRole: this.isManagerOrAdmin()
         ? SchoolChatAuthorRole.Manager
         : SchoolChatAuthorRole.Student,
-      bodyText,
-      attachments,
-      ...(optimisticReplyRef ? { replyTo: optimisticReplyRef } : {}),
-      reactions: {},
-      createdAt: new Date().toISOString(),
-    };
+    });
+  }
 
-    this.pendingMessages.update((prev) => [...prev, optimisticMsg]);
-    this.draftText.set('');
-    this.draftResetKey.update((k) => k + 1);
-    this.pendingAttachments.set([]);
-    this.replyingTo.set(null);
-    this.isSending.set(true);
+  async onRetryPendingMessage(clientMessageId: string): Promise<void> {
     this.errorMessage.set('');
-    this.scrollToBottom();
+    await this.outbox.retryItem(clientMessageId);
+  }
 
-    try {
-      await this.chatService.sendMessage({
-        schoolDocId: entry.school.docId,
-        channelId: channel.docId,
-        threadId,
-        bodyText,
-        attachments,
-        clientMessageId,
-        memberDocId: entry.memberDocId || undefined,
-        ...(replyTarget
-          ? {
-              replyTo: {
-                messageId: replyTarget.messageId,
-                ...(replyTarget.quotedText ? { quotedText: replyTarget.quotedText } : {}),
-              },
-            }
-          : {}),
-      });
-    } catch (err: unknown) {
-      this.pendingMessages.update((prev) =>
-        prev.filter((m) => m.clientMessageId !== clientMessageId),
-      );
-      this.draftText.set(bodyText);
-      this.draftResetKey.update((k) => k + 1);
-      this.pendingAttachments.set(attachments);
-      if (replyTarget) this.replyingTo.set(replyTarget);
-      this.errorMessage.set(err instanceof Error ? err.message : 'Failed to send message.');
-    } finally {
-      this.isSending.set(false);
-    }
+  async onDiscardPendingMessage(clientMessageId: string): Promise<void> {
+    await this.outbox.discardItem(clientMessageId);
   }
 
   async onToggleReaction(ev: ChatReactionToggleEvent): Promise<void> {
@@ -1010,6 +1087,32 @@ export class SchoolChatComponent {
     }
   }
 
+  async onRestoreMessage(messageId: string): Promise<void> {
+    const entry = this.activeSchoolEntry();
+    const channel = this.activeChannel();
+    const threadId = this.selectedThreadId();
+    if (!entry || !channel || !threadId) return;
+    this.restoringMessageId.set(messageId);
+    this.errorMessage.set('');
+    try {
+      await this.chatService.restoreMessage({
+        schoolDocId: entry.school.docId,
+        channelId: channel.docId,
+        threadId,
+        messageId,
+      });
+      this.deletedSnapshots.update((prev) => {
+        const next = { ...prev };
+        delete next[messageId];
+        return next;
+      });
+    } catch (err: unknown) {
+      this.errorMessage.set(err instanceof Error ? err.message : 'Failed to restore message.');
+    } finally {
+      this.restoringMessageId.set('');
+    }
+  }
+
   async toggleActiveChannelSubscription(): Promise<void> {
     const entry = this.activeSchoolEntry();
     const channel = this.activeChannel();
@@ -1031,7 +1134,7 @@ export class SchoolChatComponent {
     }
   }
 
-  /** Sends the opening message directly from the pinned composer inside an empty 1:1 DM. */
+  /** Sends the opening message directly from the pinned composer inside an empty 1:1 DM (outbox-backed). */
   async sendFirstDmMessage(): Promise<void> {
     const entry = this.activeSchoolEntry();
     const channel = this.activeChannel();
@@ -1041,31 +1144,24 @@ export class SchoolChatComponent {
     const attachments = this.pendingAttachments();
     if (!bodyText && attachments.length === 0) return;
 
+    const user = this.firebaseState.user();
     this.draftText.set('');
     this.draftResetKey.update((k) => k + 1);
     this.pendingAttachments.set([]);
-    this.isSending.set(true);
     this.errorMessage.set('');
-    try {
-      const res = await this.chatService.createThread({
-        schoolDocId: entry.school.docId,
-        channelId: channel.docId,
-        bodyText,
-        attachments,
-        memberDocId: entry.memberDocId || undefined,
-      });
-      this.threads.update((prev) =>
-        prev.some((t) => t.docId === res.thread.docId) ? prev : [res.thread, ...prev],
-      );
-      this.selectThread(res.thread);
-    } catch (err: unknown) {
-      this.draftText.set(bodyText);
-      this.draftResetKey.update((k) => k + 1);
-      this.pendingAttachments.set(attachments);
-      this.errorMessage.set(err instanceof Error ? err.message : 'Failed to send message.');
-    } finally {
-      this.isSending.set(false);
-    }
+
+    await this.outbox.enqueueNewThread({
+      schoolDocId: entry.school.docId,
+      channelId: channel.docId,
+      bodyText,
+      attachments,
+      memberDocId: entry.memberDocId || undefined,
+      authorMemberDocId: entry.memberDocId || user?.member?.docId || '',
+      authorName: user?.member?.name || user?.firebaseUser?.email || 'You',
+      authorRole: this.isManagerOrAdmin()
+        ? SchoolChatAuthorRole.Manager
+        : SchoolChatAuthorRole.Student,
+    });
   }
 
   // -------------------------------------------------------------------------
@@ -1209,21 +1305,109 @@ export class SchoolChatComponent {
     return !msg.deleted && (this.isOwnMessage(msg) || this.isManagerOrAdmin());
   }
 
+  canRestoreMessage(msg: SchoolChatMessage): boolean {
+    if (!msg.deleted) return false;
+    if (msg.purgeAfterAt && msg.purgeAfterAt <= new Date().toISOString()) {
+      return false;
+    }
+    if (this.isManagerOrAdmin()) return true;
+    if (!this.isOwnMessage(msg)) return false;
+    return !msg.deletedByMemberDocId || this.myMemberDocIds().includes(msg.deletedByMemberDocId);
+  }
+
   private resolveAttachmentUrls(messages: SchoolChatMessage[]): void {
     const existing = this.attachmentUrls();
+    const syncHits: Record<string, string> = {};
+    const toFetch: string[] = [];
+    const seen = new Set<string>();
+
     for (const msg of messages) {
       for (const att of msg.attachments || []) {
-        if (!att.storagePath || existing[att.storagePath]) continue;
-        this.chatService
-          .getAttachmentUrl(att.storagePath)
-          .then((url) => {
-            this.attachmentUrls.update((prev) => ({ ...prev, [att.storagePath]: url }));
-          })
-          .catch(() => {
-            // Ignore transient load errors
-          });
+        const path = att.storagePath;
+        if (!path || existing[path] || seen.has(path)) continue;
+        seen.add(path);
+        const cached =
+          typeof this.chatService.getCachedAttachmentUrl === 'function'
+            ? this.chatService.getCachedAttachmentUrl(path)
+            : undefined;
+        if (cached) {
+          syncHits[path] = cached;
+        } else {
+          toFetch.push(path);
+        }
       }
     }
+
+    if (Object.keys(syncHits).length > 0) {
+      this.attachmentUrls.update((prev) => ({ ...prev, ...syncHits }));
+    }
+
+    if (toFetch.length === 0) return;
+
+    void Promise.allSettled(
+      toFetch.map(async (path) => ({
+        path,
+        url: await this.chatService.getAttachmentUrl(path),
+      })),
+    ).then((results) => {
+      const batch: Record<string, string> = {};
+      for (const r of results) {
+        if (r.status === 'fulfilled' && r.value.url) {
+          batch[r.value.path] = r.value.url;
+        }
+      }
+      if (Object.keys(batch).length > 0) {
+        this.attachmentUrls.update((prev) => ({ ...prev, ...batch }));
+      }
+    });
+  }
+
+  private resolveDeletedSnapshots(
+    schoolDocId: string,
+    channelId: string,
+    threadId: string,
+    messages: SchoolChatMessage[],
+  ): void {
+    if (typeof this.chatService.getDeletedMessageSnapshot !== 'function') return;
+    const isMgrOrAdmin = this.isManagerOrAdmin();
+    const myIds = new Set(this.myMemberDocIds());
+    const existing = this.deletedSnapshots();
+    const targets = messages.filter(
+      (m) =>
+        m.deleted &&
+        !(m.docId in existing) &&
+        (isMgrOrAdmin || myIds.has(m.authorMemberDocId)),
+    );
+    if (targets.length === 0) return;
+
+    void Promise.allSettled(
+      targets.map(async (m) => ({
+        id: m.docId,
+        snap: await this.chatService.getDeletedMessageSnapshot(
+          schoolDocId,
+          channelId,
+          threadId,
+          m.docId,
+        ),
+      })),
+    ).then((results) => {
+      const patch: Record<string, SchoolChatDeletedSnapshot | null> = {};
+      const snapMsgs: SchoolChatMessage[] = [];
+      for (const r of results) {
+        if (r.status === 'fulfilled') {
+          patch[r.value.id] = r.value.snap;
+          if (r.value.snap?.attachments?.length) {
+            snapMsgs.push({ attachments: r.value.snap.attachments } as SchoolChatMessage);
+          }
+        }
+      }
+      if (Object.keys(patch).length > 0) {
+        this.deletedSnapshots.update((prev) => ({ ...prev, ...patch }));
+      }
+      if (snapMsgs.length > 0) {
+        this.resolveAttachmentUrls(snapMsgs);
+      }
+    });
   }
 
   private markActiveThreadReadIfNeeded(

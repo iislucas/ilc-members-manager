@@ -13,6 +13,7 @@ import { computed, effect, inject, Injectable, Injector } from '@angular/core';
 import {
   collection,
   doc,
+  getDoc,
   getDocs,
   getFirestore,
   limit,
@@ -39,6 +40,8 @@ import { Member, firestoreDocToMember } from '../../../functions/src/data-model/
 import {
   CreateSchoolChatThreadRequest,
   CreateSchoolChatThreadResponse,
+  DELETED_VAULT_DOC_ID,
+  DELETED_VAULT_SUBCOLLECTION,
   DeleteSchoolChatMessageRequest,
   DeleteSchoolChatMessageResponse,
   EditSchoolChatMessageRequest,
@@ -47,11 +50,14 @@ import {
   EnsureSchoolStudentDmResponse,
   MarkSchoolChatReadRequest,
   MarkSchoolChatReadResponse,
+  RestoreSchoolChatMessageRequest,
+  RestoreSchoolChatMessageResponse,
   SaveSchoolChatChannelRequest,
   SaveSchoolChatChannelResponse,
   SchoolChatAttachment,
   SchoolChatChannel,
   SchoolChatChannelKind,
+  SchoolChatDeletedSnapshot,
   SchoolChatMemberState,
   SchoolChatMessage,
   SchoolChatThread,
@@ -109,6 +115,7 @@ export class SchoolChatService {
   private threadsMemoryCache = new Map<string, SchoolChatThread[]>();
   private messagesMemoryCache = new Map<string, SchoolChatMessage[]>();
   private memberStateMemoryCache = new Map<string, SchoolChatMemberState | null>();
+  private deletedSnapshotCache = new Map<string, SchoolChatDeletedSnapshot | null>();
   private cachedUid: string | null = null;
 
   constructor() {
@@ -126,6 +133,7 @@ export class SchoolChatService {
     this.threadsMemoryCache.clear();
     this.messagesMemoryCache.clear();
     this.memberStateMemoryCache.clear();
+    this.deletedSnapshotCache.clear();
   }
 
   private get syncService(): IncrementalSyncService | null {
@@ -358,6 +366,7 @@ export class SchoolChatService {
     let disposed = false;
     let hasAuthoritativeEmission = false;
     let hydratedCount = memCached?.length ?? 0;
+    let persistTimer: ReturnType<typeof setTimeout> | null = null;
 
     if (this.syncService && !memCached) {
       void this.syncService.readValidCachedEntries<SchoolChatChannel>(cacheKey).then((cached) => {
@@ -384,7 +393,13 @@ export class SchoolChatService {
       this.channelsMemoryCache.set(cacheKey, list);
       onData(list);
       if (this.syncService && (!fromCache || list.length > 0)) {
-        void this.syncService.saveCachedBundle(cacheKey, list);
+        if (persistTimer) clearTimeout(persistTimer);
+        persistTimer = setTimeout(() => {
+          persistTimer = null;
+          if (!disposed && this.syncService) {
+            void this.syncService.saveCachedBundle(cacheKey, list);
+          }
+        }, 150);
       }
     };
 
@@ -429,6 +444,10 @@ export class SchoolChatService {
 
     return () => {
       disposed = true;
+      if (persistTimer) {
+        clearTimeout(persistTimer);
+        persistTimer = null;
+      }
       for (const u of unsubs) u();
     };
   }
@@ -713,6 +732,40 @@ export class SchoolChatService {
     return res.data;
   }
 
+  /**
+   * Fetches the private 30-day deleted message snapshot (readable only by the
+   * message author, school managers, and HQ admins per firestore.rules).
+   */
+  async getDeletedMessageSnapshot(
+    schoolDocId: string,
+    channelId: string,
+    threadId: string,
+    messageId: string,
+  ): Promise<SchoolChatDeletedSnapshot | null> {
+    const cacheKey = `${schoolDocId}/${channelId}/${threadId}/${messageId}`;
+    if (this.deletedSnapshotCache.has(cacheKey)) {
+      return this.deletedSnapshotCache.get(cacheKey) ?? null;
+    }
+    const db = this.requireDb();
+    const vaultRef = doc(
+      db,
+      FirestoreCollection.Schools,
+      schoolDocId,
+      FirestoreSubcollection.ChatChannels,
+      channelId,
+      FirestoreSubcollection.Threads,
+      threadId,
+      FirestoreSubcollection.Messages,
+      messageId,
+      DELETED_VAULT_SUBCOLLECTION,
+      DELETED_VAULT_DOC_ID,
+    );
+    const snap = await getDoc(vaultRef);
+    const val = snap.exists() ? (snap.data() as SchoolChatDeletedSnapshot) : null;
+    this.deletedSnapshotCache.set(cacheKey, val);
+    return val;
+  }
+
   async deleteMessage(
     req: DeleteSchoolChatMessageRequest,
   ): Promise<DeleteSchoolChatMessageResponse> {
@@ -721,6 +774,23 @@ export class SchoolChatService {
       'deleteSchoolChatMessage',
     );
     const res = await fn(req);
+    this.deletedSnapshotCache.delete(
+      `${req.schoolDocId}/${req.channelId}/${req.threadId}/${req.messageId}`,
+    );
+    return res.data;
+  }
+
+  async restoreMessage(
+    req: RestoreSchoolChatMessageRequest,
+  ): Promise<RestoreSchoolChatMessageResponse> {
+    const fn = httpsCallable<RestoreSchoolChatMessageRequest, RestoreSchoolChatMessageResponse>(
+      this.requireFunctions(),
+      'restoreSchoolChatMessage',
+    );
+    const res = await fn(req);
+    this.deletedSnapshotCache.delete(
+      `${req.schoolDocId}/${req.channelId}/${req.threadId}/${req.messageId}`,
+    );
     return res.data;
   }
 

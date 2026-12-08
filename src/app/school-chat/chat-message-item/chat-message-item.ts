@@ -30,9 +30,13 @@ import {
   DEFAULT_CHAT_QUICK_EMOJIS,
   SchoolChatAttachment,
   SchoolChatAuthorRole,
+  SchoolChatDeletedSnapshot,
   SchoolChatMessage,
   SchoolChatReactionUser,
+  daysUntilPurge,
 } from '../../../../functions/src/data-model/school-chat';
+
+export type ChatMessageDeliveryState = 'sent' | 'sending' | 'queued' | 'failed';
 
 export interface ChatMessageEditEvent {
   messageId: string;
@@ -78,9 +82,14 @@ export class ChatMessageItemComponent {
   readonly canReply = input<boolean>(true);
   readonly canEdit = input<boolean>(false);
   readonly canDelete = input<boolean>(false);
+  readonly canRestore = input<boolean>(false);
   readonly isPending = input<boolean>(false);
+  readonly deliveryState = input<ChatMessageDeliveryState>('sent');
+  readonly deliveryError = input<string>('');
   readonly isSavingEdit = input<boolean>(false);
   readonly isDeleting = input<boolean>(false);
+  readonly isRestoring = input<boolean>(false);
+  readonly deletedSnapshot = input<SchoolChatDeletedSnapshot | null>(null);
   readonly highlighted = input<boolean>(false);
   readonly highlightQuote = input<string>('');
   readonly attachmentUrls = input<Record<string, string>>({});
@@ -90,6 +99,9 @@ export class ChatMessageItemComponent {
   readonly jumpToMessage = output<ChatJumpToMessageEvent>();
   readonly saveEdit = output<ChatMessageEditEvent>();
   readonly deleteMessage = output<string>();
+  readonly restoreMessage = output<string>();
+  readonly retrySend = output<string>();
+  readonly discardPending = output<string>();
   readonly openImage = output<{ url: string; fileName: string }>();
 
   @ViewChild('messageBodyEl') messageBodyEl?: ElementRef<HTMLElement>;
@@ -113,6 +125,17 @@ export class ChatMessageItemComponent {
   readonly selectedQuote = signal('');
 
   private wasSavingEdit = false;
+  private hasHighlightMarks = false;
+
+  readonly effectiveDeliveryState = computed<ChatMessageDeliveryState>(() => {
+    const state = this.deliveryState();
+    if (state !== 'sent') return state;
+    return this.isPending() ? 'sending' : 'sent';
+  });
+
+  readonly isUnsent = computed(() => this.effectiveDeliveryState() !== 'sent');
+
+  readonly purgeDaysRemaining = computed(() => daysUntilPurge(this.message().purgeAfterAt));
 
   constructor() {
     effect(() => {
@@ -123,11 +146,15 @@ export class ChatMessageItemComponent {
       this.wasSavingEdit = saving;
     });
 
-    // Apply or clear <mark class="chat-quote-highlight"> inside rendered Markdown body
+    // Apply or clear <mark class="chat-quote-highlight"> inside rendered Markdown body.
+    // Fast-path: skip scheduling any microtask or DOM walk when no quote highlight is active.
     effect(() => {
       const quote = (this.highlightQuote() || '').trim();
       const bodyText = this.message().bodyText;
       void bodyText;
+      if (!quote && !this.hasHighlightMarks) {
+        return;
+      }
       if (typeof queueMicrotask === 'function') {
         queueMicrotask(() => this.syncQuoteHighlight(quote));
       } else {
@@ -184,6 +211,13 @@ export class ChatMessageItemComponent {
     () => !this.isSavingEdit() && this.editDraft().trim().length > 0,
   );
 
+  readonly isEditClearedToEmpty = computed(
+    () =>
+      this.isEditing() &&
+      this.editDraft().trim().length === 0 &&
+      (this.message().attachments?.length ?? 0) === 0,
+  );
+
   private formatReactorsTooltip(users: SchoolChatReactionUser[]): string {
     const names = users.map((u) => u.name || 'Member');
     if (names.length <= 4) return names.join(', ');
@@ -192,7 +226,7 @@ export class ChatMessageItemComponent {
 
   onToggleEmoji(emoji: string): void {
     const trimmed = (emoji || '').trim();
-    if (!trimmed || trimmed.length > MAX_CUSTOM_EMOJI_LEN || this.isPending() || this.message().deleted) {
+    if (!trimmed || trimmed.length > MAX_CUSTOM_EMOJI_LEN || this.isUnsent() || this.message().deleted) {
       return;
     }
     this.pickerOpen.set(false);
@@ -222,7 +256,7 @@ export class ChatMessageItemComponent {
   }
 
   onReplyClick(): void {
-    if (this.isPending() || this.message().deleted || !this.canReply()) return;
+    if (this.isUnsent() || this.message().deleted || !this.canReply()) return;
     const quote = this.selectedQuote().trim();
     this.selectedQuote.set('');
     this.replyToMessage.emit({
@@ -233,7 +267,7 @@ export class ChatMessageItemComponent {
 
   onQuoteSelectionClick(): void {
     const quote = this.selectedQuote().trim();
-    if (!quote || !this.canReply() || this.isPending() || this.message().deleted) return;
+    if (!quote || !this.canReply() || this.isUnsent() || this.message().deleted) return;
     this.selectedQuote.set('');
     if (typeof window !== 'undefined') {
       window.getSelection()?.removeAllRanges();
@@ -245,7 +279,7 @@ export class ChatMessageItemComponent {
   }
 
   onBodySelectionChange(): void {
-    if (!this.canReply() || this.isPending() || this.message().deleted || this.isEditing()) {
+    if (!this.canReply() || this.isUnsent() || this.message().deleted || this.isEditing()) {
       this.selectedQuote.set('');
       return;
     }
@@ -305,6 +339,11 @@ export class ChatMessageItemComponent {
     this.saveEdit.emit({ messageId: this.message().docId, bodyText: text });
   }
 
+  deleteFromEmptyEdit(): void {
+    this.isEditing.set(false);
+    this.confirmingDelete.set(true);
+  }
+
   requestDelete(): void {
     this.pickerOpen.set(false);
     this.confirmingDelete.set(true);
@@ -317,6 +356,21 @@ export class ChatMessageItemComponent {
   confirmDelete(): void {
     this.confirmingDelete.set(false);
     this.deleteMessage.emit(this.message().docId);
+  }
+
+  onRestoreClick(): void {
+    if (!this.canRestore() || this.isRestoring()) return;
+    this.restoreMessage.emit(this.message().docId);
+  }
+
+  onRetrySendClick(): void {
+    const id = this.message().clientMessageId || this.message().docId;
+    if (id) this.retrySend.emit(id);
+  }
+
+  onDiscardPendingClick(): void {
+    const id = this.message().clientMessageId || this.message().docId;
+    if (id) this.discardPending.emit(id);
   }
 
   getAttachmentUrl(att: SchoolChatAttachment): string | null {
@@ -335,16 +389,19 @@ export class ChatMessageItemComponent {
     if (!container || typeof document === 'undefined') return;
 
     // 1. Unwrap any previous highlight marks
-    const existingMarks = container.querySelectorAll('mark.chat-quote-highlight');
-    existingMarks.forEach((mark) => {
-      const parent = mark.parentNode;
-      if (!parent) return;
-      while (mark.firstChild) {
-        parent.insertBefore(mark.firstChild, mark);
-      }
-      parent.removeChild(mark);
-    });
-    container.normalize();
+    if (this.hasHighlightMarks) {
+      const existingMarks = container.querySelectorAll('mark.chat-quote-highlight');
+      existingMarks.forEach((mark) => {
+        const parent = mark.parentNode;
+        if (!parent) return;
+        while (mark.firstChild) {
+          parent.insertBefore(mark.firstChild, mark);
+        }
+        parent.removeChild(mark);
+      });
+      container.normalize();
+      this.hasHighlightMarks = false;
+    }
 
     if (!quote) return;
 
@@ -388,11 +445,14 @@ export class ChatMessageItemComponent {
       firstMark = mark;
     }
 
-    if (firstMark && typeof firstMark.scrollIntoView === 'function') {
-      try {
-        firstMark.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      } catch {
-        // Ignore in jsdom
+    if (firstMark) {
+      this.hasHighlightMarks = true;
+      if (typeof firstMark.scrollIntoView === 'function') {
+        try {
+          firstMark.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        } catch {
+          // Ignore in jsdom
+        }
       }
     }
   }

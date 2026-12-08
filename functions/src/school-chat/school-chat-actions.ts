@@ -13,6 +13,8 @@
  */
 
 import { onCall, HttpsError, CallableRequest } from 'firebase-functions/v2/https';
+import { onDocumentCreated } from 'firebase-functions/v2/firestore';
+import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { defineSecret } from 'firebase-functions/params';
 import * as admin from 'firebase-admin';
 import { FieldValue } from 'firebase-admin/firestore';
@@ -32,6 +34,8 @@ import {
   CreateSchoolChatThreadRequest,
   CreateSchoolChatThreadResponse,
   DEFAULT_SCHOOL_CHAT_CHANNELS,
+  DELETED_VAULT_DOC_ID,
+  DELETED_VAULT_SUBCOLLECTION,
   DeleteSchoolChatMessageRequest,
   DeleteSchoolChatMessageResponse,
   EditSchoolChatMessageRequest,
@@ -40,12 +44,15 @@ import {
   EnsureSchoolStudentDmResponse,
   MarkSchoolChatReadRequest,
   MarkSchoolChatReadResponse,
+  RestoreSchoolChatMessageRequest,
+  RestoreSchoolChatMessageResponse,
   SaveSchoolChatChannelRequest,
   SaveSchoolChatChannelResponse,
   SchoolChatAttachment,
   SchoolChatAuthorRole,
   SchoolChatChannel,
   SchoolChatChannelKind,
+  SchoolChatDeletedSnapshot,
   SchoolChatMemberState,
   SchoolChatMessage,
   SchoolChatPostingPolicy,
@@ -64,6 +71,7 @@ import {
   buildDirectDmChannelId,
   buildSchoolChatNotificationDocId,
   buildThreadReadKey,
+  computePurgeAfterIso,
   deriveThreadTitleFromBody,
   firestoreDocToSchoolChatChannel,
   firestoreDocToSchoolChatMemberState,
@@ -354,10 +362,21 @@ async function collectSchoolManagerMemberDocIds(
     managerDocIds.add(school.ownerMemberDocId.trim());
   }
 
-  const aclSnap = await db
-    .collection(FirestoreCollection.Acl)
-    .where('schoolDocIds', 'array-contains', school.docId)
-    .get();
+  const instIds = Array.from(
+    new Set(
+      [school.ownerInstructorId, ...(school.managerInstructorIds || [])]
+        .map((id) => String(id || '').trim())
+        .filter(Boolean),
+    ),
+  );
+
+  const [aclSnap, ...instSnaps] = await Promise.all([
+    db.collection(FirestoreCollection.Acl).where('schoolDocIds', 'array-contains', school.docId).get(),
+    ...instIds.map((instId) =>
+      db.collection(FirestoreCollection.Members).where('instructorId', '==', instId).limit(5).get(),
+    ),
+  ]);
+
   for (const doc of aclSnap.docs) {
     const acl = doc.data() as Partial<ACL>;
     const firstMemberId = acl.memberDocIds?.[0];
@@ -366,19 +385,7 @@ async function collectSchoolManagerMemberDocIds(
     }
   }
 
-  const instIds = Array.from(
-    new Set(
-      [school.ownerInstructorId, ...(school.managerInstructorIds || [])]
-        .map((id) => String(id || '').trim())
-        .filter(Boolean),
-    ),
-  );
-  for (const instId of instIds) {
-    const snap = await db
-      .collection(FirestoreCollection.Members)
-      .where('instructorId', '==', instId)
-      .limit(5)
-      .get();
+  for (const snap of instSnaps) {
     for (const d of snap.docs) {
       managerDocIds.add(d.id);
     }
@@ -417,7 +424,7 @@ async function dispatchSchoolChatNotifications(params: {
   messageId: string;
   preview: string;
   now: string;
-  caller: SchoolChatCallerContext;
+  caller: Pick<SchoolChatCallerContext, 'memberDocIds' | 'activeMemberDocId' | 'displayName'>;
   pushVapidPrivateKey: string;
 }): Promise<number> {
   const {
@@ -437,19 +444,35 @@ async function dispatchSchoolChatNotifications(params: {
   let notifiedCount = 0;
   try {
     const recipientDocIds = new Set<string>();
-    const managerDocIds = await collectSchoolManagerMemberDocIds(db, school);
+    const isSharedChannel = channel.kind === SchoolChatChannelKind.Channel;
+    const hasExplicitDmParticipants =
+      channel.kind === SchoolChatChannelKind.StudentDm &&
+      Array.isArray(channel.participantMemberDocIds) &&
+      channel.participantMemberDocIds.length > 0;
 
-    if (channel.kind === SchoolChatChannelKind.Channel) {
-      const studentsSnap = await schoolRef.collection(FirestoreSubcollection.Members).get();
-      for (const doc of studentsSnap.docs) {
-        recipientDocIds.add(doc.id);
+    // Fetch manager IDs, school students (shared channels only), and member subscription states in parallel
+    const [managerDocIds, studentsSnap, statesSnap] = await Promise.all([
+      hasExplicitDmParticipants
+        ? Promise.resolve(new Set<string>())
+        : collectSchoolManagerMemberDocIds(db, school),
+      isSharedChannel
+        ? schoolRef.collection(FirestoreSubcollection.Members).get()
+        : Promise.resolve(null),
+      schoolRef.collection(FirestoreSubcollection.ChatMemberStates).get(),
+    ]);
+
+    if (isSharedChannel) {
+      if (studentsSnap) {
+        for (const doc of studentsSnap.docs) {
+          recipientDocIds.add(doc.id);
+        }
       }
       for (const mId of managerDocIds) {
         recipientDocIds.add(mId);
       }
     } else if (channel.kind === SchoolChatChannelKind.StudentDm) {
-      if (Array.isArray(channel.participantMemberDocIds) && channel.participantMemberDocIds.length > 0) {
-        for (const pId of channel.participantMemberDocIds) {
+      if (hasExplicitDmParticipants) {
+        for (const pId of channel.participantMemberDocIds!) {
           if (pId) recipientDocIds.add(pId);
         }
       } else {
@@ -469,7 +492,6 @@ async function dispatchSchoolChatNotifications(params: {
 
     if (recipientDocIds.size === 0) return 0;
 
-    const statesSnap = await schoolRef.collection(FirestoreSubcollection.ChatMemberStates).get();
     const stateByMember = new Map<string, SchoolChatMemberState>();
     for (const doc of statesSnap.docs) {
       stateByMember.set(doc.id, firestoreDocToSchoolChatMemberState(doc));
@@ -912,25 +934,51 @@ export async function createSchoolChatThreadCore(
   auth: CallableRequest['auth'],
   req: CreateSchoolChatThreadRequest,
   pushVapidPrivateKey = '',
+  dispatchNotificationsInline = true,
 ): Promise<CreateSchoolChatThreadResponse> {
-  const { school, schoolRef, caller } = await loadSchoolAndCaller(
-    db,
-    auth,
-    req.schoolDocId,
-    req.memberDocId,
-  );
+  const schoolDocId = requireNonEmptyString(req.schoolDocId, 'schoolDocId');
+  const channelId = requireNonEmptyString(req.channelId, 'channelId');
+  const schoolRefDirect = db.collection(FirestoreCollection.Schools).doc(schoolDocId);
+  const channelRefDirect = schoolRefDirect.collection(FirestoreSubcollection.ChatChannels).doc(channelId);
+
+  const clientMessageId =
+    typeof req.clientMessageId === 'string' && req.clientMessageId.trim()
+      ? req.clientMessageId.trim().slice(0, 128)
+      : undefined;
+
+  const [{ school, schoolRef, caller }, channelSnap, dupThreadSnap] = await Promise.all([
+    loadSchoolAndCaller(db, auth, schoolDocId, req.memberDocId),
+    channelRefDirect.get(),
+    clientMessageId
+      ? channelRefDirect
+          .collection(FirestoreSubcollection.Threads)
+          .where('openingClientMessageId', '==', clientMessageId)
+          .limit(1)
+          .get()
+      : Promise.resolve(null),
+  ]);
+
   if (!school.chatEnabled) {
     throw new HttpsError('failed-precondition', 'School Chat is not enabled for this school.');
   }
 
-  const channelId = requireNonEmptyString(req.channelId, 'channelId');
   const channelRef = schoolRef.collection(FirestoreSubcollection.ChatChannels).doc(channelId);
-  const channelSnap = await channelRef.get();
   if (!channelSnap.exists) {
     throw new HttpsError('not-found', 'Chat channel not found.');
   }
   const channel = firestoreDocToSchoolChatChannel(channelSnap);
   assertCanPostInChannel(caller, channel);
+
+  // Idempotent retry protection for offline/flaky connectivity when creating a topic or first DM
+  if (dupThreadSnap && !dupThreadSnap.empty) {
+    const existingThread = firestoreDocToSchoolChatThread(dupThreadSnap.docs[0]);
+    return {
+      success: true,
+      thread: existingThread,
+      messageId: existingThread.lastMessageId || '',
+      notifiedCount: 0,
+    };
+  }
 
   const bodyText = (req.bodyText || '').trim();
   const attachments = sanitizeChatAttachments(req.attachments, school.docId, channelId);
@@ -950,15 +998,11 @@ export async function createSchoolChatThreadCore(
   const threadRef = threadsCol.doc();
   const msgRef = threadRef.collection(FirestoreSubcollection.Messages).doc();
 
-  const clientMessageId =
-    typeof req.clientMessageId === 'string' && req.clientMessageId.trim()
-      ? req.clientMessageId.trim().slice(0, 128)
-      : undefined;
-
   const threadDoc: Omit<SchoolChatThread, 'docId'> = {
     schoolDocId: school.docId,
     channelId,
     title,
+    ...(clientMessageId ? { openingClientMessageId: clientMessageId } : {}),
     starterMemberDocId: caller.activeMemberDocId,
     starterName: caller.displayName,
     starterRole: caller.authorRole,
@@ -1024,19 +1068,21 @@ export async function createSchoolChatThreadCore(
   }
   await batch.commit();
 
-  const notifiedCount = await dispatchSchoolChatNotifications({
-    db,
-    school,
-    schoolRef,
-    channel,
-    threadId: threadRef.id,
-    threadTitle: title,
-    messageId: msgRef.id,
-    preview,
-    now,
-    caller,
-    pushVapidPrivateKey,
-  });
+  const notifiedCount = dispatchNotificationsInline
+    ? await dispatchSchoolChatNotifications({
+        db,
+        school,
+        schoolRef,
+        channel,
+        threadId: threadRef.id,
+        threadTitle: title,
+        messageId: msgRef.id,
+        preview,
+        now,
+        caller,
+        pushVapidPrivateKey,
+      })
+    : 0;
 
   return {
     success: true,
@@ -1113,28 +1159,51 @@ export async function sendSchoolChatMessageCore(
   auth: CallableRequest['auth'],
   req: SendSchoolChatMessageRequest,
   pushVapidPrivateKey = '',
+  dispatchNotificationsInline = true,
 ): Promise<SendSchoolChatMessageResponse> {
-  const { school, schoolRef, caller } = await loadSchoolAndCaller(
-    db,
-    auth,
-    req.schoolDocId,
-    req.memberDocId,
-  );
+  const schoolDocId = requireNonEmptyString(req.schoolDocId, 'schoolDocId');
+  const channelId = requireNonEmptyString(req.channelId, 'channelId');
+  const threadId = requireNonEmptyString(req.threadId, 'threadId');
+  const schoolRefDirect = db.collection(FirestoreCollection.Schools).doc(schoolDocId);
+  const channelRefDirect = schoolRefDirect
+    .collection(FirestoreSubcollection.ChatChannels)
+    .doc(channelId);
+  const threadRefDirect = channelRefDirect
+    .collection(FirestoreSubcollection.Threads)
+    .doc(threadId);
+  const messagesColDirect = threadRefDirect.collection(FirestoreSubcollection.Messages);
+
+  const clientMessageId =
+    typeof req.clientMessageId === 'string' && req.clientMessageId.trim()
+      ? req.clientMessageId.trim().slice(0, 128)
+      : undefined;
+  const replyTargetMsgId = req.replyTo?.messageId?.trim() || '';
+
+  // Execute auth/school lookup, channel/thread docs, duplicate check, and reply target in ONE parallel round-trip
+  const [{ school, schoolRef, caller }, channelSnap, threadSnap, dupSnap, replyTargetSnap] =
+    await Promise.all([
+      loadSchoolAndCaller(db, auth, schoolDocId, req.memberDocId),
+      channelRefDirect.get(),
+      threadRefDirect.get(),
+      clientMessageId
+        ? messagesColDirect.where('clientMessageId', '==', clientMessageId).limit(1).get()
+        : Promise.resolve(null),
+      replyTargetMsgId ? messagesColDirect.doc(replyTargetMsgId).get() : Promise.resolve(null),
+    ]);
+
   if (!school.chatEnabled) {
     throw new HttpsError('failed-precondition', 'School Chat is not enabled for this school.');
   }
-
-  const channelId = requireNonEmptyString(req.channelId, 'channelId');
-  const threadId = requireNonEmptyString(req.threadId, 'threadId');
-  const channelRef = schoolRef.collection(FirestoreSubcollection.ChatChannels).doc(channelId);
-  const threadRef = channelRef.collection(FirestoreSubcollection.Threads).doc(threadId);
-  const [channelSnap, threadSnap] = await Promise.all([channelRef.get(), threadRef.get()]);
   if (!channelSnap.exists) {
     throw new HttpsError('not-found', 'Chat channel not found.');
   }
   if (!threadSnap.exists) {
     throw new HttpsError('not-found', 'Thread not found.');
   }
+
+  const channelRef = schoolRef.collection(FirestoreSubcollection.ChatChannels).doc(channelId);
+  const threadRef = channelRef.collection(FirestoreSubcollection.Threads).doc(threadId);
+  const messagesCol = threadRef.collection(FirestoreSubcollection.Messages);
 
   const channel = firestoreDocToSchoolChatChannel(channelSnap);
   assertCanPostInChannel(caller, channel);
@@ -1152,39 +1221,25 @@ export async function sendSchoolChatMessageCore(
     throw new HttpsError('invalid-argument', `Message must be ${MAX_BODY_LEN} characters or fewer.`);
   }
 
-  const messagesCol = threadRef.collection(FirestoreSubcollection.Messages);
-  const clientMessageId =
-    typeof req.clientMessageId === 'string' && req.clientMessageId.trim()
-      ? req.clientMessageId.trim().slice(0, 128)
-      : undefined;
-
-  if (clientMessageId) {
-    const dupSnap = await messagesCol
-      .where('clientMessageId', '==', clientMessageId)
-      .limit(1)
-      .get();
-    if (!dupSnap.empty) {
-      const existingMsg = firestoreDocToSchoolChatMessage(dupSnap.docs[0]);
-      return {
-        success: true,
-        messageId: existingMsg.docId,
-        createdAt: existingMsg.createdAt,
-        notifiedCount: 0,
-      };
-    }
+  if (dupSnap && !dupSnap.empty) {
+    const existingMsg = firestoreDocToSchoolChatMessage(dupSnap.docs[0]);
+    return {
+      success: true,
+      messageId: existingMsg.docId,
+      createdAt: existingMsg.createdAt,
+      notifiedCount: 0,
+    };
   }
 
   // Validate and resolve optional replyTo reference against the target message in this thread
   let resolvedReplyTo: SchoolChatReplyRef | undefined;
-  if (req.replyTo?.messageId?.trim()) {
-    const targetMsgId = req.replyTo.messageId.trim();
-    const targetSnap = await messagesCol.doc(targetMsgId).get();
-    if (!targetSnap.exists) {
+  if (replyTargetMsgId) {
+    if (!replyTargetSnap || !replyTargetSnap.exists) {
       throw new HttpsError('not-found', 'Referenced message to reply to was not found in this thread.');
     }
-    const targetMsg = firestoreDocToSchoolChatMessage(targetSnap);
+    const targetMsg = firestoreDocToSchoolChatMessage(replyTargetSnap);
     const quotedText =
-      typeof req.replyTo.quotedText === 'string' && req.replyTo.quotedText.trim()
+      typeof req.replyTo?.quotedText === 'string' && req.replyTo.quotedText.trim()
         ? req.replyTo.quotedText.trim().slice(0, MAX_QUOTED_TEXT_LEN)
         : undefined;
     resolvedReplyTo = {
@@ -1259,19 +1314,21 @@ export async function sendSchoolChatMessageCore(
   }
   await batch.commit();
 
-  const notifiedCount = await dispatchSchoolChatNotifications({
-    db,
-    school,
-    schoolRef,
-    channel,
-    threadId,
-    threadTitle: thread.title,
-    messageId: msgRef.id,
-    preview,
-    now,
-    caller,
-    pushVapidPrivateKey,
-  });
+  const notifiedCount = dispatchNotificationsInline
+    ? await dispatchSchoolChatNotifications({
+        db,
+        school,
+        schoolRef,
+        channel,
+        threadId,
+        threadTitle: thread.title,
+        messageId: msgRef.id,
+        preview,
+        now,
+        caller,
+        pushVapidPrivateKey,
+      })
+    : 0;
 
   return {
     success: true,
@@ -1290,11 +1347,7 @@ export async function editSchoolChatMessageCore(
   auth: CallableRequest['auth'],
   req: EditSchoolChatMessageRequest,
 ): Promise<EditSchoolChatMessageResponse> {
-  const { school, schoolRef, caller } = await loadSchoolAndCaller(db, auth, req.schoolDocId);
-  if (!school.chatEnabled) {
-    throw new HttpsError('failed-precondition', 'School Chat is not enabled for this school.');
-  }
-
+  const schoolDocId = requireNonEmptyString(req.schoolDocId, 'schoolDocId');
   const channelId = requireNonEmptyString(req.channelId, 'channelId');
   const threadId = requireNonEmptyString(req.threadId, 'threadId');
   const messageId = requireNonEmptyString(req.messageId, 'messageId');
@@ -1306,14 +1359,20 @@ export async function editSchoolChatMessageCore(
     throw new HttpsError('invalid-argument', `Message must be ${MAX_BODY_LEN} characters or fewer.`);
   }
 
-  const channelRef = schoolRef.collection(FirestoreSubcollection.ChatChannels).doc(channelId);
+  const schoolRefDirect = db.collection(FirestoreCollection.Schools).doc(schoolDocId);
+  const channelRef = schoolRefDirect.collection(FirestoreSubcollection.ChatChannels).doc(channelId);
   const threadRef = channelRef.collection(FirestoreSubcollection.Threads).doc(threadId);
   const msgRef = threadRef.collection(FirestoreSubcollection.Messages).doc(messageId);
-  const [channelSnap, threadSnap, msgSnap] = await Promise.all([
+
+  const [{ school, caller }, channelSnap, threadSnap, msgSnap] = await Promise.all([
+    loadSchoolAndCaller(db, auth, schoolDocId),
     channelRef.get(),
     threadRef.get(),
     msgRef.get(),
   ]);
+  if (!school.chatEnabled) {
+    throw new HttpsError('failed-precondition', 'School Chat is not enabled for this school.');
+  }
   if (!channelSnap.exists) throw new HttpsError('not-found', 'Chat channel not found.');
   if (!threadSnap.exists) throw new HttpsError('not-found', 'Thread not found.');
   if (!msgSnap.exists) throw new HttpsError('not-found', 'Message not found.');
@@ -1359,31 +1418,62 @@ export async function editSchoolChatMessageCore(
 }
 
 // ---------------------------------------------------------------------------
-// 8. Soft-Delete Message (Author, School Manager, or HQ Admin)
+// 8. Soft-Delete Message with 30-Day Vault Tombstone & Undelete (Restore)
 // ---------------------------------------------------------------------------
+
+/**
+ * Finds the most recent non-deleted message in a thread (excluding `excludeMessageId`)
+ * so deleting the latest message never leaks its text or "Message deleted" to other users
+ * in the thread/channel sidebar previews.
+ */
+async function findLatestVisibleMessagePreview(
+  threadRef: admin.firestore.DocumentReference,
+  excludeMessageId: string,
+): Promise<{ messageId: string; preview: string; authorName: string; authorMemberDocId: string } | null> {
+  const messagesCol = threadRef.collection(FirestoreSubcollection.Messages);
+  // Query recent messages (fall back gracefully if mock Firestore does not implement orderBy)
+  const snap =
+    typeof (messagesCol as unknown as { orderBy?: unknown }).orderBy === 'function'
+      ? await messagesCol.orderBy('createdAt', 'desc').limit(20).get()
+      : await messagesCol.get();
+  const visible = snap.docs
+    .map((d) => firestoreDocToSchoolChatMessage(d))
+    .filter((m) => m.docId !== excludeMessageId && !m.deleted)
+    .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+  const latest = visible[0];
+  if (!latest) return null;
+  return {
+    messageId: latest.docId,
+    preview: makeChatPreview(latest.bodyText, latest.attachments.length),
+    authorName: latest.authorName,
+    authorMemberDocId: latest.authorMemberDocId,
+  };
+}
 
 export async function deleteSchoolChatMessageCore(
   db: admin.firestore.Firestore,
   auth: CallableRequest['auth'],
   req: DeleteSchoolChatMessageRequest,
 ): Promise<DeleteSchoolChatMessageResponse> {
-  const { school, schoolRef, caller } = await loadSchoolAndCaller(db, auth, req.schoolDocId);
-  if (!school.chatEnabled) {
-    throw new HttpsError('failed-precondition', 'School Chat is not enabled for this school.');
-  }
-
+  const schoolDocId = requireNonEmptyString(req.schoolDocId, 'schoolDocId');
   const channelId = requireNonEmptyString(req.channelId, 'channelId');
   const threadId = requireNonEmptyString(req.threadId, 'threadId');
   const messageId = requireNonEmptyString(req.messageId, 'messageId');
 
-  const channelRef = schoolRef.collection(FirestoreSubcollection.ChatChannels).doc(channelId);
+  const schoolRefDirect = db.collection(FirestoreCollection.Schools).doc(schoolDocId);
+  const channelRef = schoolRefDirect.collection(FirestoreSubcollection.ChatChannels).doc(channelId);
   const threadRef = channelRef.collection(FirestoreSubcollection.Threads).doc(threadId);
   const msgRef = threadRef.collection(FirestoreSubcollection.Messages).doc(messageId);
-  const [channelSnap, threadSnap, msgSnap] = await Promise.all([
+
+  const [{ school, caller }, channelSnap, threadSnap, msgSnap] = await Promise.all([
+    loadSchoolAndCaller(db, auth, schoolDocId),
     channelRef.get(),
     threadRef.get(),
     msgRef.get(),
   ]);
+  if (!school.chatEnabled) {
+    throw new HttpsError('failed-precondition', 'School Chat is not enabled for this school.');
+  }
   if (!channelSnap.exists) throw new HttpsError('not-found', 'Chat channel not found.');
   if (!threadSnap.exists) throw new HttpsError('not-found', 'Thread not found.');
   if (!msgSnap.exists) throw new HttpsError('not-found', 'Message not found.');
@@ -1404,32 +1494,179 @@ export async function deleteSchoolChatMessageCore(
   }
 
   const deletedAt = new Date().toISOString();
+  const purgeAfterAt = computePurgeAfterIso(deletedAt);
+
+  if (msg.deleted) {
+    return {
+      success: true,
+      messageId,
+      deletedAt: msg.deletedAt || deletedAt,
+      purgeAfterAt: msg.purgeAfterAt || purgeAfterAt,
+    };
+  }
+
+  // Save private 30-day recovery & admin-audit snapshot under `deleted_vault/snapshot`
+  // while clearing the public message document's body/attachments/reactions so other
+  // users never receive deleted content over the wire.
+  const vaultRef = msgRef.collection(DELETED_VAULT_SUBCOLLECTION).doc(DELETED_VAULT_DOC_ID);
+  const vaultSnapshot: SchoolChatDeletedSnapshot = {
+    authorMemberDocId: msg.authorMemberDocId,
+    bodyText: msg.bodyText,
+    attachments: msg.attachments,
+    ...(msg.replyTo ? { replyTo: msg.replyTo } : {}),
+    reactions: msg.reactions,
+    deletedAt,
+    deletedByMemberDocId: caller.activeMemberDocId,
+    deletedByName: caller.displayName,
+    deletedByRole: caller.authorRole,
+    purgeAfterAt,
+  };
+
+  const needsPreviewRefresh = thread.lastMessageId === messageId || channel.lastMessageId === messageId;
+  const fallbackLatest = needsPreviewRefresh
+    ? await findLatestVisibleMessagePreview(threadRef, messageId)
+    : null;
+
   const batch = db.batch();
+  batch.set(vaultRef, vaultSnapshot);
   batch.update(msgRef, {
     deleted: true,
     bodyText: '',
     attachments: [],
     reactions: {},
     deletedAt,
+    deletedByMemberDocId: caller.activeMemberDocId,
     deletedByName: caller.displayName,
     deletedByRole: caller.authorRole,
+    purgeAfterAt,
     serverUpdatedAt: FieldValue.serverTimestamp(),
   });
   if (thread.lastMessageId === messageId) {
     batch.update(threadRef, {
-      lastMessagePreview: 'Message deleted',
+      lastMessagePreview: fallbackLatest?.preview ?? '',
       lastUpdated: FieldValue.serverTimestamp(),
     });
   }
   if (channel.lastMessageId === messageId) {
     batch.update(channelRef, {
-      lastMessagePreview: 'Message deleted',
+      lastMessagePreview: fallbackLatest?.preview ?? '',
       lastUpdated: FieldValue.serverTimestamp(),
     });
   }
   await batch.commit();
 
-  return { success: true, messageId, deletedAt };
+  return { success: true, messageId, deletedAt, purgeAfterAt };
+}
+
+export async function restoreSchoolChatMessageCore(
+  db: admin.firestore.Firestore,
+  auth: CallableRequest['auth'],
+  req: RestoreSchoolChatMessageRequest,
+): Promise<RestoreSchoolChatMessageResponse> {
+  const schoolDocId = requireNonEmptyString(req.schoolDocId, 'schoolDocId');
+  const channelId = requireNonEmptyString(req.channelId, 'channelId');
+  const threadId = requireNonEmptyString(req.threadId, 'threadId');
+  const messageId = requireNonEmptyString(req.messageId, 'messageId');
+
+  const schoolRefDirect = db.collection(FirestoreCollection.Schools).doc(schoolDocId);
+  const channelRef = schoolRefDirect.collection(FirestoreSubcollection.ChatChannels).doc(channelId);
+  const threadRef = channelRef.collection(FirestoreSubcollection.Threads).doc(threadId);
+  const msgRef = threadRef.collection(FirestoreSubcollection.Messages).doc(messageId);
+  const vaultRef = msgRef.collection(DELETED_VAULT_SUBCOLLECTION).doc(DELETED_VAULT_DOC_ID);
+
+  const [{ school, caller }, channelSnap, threadSnap, msgSnap, vaultSnap] = await Promise.all([
+    loadSchoolAndCaller(db, auth, schoolDocId),
+    channelRef.get(),
+    threadRef.get(),
+    msgRef.get(),
+    vaultRef.get(),
+  ]);
+  if (!school.chatEnabled) {
+    throw new HttpsError('failed-precondition', 'School Chat is not enabled for this school.');
+  }
+  if (!channelSnap.exists) throw new HttpsError('not-found', 'Chat channel not found.');
+  if (!threadSnap.exists) throw new HttpsError('not-found', 'Thread not found.');
+  if (!msgSnap.exists) throw new HttpsError('not-found', 'Message not found.');
+
+  const channel = firestoreDocToSchoolChatChannel(channelSnap);
+  assertCanAccessChannel(caller, channel);
+  const thread = firestoreDocToSchoolChatThread(threadSnap);
+  const msg = firestoreDocToSchoolChatMessage(msgSnap);
+
+  if (!msg.deleted) {
+    return { success: true, messageId, restoredAt: new Date().toISOString() };
+  }
+
+  const now = new Date().toISOString();
+  if (msg.purgeAfterAt && msg.purgeAfterAt <= now) {
+    throw new HttpsError(
+      'failed-precondition',
+      'This deleted message has passed the 30-day recovery window and can no longer be restored.',
+    );
+  }
+
+  const isAuthor =
+    caller.memberDocIds.includes(msg.authorMemberDocId) ||
+    caller.activeMemberDocId === msg.authorMemberDocId;
+  const deletedByAuthor =
+    !msg.deletedByMemberDocId ||
+    caller.memberDocIds.includes(msg.deletedByMemberDocId) ||
+    caller.activeMemberDocId === msg.deletedByMemberDocId;
+
+  if (!caller.isAdmin && !caller.isSchoolManager && !(isAuthor && deletedByAuthor)) {
+    throw new HttpsError(
+      'permission-denied',
+      isAuthor
+        ? 'Messages removed by a school manager or admin can only be restored by a manager or admin.'
+        : 'Only the message author or a school manager can restore this message.',
+    );
+  }
+
+  if (!vaultSnap.exists) {
+    throw new HttpsError(
+      'failed-precondition',
+      'Deleted message content is no longer available to restore.',
+    );
+  }
+
+  const snapshot = vaultSnap.data() as Partial<SchoolChatDeletedSnapshot>;
+  const restoredBody = typeof snapshot.bodyText === 'string' ? snapshot.bodyText : '';
+  const restoredAttachments = Array.isArray(snapshot.attachments) ? snapshot.attachments : [];
+  const restoredReactions =
+    snapshot.reactions && typeof snapshot.reactions === 'object' ? snapshot.reactions : {};
+  const restoredPreview = makeChatPreview(restoredBody, restoredAttachments.length);
+
+  const batch = db.batch();
+  batch.update(msgRef, {
+    deleted: false,
+    bodyText: restoredBody,
+    attachments: restoredAttachments,
+    reactions: restoredReactions,
+    ...(snapshot.replyTo ? { replyTo: snapshot.replyTo } : {}),
+    deletedAt: FieldValue.delete(),
+    deletedByMemberDocId: FieldValue.delete(),
+    deletedByName: FieldValue.delete(),
+    deletedByRole: FieldValue.delete(),
+    purgeAfterAt: FieldValue.delete(),
+    serverUpdatedAt: FieldValue.serverTimestamp(),
+  });
+  batch.delete(vaultRef);
+
+  if (thread.lastMessageId === messageId) {
+    batch.update(threadRef, {
+      lastMessagePreview: restoredPreview,
+      lastUpdated: FieldValue.serverTimestamp(),
+    });
+  }
+  if (channel.lastMessageId === messageId) {
+    batch.update(channelRef, {
+      lastMessagePreview: restoredPreview,
+      lastUpdated: FieldValue.serverTimestamp(),
+    });
+  }
+  await batch.commit();
+
+  return { success: true, messageId, restoredAt: now };
 }
 
 // ---------------------------------------------------------------------------
@@ -1441,16 +1678,7 @@ export async function toggleSchoolChatReactionCore(
   auth: CallableRequest['auth'],
   req: ToggleSchoolChatReactionRequest,
 ): Promise<ToggleSchoolChatReactionResponse> {
-  const { school, schoolRef, caller } = await loadSchoolAndCaller(
-    db,
-    auth,
-    req.schoolDocId,
-    req.memberDocId,
-  );
-  if (!school.chatEnabled) {
-    throw new HttpsError('failed-precondition', 'School Chat is not enabled for this school.');
-  }
-
+  const schoolDocId = requireNonEmptyString(req.schoolDocId, 'schoolDocId');
   const channelId = requireNonEmptyString(req.channelId, 'channelId');
   const threadId = requireNonEmptyString(req.threadId, 'threadId');
   const messageId = requireNonEmptyString(req.messageId, 'messageId');
@@ -1459,8 +1687,16 @@ export async function toggleSchoolChatReactionCore(
     throw new HttpsError('invalid-argument', 'Invalid emoji reaction.');
   }
 
-  const channelRef = schoolRef.collection(FirestoreSubcollection.ChatChannels).doc(channelId);
-  const channelSnap = await channelRef.get();
+  const schoolRefDirect = db.collection(FirestoreCollection.Schools).doc(schoolDocId);
+  const channelRef = schoolRefDirect.collection(FirestoreSubcollection.ChatChannels).doc(channelId);
+
+  const [{ school, caller }, channelSnap] = await Promise.all([
+    loadSchoolAndCaller(db, auth, schoolDocId, req.memberDocId),
+    channelRef.get(),
+  ]);
+  if (!school.chatEnabled) {
+    throw new HttpsError('failed-precondition', 'School Chat is not enabled for this school.');
+  }
   if (!channelSnap.exists) {
     throw new HttpsError('not-found', 'Chat channel not found.');
   }
@@ -1519,21 +1755,18 @@ export async function updateSchoolChatSubscriptionCore(
   auth: CallableRequest['auth'],
   req: UpdateSchoolChatSubscriptionRequest,
 ): Promise<UpdateSchoolChatSubscriptionResponse> {
-  const { school, schoolRef, caller } = await loadSchoolAndCaller(
-    db,
-    auth,
-    req.schoolDocId,
-    req.memberDocId,
-  );
+  const schoolDocId = requireNonEmptyString(req.schoolDocId, 'schoolDocId');
+  const channelId = requireNonEmptyString(req.channelId, 'channelId');
+  const schoolRefDirect = db.collection(FirestoreCollection.Schools).doc(schoolDocId);
+  const channelRef = schoolRefDirect.collection(FirestoreSubcollection.ChatChannels).doc(channelId);
+
+  const [{ school, schoolRef, caller }, channelSnap] = await Promise.all([
+    loadSchoolAndCaller(db, auth, schoolDocId, req.memberDocId),
+    channelRef.get(),
+  ]);
   if (!school.chatEnabled) {
     throw new HttpsError('failed-precondition', 'School Chat is not enabled for this school.');
   }
-
-  const channelId = requireNonEmptyString(req.channelId, 'channelId');
-  const channelSnap = await schoolRef
-    .collection(FirestoreSubcollection.ChatChannels)
-    .doc(channelId)
-    .get();
   if (!channelSnap.exists) {
     throw new HttpsError('not-found', 'Chat channel not found.');
   }
@@ -1567,19 +1800,16 @@ export async function markSchoolChatReadCore(
   auth: CallableRequest['auth'],
   req: MarkSchoolChatReadRequest,
 ): Promise<MarkSchoolChatReadResponse> {
-  const { school, schoolRef, caller } = await loadSchoolAndCaller(
-    db,
-    auth,
-    req.schoolDocId,
-    req.memberDocId,
-  );
-
+  const schoolDocId = requireNonEmptyString(req.schoolDocId, 'schoolDocId');
   const channelId = requireNonEmptyString(req.channelId, 'channelId');
   const threadId = requireNonEmptyString(req.threadId, 'threadId');
-  const channelSnap = await schoolRef
-    .collection(FirestoreSubcollection.ChatChannels)
-    .doc(channelId)
-    .get();
+  const schoolRefDirect = db.collection(FirestoreCollection.Schools).doc(schoolDocId);
+  const channelRef = schoolRefDirect.collection(FirestoreSubcollection.ChatChannels).doc(channelId);
+
+  const [{ school, schoolRef, caller }, channelSnap] = await Promise.all([
+    loadSchoolAndCaller(db, auth, schoolDocId, req.memberDocId),
+    channelRef.get(),
+  ]);
   if (!channelSnap.exists) {
     throw new HttpsError('not-found', 'Chat channel not found.');
   }
@@ -1590,19 +1820,137 @@ export async function markSchoolChatReadCore(
   const stateRef = schoolRef
     .collection(FirestoreSubcollection.ChatMemberStates)
     .doc(caller.activeMemberDocId);
-  await stateRef.set(
-    {
-      memberDocId: caller.activeMemberDocId,
-      schoolDocId: school.docId,
-      lastReadAtByThread: { [buildThreadReadKey(channelId, threadId)]: now },
-      updatedAt: now,
-    },
-    { merge: true },
-  );
-
-  await dismissThreadNotification(db, caller.activeMemberDocId, school.docId, channelId, threadId);
+  await Promise.all([
+    stateRef.set(
+      {
+        memberDocId: caller.activeMemberDocId,
+        schoolDocId: school.docId,
+        lastReadAtByThread: { [buildThreadReadKey(channelId, threadId)]: now },
+        updatedAt: now,
+      },
+      { merge: true },
+    ),
+    dismissThreadNotification(db, caller.activeMemberDocId, school.docId, channelId, threadId),
+  ]);
 
   return { success: true, channelId, threadId, lastReadAt: now };
+}
+
+// ---------------------------------------------------------------------------
+// 12. Background Notification Dispatch & 30-Day Tombstone Permanent Purge
+// ---------------------------------------------------------------------------
+
+export async function onSchoolChatMessageCreatedCore(
+  db: admin.firestore.Firestore,
+  params: {
+    schoolDocId: string;
+    channelId: string;
+    threadId: string;
+    messageId: string;
+    messageData: Partial<SchoolChatMessage>;
+  },
+  pushVapidPrivateKey = '',
+): Promise<number> {
+  const { schoolDocId, channelId, threadId, messageId, messageData } = params;
+  if (!schoolDocId || !channelId || !threadId || !messageId || messageData.deleted) {
+    return 0;
+  }
+
+  const schoolRef = db.collection(FirestoreCollection.Schools).doc(schoolDocId);
+  const channelRef = schoolRef.collection(FirestoreSubcollection.ChatChannels).doc(channelId);
+  const threadRef = channelRef.collection(FirestoreSubcollection.Threads).doc(threadId);
+  const [schoolSnap, channelSnap, threadSnap] = await Promise.all([
+    schoolRef.get(),
+    channelRef.get(),
+    threadRef.get(),
+  ]);
+  if (!schoolSnap.exists || !channelSnap.exists || !threadSnap.exists) {
+    return 0;
+  }
+
+  const school = firestoreDocToSchool(schoolSnap);
+  const channel = firestoreDocToSchoolChatChannel(channelSnap);
+  const thread = firestoreDocToSchoolChatThread(threadSnap);
+  const authorMemberDocId = (messageData.authorMemberDocId || '').trim();
+  const authorName = (messageData.authorName || '').trim() || 'Member';
+  const bodyText = typeof messageData.bodyText === 'string' ? messageData.bodyText : '';
+  const attachmentsCount = Array.isArray(messageData.attachments) ? messageData.attachments.length : 0;
+  const preview = makeChatPreview(bodyText, attachmentsCount);
+  const now = messageData.createdAt || new Date().toISOString();
+
+  return dispatchSchoolChatNotifications({
+    db,
+    school,
+    schoolRef,
+    channel,
+    threadId,
+    threadTitle: thread.title,
+    messageId,
+    preview,
+    now,
+    caller: {
+      activeMemberDocId: authorMemberDocId,
+      memberDocIds: authorMemberDocId ? [authorMemberDocId] : [],
+      displayName: authorName,
+    },
+    pushVapidPrivateKey,
+  });
+}
+
+export async function purgeExpiredDeletedSchoolChatMessagesCore(
+  db: admin.firestore.Firestore,
+  nowIso = new Date().toISOString(),
+  deleteStorageFile?: (storagePath: string) => Promise<void>,
+): Promise<{ purgedMessages: number; deletedFiles: number }> {
+  let purgedMessages = 0;
+  let deletedFiles = 0;
+  const batchLimit = 200;
+
+  while (true) {
+    const expiredSnap = await db
+      .collectionGroup(FirestoreSubcollection.Messages)
+      .where('deleted', '==', true)
+      .where('purgeAfterAt', '<=', nowIso)
+      .limit(batchLimit)
+      .get();
+
+    if (expiredSnap.empty) break;
+
+    const batch = db.batch();
+    for (const msgDoc of expiredSnap.docs) {
+      const vaultRef = msgDoc.ref
+        .collection(DELETED_VAULT_SUBCOLLECTION)
+        .doc(DELETED_VAULT_DOC_ID);
+      const vaultSnap = await vaultRef.get();
+      if (vaultSnap.exists) {
+        const snapshot = vaultSnap.data() as Partial<SchoolChatDeletedSnapshot>;
+        const attachments = Array.isArray(snapshot.attachments) ? snapshot.attachments : [];
+        if (deleteStorageFile) {
+          for (const att of attachments) {
+            if (att?.storagePath) {
+              try {
+                await deleteStorageFile(att.storagePath);
+                deletedFiles++;
+              } catch (err) {
+                logger.warn('Failed deleting expired chat attachment from storage', {
+                  storagePath: att.storagePath,
+                  err,
+                });
+              }
+            }
+          }
+        }
+        batch.delete(vaultRef);
+      }
+      batch.delete(msgDoc.ref);
+      purgedMessages++;
+    }
+    await batch.commit();
+
+    if (expiredSnap.size < batchLimit) break;
+  }
+
+  return { purgedMessages, deletedFiles };
 }
 
 // ---------------------------------------------------------------------------
@@ -1625,13 +1973,14 @@ export const ensureSchoolStudentDm = onCall<EnsureSchoolStudentDmRequest>(
 );
 
 export const createSchoolChatThread = onCall<CreateSchoolChatThreadRequest>(
-  { cors: allowedOrigins, secrets: [vapidPrivateKey] },
+  { cors: allowedOrigins },
   async (request) =>
     createSchoolChatThreadCore(
       admin.firestore(),
       request.auth,
       request.data,
-      vapidPrivateKey.value(),
+      '',
+      false, // Notifications & Web Push run asynchronously in onSchoolChatMessageCreated
     ),
 );
 
@@ -1642,13 +1991,14 @@ export const updateSchoolChatThreadTitle = onCall<UpdateSchoolChatThreadTitleReq
 );
 
 export const sendSchoolChatMessage = onCall<SendSchoolChatMessageRequest>(
-  { cors: allowedOrigins, secrets: [vapidPrivateKey] },
+  { cors: allowedOrigins },
   async (request) =>
     sendSchoolChatMessageCore(
       admin.firestore(),
       request.auth,
       request.data,
-      vapidPrivateKey.value(),
+      '',
+      false, // Notifications & Web Push run asynchronously in onSchoolChatMessageCreated
     ),
 );
 
@@ -1660,6 +2010,11 @@ export const editSchoolChatMessage = onCall<EditSchoolChatMessageRequest>(
 export const deleteSchoolChatMessage = onCall<DeleteSchoolChatMessageRequest>(
   { cors: allowedOrigins },
   async (request) => deleteSchoolChatMessageCore(admin.firestore(), request.auth, request.data),
+);
+
+export const restoreSchoolChatMessage = onCall<RestoreSchoolChatMessageRequest>(
+  { cors: allowedOrigins },
+  async (request) => restoreSchoolChatMessageCore(admin.firestore(), request.auth, request.data),
 );
 
 export const toggleSchoolChatReaction = onCall<ToggleSchoolChatReactionRequest>(
@@ -1677,3 +2032,37 @@ export const markSchoolChatRead = onCall<MarkSchoolChatReadRequest>(
   { cors: allowedOrigins },
   async (request) => markSchoolChatReadCore(admin.firestore(), request.auth, request.data),
 );
+
+export const onSchoolChatMessageCreated = onDocumentCreated(
+  {
+    document: `${FirestoreCollection.Schools}/{schoolDocId}/${FirestoreSubcollection.ChatChannels}/{channelId}/${FirestoreSubcollection.Threads}/{threadId}/${FirestoreSubcollection.Messages}/{messageId}`,
+    secrets: [vapidPrivateKey],
+  },
+  async (event) => {
+    const snap = event.data;
+    if (!snap) return;
+    await onSchoolChatMessageCreatedCore(
+      admin.firestore(),
+      {
+        schoolDocId: event.params.schoolDocId,
+        channelId: event.params.channelId,
+        threadId: event.params.threadId,
+        messageId: event.params.messageId,
+        messageData: snap.data() as Partial<SchoolChatMessage>,
+      },
+      vapidPrivateKey.value(),
+    );
+  },
+);
+
+export const purgeExpiredDeletedSchoolChatMessages = onSchedule('0 2 * * *', async () => {
+  const bucket = admin.storage().bucket();
+  const result = await purgeExpiredDeletedSchoolChatMessagesCore(
+    admin.firestore(),
+    new Date().toISOString(),
+    async (storagePath) => {
+      await bucket.file(storagePath).delete({ ignoreNotFound: true });
+    },
+  );
+  logger.info('Completed daily purge of expired soft-deleted School Chat messages', result);
+});

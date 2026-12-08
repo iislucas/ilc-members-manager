@@ -106,17 +106,15 @@
 
   <div class="chat-composer-row">
     <div class="composer-editor-slot">
-      @for (k of [resetKey()]; track k) {
-        <app-markdown-editor
-          [initialValue]="initialValue()"
-          [enabledFeatures]="enabledFeatures()"
-          [bordered]="true"
-          [compactChat]="true"
-          [hideInlineFormatToggle]="true"
-          [placeholder]="placeholder()"
-          (changed)="draftChange.emit($event)"
-        ></app-markdown-editor>
-      }
+      <app-markdown-editor
+        [initialValue]="initialValue()"
+        [enabledFeatures]="enabledFeatures()"
+        [bordered]="true"
+        [compactChat]="true"
+        [hideInlineFormatToggle]="true"
+        [placeholder]="placeholder()"
+        (changed)="draftChange.emit($event)"
+      ></app-markdown-editor>
     </div>
 
     <div class="composer-more-wrap" #moreMenuWrap>

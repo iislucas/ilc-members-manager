@@ -281,9 +281,12 @@ lazyAll(
     'sendSchoolChatMessage',
     'editSchoolChatMessage',
     'deleteSchoolChatMessage',
+    'restoreSchoolChatMessage',
     'toggleSchoolChatReaction',
     'updateSchoolChatSubscription',
     'markSchoolChatRead',
+    'onSchoolChatMessageCreated',
+    'purgeExpiredDeletedSchoolChatMessages',
   ],
 );
 

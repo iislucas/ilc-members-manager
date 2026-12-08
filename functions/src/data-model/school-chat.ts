@@ -104,12 +104,20 @@ export interface SchoolChatChannel {
   lastUpdated?: unknown;
 }
 
+/** Number of days deleted message tombstones are retained for author undelete & admin audit before permanent purge. */
+export const DELETED_MESSAGE_RETENTION_DAYS = 30;
+export const DELETED_MESSAGE_RETENTION_MS = DELETED_MESSAGE_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+export const DELETED_VAULT_SUBCOLLECTION = 'deleted_vault';
+export const DELETED_VAULT_DOC_ID = 'snapshot';
+
 export interface SchoolChatThread {
   docId: string;
   schoolDocId: string;
   channelId: string;
   /** Topic title (provided by starter or auto-derived from the opening message). */
   title: string;
+  /** Optional client-generated UUID from the opening message for idempotent retries. */
+  openingClientMessageId?: string;
   starterMemberDocId: string;
   starterName: string;
   starterRole: SchoolChatAuthorRole;
@@ -135,7 +143,7 @@ export interface SchoolChatMessage {
   authorMemberDocId: string;
   authorName: string;
   authorRole: SchoolChatAuthorRole;
-  /** Markdown message text. Cleared when `deleted` is true. */
+  /** Markdown message text. Cleared on the public doc when `deleted` is true (original preserved in deleted_vault for 30 days). */
   bodyText: string;
   attachments: SchoolChatAttachment[];
   /** Optional reference/quote pointing back to an earlier message in this thread. */
@@ -145,12 +153,33 @@ export interface SchoolChatMessage {
   createdAt: string; // ISO string
   /** ISO timestamp of the latest retrospective edit by the author. */
   editedAt?: string;
-  /** Soft-delete flag (preserves timeline coherence). */
+  /** Soft-delete tombstone flag (hidden from other users; visible to author & admins for 30 days). */
   deleted?: boolean;
   deletedAt?: string;
+  deletedByMemberDocId?: string;
   deletedByName?: string;
   deletedByRole?: SchoolChatAuthorRole;
+  /** ISO timestamp (`deletedAt + 30 days`) after which the scheduled purge permanently deletes the message & its storage files. */
+  purgeAfterAt?: string;
   serverUpdatedAt?: unknown;
+}
+
+/**
+ * Private snapshot stored under `messages/{messageId}/deleted_vault/snapshot` during
+ * the 30-day soft-delete grace window. Readable only by the message author, school
+ * managers, and HQ admins so other members never receive deleted content over the wire.
+ */
+export interface SchoolChatDeletedSnapshot {
+  authorMemberDocId: string;
+  bodyText: string;
+  attachments: SchoolChatAttachment[];
+  replyTo?: SchoolChatReplyRef;
+  reactions: Record<string, SchoolChatReactionUser[]>;
+  deletedAt: string;
+  deletedByMemberDocId: string;
+  deletedByName: string;
+  deletedByRole: SchoolChatAuthorRole;
+  purgeAfterAt: string;
 }
 
 export interface SchoolChatMemberState {
@@ -470,6 +499,23 @@ export function toggleReactionInMap(
   return { reactions: next, added };
 }
 
+/** Computes the ISO timestamp 30 days after `deletedAtIso` when a deleted tombstone should be permanently purged. */
+export function computePurgeAfterIso(deletedAtIso: string): string {
+  const baseMs = Date.parse(deletedAtIso);
+  const effectiveMs = Number.isFinite(baseMs) ? baseMs : Date.now();
+  return new Date(effectiveMs + DELETED_MESSAGE_RETENTION_MS).toISOString();
+}
+
+/** Returns whole days remaining (rounded up, minimum 0) before a soft-deleted message is permanently purged. */
+export function daysUntilPurge(purgeAfterAt?: string, nowMs = Date.now()): number {
+  if (!purgeAfterAt) return DELETED_MESSAGE_RETENTION_DAYS;
+  const targetMs = Date.parse(purgeAfterAt);
+  if (!Number.isFinite(targetMs)) return DELETED_MESSAGE_RETENTION_DAYS;
+  const diffMs = targetMs - nowMs;
+  if (diffMs <= 0) return 0;
+  return Math.ceil(diffMs / (24 * 60 * 60 * 1000));
+}
+
 // ---------------------------------------------------------------------------
 // Firestore Mappers
 // ---------------------------------------------------------------------------
@@ -530,6 +576,7 @@ export function firestoreDocToSchoolChatThread(doc: GenericFsDoc): SchoolChatThr
     schoolDocId: data.schoolDocId || '',
     channelId: data.channelId || '',
     title: data.title || 'Untitled topic',
+    openingClientMessageId: data.openingClientMessageId,
     starterMemberDocId: data.starterMemberDocId || '',
     starterName: data.starterName || '',
     starterRole:
@@ -596,8 +643,10 @@ export function firestoreDocToSchoolChatMessage(doc: GenericFsDoc): SchoolChatMe
     editedAt: data.editedAt,
     deleted: data.deleted === true,
     deletedAt: data.deletedAt,
+    deletedByMemberDocId: data.deletedByMemberDocId,
     deletedByName: data.deletedByName,
     deletedByRole: data.deletedByRole,
+    purgeAfterAt: data.purgeAfterAt,
     serverUpdatedAt: data.serverUpdatedAt,
   };
 }
@@ -749,6 +798,20 @@ export interface DeleteSchoolChatMessageResponse {
   success: boolean;
   messageId: string;
   deletedAt: string;
+  purgeAfterAt: string;
+}
+
+export interface RestoreSchoolChatMessageRequest {
+  schoolDocId: string;
+  channelId: string;
+  threadId: string;
+  messageId: string;
+}
+
+export interface RestoreSchoolChatMessageResponse {
+  success: boolean;
+  messageId: string;
+  restoredAt: string;
 }
 
 export interface ToggleSchoolChatReactionRequest {
