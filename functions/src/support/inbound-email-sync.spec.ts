@@ -479,4 +479,116 @@ describe('ingestInboundEmailMessage', () => {
     expect(uploaded.length).toBe(1);
     expect(uploaded[0].contentType).toBe('application/pdf');
   });
+
+  it('skips admin-initiated emails without creating a support request, uploading attachments, or notifying admins', async () => {
+    mem.seed('acl/other.admin@iliqchuan.com', {
+      isAdmin: true,
+      memberDocIds: ['admin_other'],
+    });
+    mem.seed('members/admin_other', {
+      name: 'Other Admin',
+      emails: ['other.admin@iliqchuan.com'],
+    });
+
+    const res = await ingestInboundEmailMessage(
+      db,
+      mockWriter,
+      baseEmail({
+        gmailMessageId: 'gm_admin_new_1',
+        gmailThreadId: 'gt_admin_new_1',
+        messageIdHeader: '<admin-outreach-1@mail.gmail.com>',
+        fromRaw: 'Lucas Dixon <lucas.dixon@iliqchuan.com>',
+        subject: 'Refund for duplicate Offering Hands video purchase',
+        bodyText: 'Hi Mathias, I processed your refund.',
+        attachments: [
+          {
+            fileName: 'receipt.pdf',
+            contentType: 'application/pdf',
+            sizeBytes: 12,
+            data: Buffer.from('%PDF-1.4\n'),
+          },
+        ],
+      }),
+    );
+
+    expect(res).toEqual({ action: 'skipped', reason: 'admin_initiated_email' });
+    expect(mem.list('support_threads').length).toBe(0);
+    expect(uploaded.length).toBe(0);
+    expect(mem.list('members/admin_lucas/notifications').length).toBe(0);
+    expect(mem.list('members/admin_other/notifications').length).toBe(0);
+  });
+
+  it('skips admin-initiated emails sent from a linked sibling email on the admin member profile', async () => {
+    mem.seed('members/admin_lucas', {
+      name: 'Lucas Dixon',
+      emails: ['lucas.dixon@iliqchuan.com', 'lucas.alias@example.org'],
+    });
+
+    const res = await ingestInboundEmailMessage(
+      db,
+      mockWriter,
+      baseEmail({
+        gmailMessageId: 'gm_admin_alias_1',
+        gmailThreadId: 'gt_admin_alias_1',
+        messageIdHeader: '<admin-alias-1@example.org>',
+        fromRaw: 'Lucas Dixon <lucas.alias@example.org>',
+        subject: 'Internal admin check-in',
+        bodyText: 'Quick note to the team',
+      }),
+    );
+
+    expect(res).toEqual({ action: 'skipped', reason: 'admin_initiated_email' });
+    expect(mem.list('support_threads').length).toBe(0);
+    expect(mem.list('members/admin_lucas/notifications').length).toBe(0);
+  });
+
+  it('still appends an admin email reply to an existing member thread without notifying other admins', async () => {
+    mem.seed('acl/other.admin@iliqchuan.com', {
+      isAdmin: true,
+      memberDocIds: ['admin_other'],
+    });
+    mem.seed('support_threads/thr_member_1', {
+      requesterSpecifiedSubject: 'Need help with videos',
+      status: SupportThreadStatus.Open,
+      channel: SupportChannel.Email,
+      category: SupportCategory.Videos,
+      requesterEmail: 'alex@googlemail.com',
+      requesterName: 'Alexander S',
+      memberDocId: 'mem_alex',
+      emailThreadId: 'gt_member_1',
+      emailThreadIds: ['gt_member_1'],
+      emailReferences: ['<member-open-1@googlemail.com>'],
+      messageCount: 1,
+      internalNoteCount: 0,
+      hasAttachments: false,
+      unreadByAdmin: true,
+      unreadByMember: false,
+    });
+
+    const res = await ingestInboundEmailMessage(
+      db,
+      mockWriter,
+      baseEmail({
+        gmailMessageId: 'gm_admin_reply_1',
+        gmailThreadId: 'gt_member_1',
+        messageIdHeader: '<admin-reply-1@mail.gmail.com>',
+        inReplyToHeader: '<member-open-1@googlemail.com>',
+        fromRaw: 'Lucas Dixon <lucas.dixon@iliqchuan.com>',
+        subject: 'Re: Need help with videos',
+        bodyText: 'Unlocked your videos!',
+      }),
+    );
+
+    expect(res.action).toBe('appended');
+    expect(res.threadId).toBe('thr_member_1');
+    const updated = mem.getDoc('support_threads/thr_member_1');
+    expect(updated?.status).toBe(SupportThreadStatus.WaitingOnMember);
+    expect(updated?.unreadByAdmin).toBe(false);
+    expect(updated?.unreadByMember).toBe(true);
+
+    // Member gets notified, but NO admins are notified
+    expect(mem.list('members/mem_alex/notifications').length).toBe(1);
+    expect(mem.list('members/admin_lucas/notifications').length).toBe(0);
+    expect(mem.list('members/admin_other/notifications').length).toBe(0);
+  });
 });
