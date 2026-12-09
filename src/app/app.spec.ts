@@ -800,6 +800,11 @@ describe('App', () => {
       app.routingService.matchedPatternId.set(Views.SchoolChatChannel);
       fixture.detectChanges();
       expect(compiled.querySelector('.share-page-link')).toBeTruthy();
+
+      // Admin support thread uses outer page scrolling rather than chat-viewport-mode
+      app.routingService.matchedPatternId.set(Views.AdminSupportThread);
+      fixture.detectChanges();
+      expect(app.isChatViewportView()).toBe(false);
     });
   });
 

@@ -295,6 +295,7 @@ export class MarkdownEditor implements AfterViewInit, OnDestroy {
   initialized = output<string>();
   menuOpen = signal<boolean>(true);
   isEmpty = signal<boolean>(true);
+  isComposing = signal<boolean>(false);
   private userToggledMenu = false;
   isFullscreen = signal<boolean>(false);
   showDescriptions = signal<boolean>(false);
@@ -1029,23 +1030,32 @@ export class MarkdownEditor implements AfterViewInit, OnDestroy {
           if (this.isDestroyed) return;
           const cleaned = this.cleanSerializedMarkdown(markdown);
           this.lastInputMarkdown = cleaned;
-          this.isEmpty.set(!cleaned.trim());
+          try {
+            const view = ctx.get(editorViewCtx);
+            this.syncEmptyStateFromDoc(view.state.doc);
+          } catch {
+            this.isEmpty.set(!cleaned.trim());
+          }
           this.changed.emit(cleaned);
         });
       })
-      .use(bulletSchema)
-      .use(bulletInputRule)
       .use(this.preserveEmptyLineBlockPlugin())
       .use(this.enterKeymapPlugin())
       .use(this.listKeymapPlugin())
       .use(this.tightListPlugin())
       .use(filteredCommonmark)
+      // Register custom bullet_list AFTER filteredCommonmark so `paragraph` remains
+      // the first block node in ProseMirror's schema (preventing empty editors from
+      // initializing with a bullet list item).
+      .use(bulletSchema)
+      .use(bulletInputRule)
       .use(this.imageViewPlugin())
       .use(history)
       .use(listener)
       .use(indentPlugin)
       .use(this.chipDecorationPlugin())
       .use(this.breakMarksPlugin())
+      .use(this.emptyStatePlugin())
       .create();
     
     if (this.isDestroyed) {
@@ -1068,6 +1078,44 @@ export class MarkdownEditor implements AfterViewInit, OnDestroy {
     }
   }
 
+  private syncEmptyStateFromDoc(doc: ProseNode): void {
+    const isSingleEmptyParagraph =
+      doc.childCount === 1 &&
+      doc.firstChild?.type.name === 'paragraph' &&
+      doc.firstChild.childCount === 0 &&
+      doc.textContent.length === 0;
+    this.isEmpty.set(isSingleEmptyParagraph);
+  }
+
+  private emptyStatePlugin() {
+    return $prose(() => new Plugin({
+      key: new PluginKey('markdown-editor-empty-state'),
+      props: {
+        handleDOMEvents: {
+          compositionstart: () => {
+            this.isComposing.set(true);
+            return false;
+          },
+          compositionend: (view) => {
+            this.isComposing.set(false);
+            this.syncEmptyStateFromDoc(view.state.doc);
+            return false;
+          },
+        },
+      },
+      view: (editorView) => {
+        this.syncEmptyStateFromDoc(editorView.state.doc);
+        return {
+          update: (view) => {
+            if (!this.isDestroyed) {
+              this.syncEmptyStateFromDoc(view.state.doc);
+            }
+          },
+        };
+      },
+    }));
+  }
+
   private setMarkdown(markdown: string) {
     if (this.isDestroyed || !this.editor) return;
     this.lastInputMarkdown = markdown;
@@ -1077,7 +1125,13 @@ export class MarkdownEditor implements AfterViewInit, OnDestroy {
       this.editor?.action((ctx) => {
         if (this.isDestroyed) return;
         const view = ctx.get(editorViewCtx);
-        if (!normalized.trim() && !view.state.doc.textContent.trim() && view.state.doc.childCount <= 1) {
+        if (
+          !normalized.trim() &&
+          !view.state.doc.textContent.trim() &&
+          view.state.doc.childCount <= 1 &&
+          view.state.doc.firstChild?.type.name === 'paragraph'
+        ) {
+          this.syncEmptyStateFromDoc(view.state.doc);
           return;
         }
         const parser = ctx.get(parserCtx);
