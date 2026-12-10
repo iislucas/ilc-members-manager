@@ -611,7 +611,7 @@
                 <input
                   type="checkbox"
                   [id]="'push-' + kind"
-                  [checked]="localSettings().pushEnabled[kind] !== false"
+                  [checked]="isPushKindEnabled(kind)"
                   (change)="
                     togglePushNotification(kind, $any($event.target).checked)
                   "

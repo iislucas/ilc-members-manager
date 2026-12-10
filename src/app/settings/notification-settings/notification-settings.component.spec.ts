@@ -80,12 +80,24 @@ describe('NotificationSettingsComponent', () => {
     );
   });
 
-  it('should toggle all push settings and trigger request permission if default', () => {
+  it('should toggle all push settings, persist to Firestore, and trigger request permission if default', async () => {
+    const dataManager = TestBed.inject(DataManagerService);
     mockNotificationService.permissionStatus.set('default');
-    component.setAllPush(true);
+    await component.setAllPush(true);
 
     expect(mockNotificationService.updateLocalSettings).toHaveBeenCalled();
     expect(mockNotificationService.requestPermission).toHaveBeenCalled();
+    expect(dataManager.updateMember).toHaveBeenCalledWith(
+      'member-123',
+      expect.objectContaining({
+        notificationSettings: expect.objectContaining({
+          pushEnabled: expect.objectContaining({
+            [NotificationKind.BlogPost]: true,
+          }),
+        }),
+      }),
+      expect.any(Object),
+    );
   });
 
   it('should toggle all homepage settings on setAllHome', () => {
@@ -93,12 +105,40 @@ describe('NotificationSettingsComponent', () => {
     expect(mockNotificationService.updateLocalSettings).toHaveBeenCalled();
   });
 
-  it('should toggle per-kind push settings correctly', () => {
-    component.togglePushNotification(NotificationKind.BlogPost, false);
+  it('should toggle per-kind push settings and persist to Firestore', async () => {
+    const dataManager = TestBed.inject(DataManagerService);
+    await component.togglePushNotification(NotificationKind.BlogPost, false);
 
     expect(mockNotificationService.updateLocalSettings).toHaveBeenCalledWith({
       pushEnabled: { [NotificationKind.BlogPost]: false },
     });
+    expect(dataManager.updateMember).toHaveBeenCalledWith(
+      'member-123',
+      expect.objectContaining({
+        notificationSettings: expect.objectContaining({
+          pushEnabled: expect.objectContaining({
+            [NotificationKind.BlogPost]: false,
+          }),
+        }),
+      }),
+      expect.any(Object),
+    );
+  });
+
+  it('should read per-kind push state from member.notificationSettings when present', () => {
+    mockFirebaseService.user.set({
+      email: 'test@example.com',
+      member: {
+        docId: 'member-123',
+        name: 'Test Student',
+        notificationSettings: {
+          pushEnabled: { [NotificationKind.SupportThreadNew]: false },
+          homeEnabled: {},
+        },
+      },
+    });
+    expect(component.isPushKindEnabled(NotificationKind.SupportThreadNew)).toBe(false);
+    expect(component.isPushKindEnabled(NotificationKind.BlogPost)).toBe(true);
   });
 
   it('should toggle per-kind homepage settings correctly', () => {

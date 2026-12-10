@@ -871,8 +871,10 @@ describe('on-member-update triggers logic', () => {
         { to: ['rene@example.com'], key: 'studentSelectedInstructor' },
         { to: ['manager@example.com'], key: 'studentSelectedSchool' },
       ]);
-      // In-app notifications created for both selections
+      // In-app notifications created once per unique recipient (Rene is NOT double-notified)
+      expect(notificationsWritten.filter((n) => n.recipientDocId === 'inst_rene')).toHaveLength(1);
       expect(notificationsWritten.some((n) => n.recipientDocId === 'inst_rene' && n.data['kind'] === NotificationKind.StudentSelectedInstructor)).toBe(true);
+      expect(notificationsWritten.filter((n) => n.recipientDocId === 'inst_mgr')).toHaveLength(1);
       expect(notificationsWritten.some((n) => n.recipientDocId === 'inst_mgr' && n.data['kind'] === NotificationKind.StudentSelectedSchool)).toBe(true);
     });
 

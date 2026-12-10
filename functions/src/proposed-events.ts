@@ -720,92 +720,108 @@ export const onEventUpdated = onDocumentUpdated('/events/{docId}', async (event)
     }
   }
 
-  // Check if online joining details were newly added
+  // Check if online joining details and/or in-person attendance instructions were newly added.
+  // Process in a single pass per attendee so hybrid (InPersonAndOnline) attendees receive
+  // one combined notification instead of two colliding writes to `${eventId}_event_reg`.
   const joiningDetailsAdded = (!before.purchaseDetailsMarkdown && after.purchaseDetailsMarkdown) ||
     (!before.onlineJoiningLink && after.onlineJoiningLink);
-  if (joiningDetailsAdded) {
-    logger.info('Online joining details added for event; notifying online attendees', {
+  const inPersonDetailsAdded = !before.inPersonDetailsMarkdown && Boolean(after.inPersonDetailsMarkdown);
+
+  if (joiningDetailsAdded || inPersonDetailsAdded) {
+    logger.info('Attendance details added for event; notifying registered attendees', {
       eventId: event.params.docId,
+      joiningDetailsAdded: Boolean(joiningDetailsAdded),
+      inPersonDetailsAdded,
       link: after.onlineJoiningLink,
       hasMarkdown: Boolean(after.purchaseDetailsMarkdown),
     });
 
     try {
-      const onlineRegSnap = await db
+      const regSnap = await db
         .collection(FirestoreCollection.Events)
         .doc(event.params.docId)
         .collection(FirestoreSubcollection.Registrations)
-        .where('attendance', 'in', [AttendanceType.Online, AttendanceType.InPersonAndOnline])
         .get();
 
-      for (const regDoc of onlineRegSnap.docs) {
+      const notifiedMemberDocIds = new Set<string>();
+      for (const regDoc of regSnap.docs) {
         const reg = regDoc.data() as EventRegistration;
         const memberDocId = reg.memberDocId;
-        if (!memberDocId) continue;
+        if (!memberDocId || notifiedMemberDocIds.has(memberDocId)) continue;
+
+        const isOnlineAttendee =
+          reg.attendance === AttendanceType.Online ||
+          reg.attendance === AttendanceType.InPersonAndOnline;
+        const isInPersonAttendee =
+          reg.attendance === AttendanceType.InPerson ||
+          reg.attendance === AttendanceType.InPersonAndOnline;
+
+        const includeOnline = Boolean(joiningDetailsAdded) && isOnlineAttendee;
+        const includeInPerson = inPersonDetailsAdded && isInPersonAttendee;
+        if (!includeOnline && !includeInPerson) continue;
+
+        notifiedMemberDocIds.add(memberDocId);
         const eventTitle = after.title || 'Event';
-        let message = `Online attendance details for **[${eventTitle}](/events/${event.params.docId})** are now available.`;
-        if (after.purchaseDetailsMarkdown) {
-          message += `\n\n### Joining Details\n${after.purchaseDetailsMarkdown}\n\nYou can also find these details at any time on the [event page](/events/${event.params.docId}).`;
-        } else if (after.onlineJoiningLink) {
-          message += ` [Join Zoom Meeting](${after.onlineJoiningLink}).`;
+        const sections: string[] = [];
+
+        if (includeOnline && includeInPerson) {
+          sections.push(
+            `Attendance details for **[${eventTitle}](/events/${event.params.docId})** are now available.`,
+          );
+        } else if (includeOnline) {
+          sections.push(
+            `Online attendance details for **[${eventTitle}](/events/${event.params.docId})** are now available.`,
+          );
+        } else {
+          sections.push(
+            `In-person attendance instructions for **[${eventTitle}](/events/${event.params.docId})** are now available.`,
+          );
         }
+
+        if (includeOnline) {
+          if (after.purchaseDetailsMarkdown) {
+            sections.push(`### Joining Details\n${after.purchaseDetailsMarkdown}`);
+          } else if (after.onlineJoiningLink) {
+            sections.push(`[Join Zoom Meeting](${after.onlineJoiningLink}).`);
+          }
+        }
+
+        if (includeInPerson && after.inPersonDetailsMarkdown) {
+          sections.push(`### In-Person Instructions\n${after.inPersonDetailsMarkdown}`);
+        }
+
+        if (
+          (includeOnline && after.purchaseDetailsMarkdown) ||
+          (includeInPerson && after.inPersonDetailsMarkdown)
+        ) {
+          sections.push(
+            `You can also find these details at any time on the [event page](/events/${event.params.docId}).`,
+          );
+        }
+
         await createMemberNotification(db, memberDocId, {
           kind: NotificationKind.EventRegistrationConfirmed,
-          markdown: message,
+          markdown: sections.join('\n\n'),
           createdAt: new Date().toISOString(),
           dismissed: false,
           data: {
             eventId: event.params.docId,
-            onlineJoiningLink: after.onlineJoiningLink || '',
-            purchaseDetailsMarkdown: after.purchaseDetailsMarkdown || '',
+            ...(includeOnline
+              ? {
+                  onlineJoiningLink: after.onlineJoiningLink || '',
+                  purchaseDetailsMarkdown: after.purchaseDetailsMarkdown || '',
+                }
+              : {}),
+            ...(includeInPerson
+              ? {
+                  inPersonDetailsMarkdown: after.inPersonDetailsMarkdown || '',
+                }
+              : {}),
           },
         });
       }
     } catch (err) {
-      logger.error('Failed to notify online attendees of joining details', {
-        err,
-        eventId: event.params.docId,
-      });
-    }
-  }
-
-  // Check if in-person attendance instructions were newly added
-  const inPersonDetailsAdded = !before.inPersonDetailsMarkdown && Boolean(after.inPersonDetailsMarkdown);
-  if (inPersonDetailsAdded) {
-    logger.info('In-person details added for event; notifying in-person attendees', {
-      eventId: event.params.docId,
-    });
-
-    try {
-      const inPersonRegSnap = await db
-        .collection(FirestoreCollection.Events)
-        .doc(event.params.docId)
-        .collection(FirestoreSubcollection.Registrations)
-        .where('attendance', 'in', [AttendanceType.InPerson, AttendanceType.InPersonAndOnline])
-        .get();
-
-      for (const regDoc of inPersonRegSnap.docs) {
-        const reg = regDoc.data() as EventRegistration;
-        const memberDocId = reg.memberDocId;
-        if (!memberDocId) continue;
-        const eventTitle = after.title || 'Event';
-        let message = `In-person attendance instructions for **[${eventTitle}](/events/${event.params.docId})** are now available.`;
-        if (after.inPersonDetailsMarkdown) {
-          message += `\n\n### In-Person Instructions\n${after.inPersonDetailsMarkdown}\n\nYou can also find these details at any time on the [event page](/events/${event.params.docId}).`;
-        }
-        await createMemberNotification(db, memberDocId, {
-          kind: NotificationKind.EventRegistrationConfirmed,
-          markdown: message,
-          createdAt: new Date().toISOString(),
-          dismissed: false,
-          data: {
-            eventId: event.params.docId,
-            inPersonDetailsMarkdown: after.inPersonDetailsMarkdown || '',
-          },
-        });
-      }
-    } catch (err) {
-      logger.error('Failed to notify in-person attendees of attendance details', {
+      logger.error('Failed to notify attendees of updated event attendance details', {
         err,
         eventId: event.params.docId,
       });
