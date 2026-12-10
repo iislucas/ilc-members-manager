@@ -78,6 +78,18 @@
   flex-wrap: wrap;
 }
 
+.spam-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.1rem 0.45rem;
+  border-radius: 4px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: v.$theme-error-text-color;
+  background-color: v.$theme-error-bg-color;
+  border: 1px solid v.$theme-error-border-color;
+}
+
 .from-context-row {
   display: flex;
   align-items: center;

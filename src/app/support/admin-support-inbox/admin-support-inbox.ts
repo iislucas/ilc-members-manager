@@ -29,9 +29,10 @@ import {
   SupportThreadStatus,
   getAdminDisplaySubject,
   getAdminReferenceSubject,
+  supportDaysUntilPurge,
 } from '../../../../functions/src/data-model/support';
 
-export type SupportInboxTab = 'unassigned' | 'mine' | 'all' | 'archived';
+export type SupportInboxTab = 'unassigned' | 'mine' | 'all' | 'completed' | 'deleted';
 
 @Component({
   selector: 'app-admin-support-inbox',
@@ -59,6 +60,7 @@ export class AdminSupportInboxComponent implements OnInit {
   readonly rolloutStageLabels = FEATURE_ROLLOUT_STAGE_LABELS;
   readonly adminDisplaySubject = getAdminDisplaySubject;
   readonly adminReferenceSubject = getAdminReferenceSubject;
+  readonly daysUntilPurge = supportDaysUntilPurge;
 
   readonly featureSettingsHref = computed(() =>
     this.routingService.hrefForView(Views.Settings, { tab: 'features' }),
@@ -104,11 +106,15 @@ export class AdminSupportInboxComponent implements OnInit {
       ).length,
   );
 
-  readonly archivedCount = computed(
+  readonly completedCount = computed(
+    () => this.threads().filter((t) => t.status === SupportThreadStatus.Completed).length,
+  );
+
+  readonly deletedCount = computed(
     () =>
       this.threads().filter(
         (t) =>
-          t.status === SupportThreadStatus.Completed ||
+          t.status === SupportThreadStatus.Deleted ||
           t.status === SupportThreadStatus.Archived,
       ).length,
   );
@@ -139,9 +145,10 @@ export class AdminSupportInboxComponent implements OnInit {
       ) {
         return false;
       }
+      if (tab === 'completed' && t.status !== SupportThreadStatus.Completed) return false;
       if (
-        tab === 'archived' &&
-        t.status !== SupportThreadStatus.Completed &&
+        tab === 'deleted' &&
+        t.status !== SupportThreadStatus.Deleted &&
         t.status !== SupportThreadStatus.Archived
       ) {
         return false;
@@ -158,6 +165,7 @@ export class AdminSupportInboxComponent implements OnInit {
           t.memberId || '',
           t.assigneeName || '',
           t.lastMessagePreview,
+          t.isSpam ? 'spam' : '',
         ]
           .join(' ')
           .toLowerCase();
@@ -169,11 +177,17 @@ export class AdminSupportInboxComponent implements OnInit {
 
   ngOnInit(): void {
     const urlTab = this.routingService.signals[Views.AdminSupportInbox]?.urlParams?.tab?.();
-    if (urlTab === 'unassigned' || urlTab === 'mine' || urlTab === 'all' || urlTab === 'archived') {
+    if (
+      urlTab === 'unassigned' ||
+      urlTab === 'mine' ||
+      urlTab === 'all' ||
+      urlTab === 'completed' ||
+      urlTab === 'deleted'
+    ) {
       this.activeTab.set(urlTab);
-    } else if (urlTab === 'completed') {
-      // Completed conversations now live in the Archived tab
-      this.activeTab.set('archived');
+    } else if (urlTab === 'archived') {
+      // Legacy ?tab=archived links map cleanly to Completed
+      this.activeTab.set('completed');
     }
 
     const unsub = this.supportService.watchAdminThreads(
@@ -273,11 +287,13 @@ export class AdminSupportInboxComponent implements OnInit {
     this.busyActionLabel.set(
       action === 'complete'
         ? 'Marking complete...'
-        : action === 'archive'
-          ? 'Archiving conversation...'
-          : action === 'reopen'
-            ? 'Reopening conversation...'
-            : 'Releasing to queue...',
+        : action === 'mark_spam'
+          ? 'Marking as spam...'
+          : action === 'delete' || action === 'archive'
+            ? 'Moving to Deleted...'
+            : action === 'reopen'
+              ? 'Reopening conversation...'
+              : 'Releasing to queue...',
     );
     this.errorMessage.set('');
     this.statusMessage.set('');
@@ -285,9 +301,13 @@ export class AdminSupportInboxComponent implements OnInit {
       await this.supportService.updateStatus({ threadId: thread.docId, action });
       const title = this.adminDisplaySubject(thread);
       if (action === 'complete') {
-        this.statusMessage.set(`Marked "${title}" complete and moved to Archived.`);
-      } else if (action === 'archive') {
-        this.statusMessage.set(`Archived "${title}".`);
+        this.statusMessage.set(`Marked "${title}" complete.`);
+      } else if (action === 'mark_spam') {
+        this.statusMessage.set(
+          `Marked "${title}" as spam and moved to Deleted (auto-deletes in 30 days).`,
+        );
+      } else if (action === 'delete' || action === 'archive') {
+        this.statusMessage.set(`Moved "${title}" to Deleted (auto-deletes in 30 days).`);
       } else if (action === 'reopen') {
         this.statusMessage.set(`Reopened "${title}".`);
       } else {
@@ -302,6 +322,10 @@ export class AdminSupportInboxComponent implements OnInit {
     }
   }
 
+  isDeletedStatus(status: SupportThreadStatus): boolean {
+    return status === SupportThreadStatus.Deleted || status === SupportThreadStatus.Archived;
+  }
+
   statusLabel(thread: SupportThread): string {
     switch (thread.status) {
       case SupportThreadStatus.Open:
@@ -314,8 +338,9 @@ export class AdminSupportInboxComponent implements OnInit {
           : 'Waiting on reply';
       case SupportThreadStatus.Completed:
         return 'Completed';
+      case SupportThreadStatus.Deleted:
       case SupportThreadStatus.Archived:
-        return 'Archived';
+        return 'Deleted';
       default:
         return thread.status;
     }

@@ -585,6 +585,10 @@ export async function ingestInboundEmailMessage(
   }
 
   // Appending to an existing thread
+  if (!senderIsAdmin && existingThread.isSpam) {
+    return { action: 'skipped', reason: 'spam_thread_reply', threadId: existingThread.docId };
+  }
+
   const wasCompleted = existingThread.status === SupportThreadStatus.Completed;
   const assigneeIds = await resolveAssigneeMemberDocIds(db, existingThread);
   const ownerStillAdmin =

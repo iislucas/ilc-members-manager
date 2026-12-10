@@ -623,4 +623,42 @@ describe('ingestInboundEmailMessage', () => {
       subject: 'Question about videos',
     });
   });
+
+  it('skips inbound replies to threads marked as spam without reopening or notifying admins', async () => {
+    mem.seed('support_threads/thr_spam_1', {
+      requesterSpecifiedSubject: 'Spam thread',
+      status: SupportThreadStatus.Deleted,
+      isSpam: true,
+      channel: SupportChannel.Email,
+      category: SupportCategory.Other,
+      requesterEmail: 'spammer@example.com',
+      requesterName: 'Spammer',
+      emailThreadId: 'gt_spam_1',
+      emailThreadIds: ['gt_spam_1'],
+      emailReferences: ['<spam-root@example.com>'],
+      messageCount: 1,
+      internalNoteCount: 1,
+      hasAttachments: false,
+      unreadByAdmin: false,
+      unreadByMember: false,
+    });
+
+    const res = await ingestInboundEmailMessage(
+      db,
+      mockWriter,
+      baseEmail({
+        gmailMessageId: 'gm_spam_reply',
+        gmailThreadId: 'gt_spam_1',
+        messageIdHeader: '<spam-reply@example.com>',
+        inReplyToHeader: '<spam-root@example.com>',
+        fromRaw: 'Spammer <spammer@example.com>',
+        subject: 'Re: Spam thread',
+        bodyText: 'Another spam follow-up',
+      }),
+    );
+
+    expect(res).toEqual({ action: 'skipped', reason: 'spam_thread_reply', threadId: 'thr_spam_1' });
+    expect(mem.getDoc('support_threads/thr_spam_1')?.status).toBe(SupportThreadStatus.Deleted);
+    expect(mem.list('members/admin_lucas/notifications').length).toBe(0);
+  });
 });

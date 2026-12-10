@@ -38,12 +38,23 @@
       type="button"
       role="tab"
       class="pill-tab"
-      data-label="Archived"
-      [class.active]="activeTab() === 'archived'"
-      [attr.aria-selected]="activeTab() === 'archived'"
-      (click)="selectTab('archived')"
+      data-label="Completed"
+      [class.active]="activeTab() === 'completed'"
+      [attr.aria-selected]="activeTab() === 'completed'"
+      (click)="selectTab('completed')"
     >
-      Archived ({{ archivedCount() }})
+      Completed ({{ completedCount() }})
+    </button>
+    <button
+      type="button"
+      role="tab"
+      class="pill-tab"
+      data-label="Deleted"
+      [class.active]="activeTab() === 'deleted'"
+      [attr.aria-selected]="activeTab() === 'deleted'"
+      (click)="selectTab('deleted')"
+    >
+      Deleted ({{ deletedCount() }})
     </button>
   </div>
 
@@ -82,6 +93,12 @@
     </select>
   </div>
 
+  @if (activeTab() === 'deleted') {
+    <p class="deleted-retention-note">
+      Deleted and spam conversations stay here for 30 days before being permanently deleted.
+    </p>
+  }
+
   @if (errorMessage()) {
     <div class="error-container" role="alert">
       <span class="error-message">{{ errorMessage() }}</span>
@@ -116,6 +133,10 @@
               <h3>No conversations assigned to you</h3>
               <p>Click "I'll handle this" on an unassigned conversation or ask a teammate to hand one off to you.</p>
             }
+            @case ('deleted') {
+              <h3>No deleted conversations</h3>
+              <p>Deleted and spam conversations are kept here for 30 days before permanent removal.</p>
+            }
             @default {
               <h3>No conversations match your filters</h3>
               <p>Try switching tabs or clearing your search query.</p>
@@ -129,6 +150,7 @@
       @for (thread of filteredThreads(); track thread.docId) {
         @let isBusy = busyThreadId() === thread.docId;
         @let isMenuOpen = openMenuThreadId() === thread.docId;
+        @let isDeleted = isDeletedStatus(thread.status);
         <div
           class="inbox-thread-row"
           [class.unread]="thread.unreadByAdmin"
@@ -145,6 +167,9 @@
                     <span class="identifier-chip">
                       {{ thread.channel === SupportChannel.Email ? 'Email' : 'In-App' }}
                     </span>
+                    @if (thread.isSpam) {
+                      <span class="spam-chip">Spam</span>
+                    }
                     <span>{{ adminDisplaySubject(thread) }}</span>
                   </span>
                   @if (adminReferenceSubject(thread); as userSubject) {
@@ -202,7 +227,7 @@
                     thread.assigneeEmail &&
                     thread.assigneeEmail !== currentAdminEmail() &&
                     thread.status !== SupportThreadStatus.Completed &&
-                    thread.status !== SupportThreadStatus.Archived
+                    !isDeleted
                   ) {
                     <button
                       type="button"
@@ -215,10 +240,7 @@
                     </button>
                   }
 
-                  @if (
-                    thread.status !== SupportThreadStatus.Completed &&
-                    thread.status !== SupportThreadStatus.Archived
-                  ) {
+                  @if (thread.status !== SupportThreadStatus.Completed && !isDeleted) {
                     <button
                       type="button"
                       class="menu-item"
@@ -244,7 +266,7 @@
                     thread.assigneeEmail &&
                     thread.status !== SupportThreadStatus.Open &&
                     thread.status !== SupportThreadStatus.Completed &&
-                    thread.status !== SupportThreadStatus.Archived
+                    !isDeleted
                   ) {
                     <button
                       type="button"
@@ -257,15 +279,27 @@
                     </button>
                   }
 
-                  @if (thread.status !== SupportThreadStatus.Archived) {
+                  @if (!(isDeleted && thread.isSpam)) {
                     <button
                       type="button"
                       class="menu-item danger-item"
                       role="menuitem"
-                      (click)="runThreadStatusAction($event, thread, 'archive')"
+                      (click)="runThreadStatusAction($event, thread, 'mark_spam')"
+                    >
+                      <app-icon name="warning" width="16px" height="16px"></app-icon>
+                      <span>Mark as Spam</span>
+                    </button>
+                  }
+
+                  @if (!isDeleted) {
+                    <button
+                      type="button"
+                      class="menu-item danger-item"
+                      role="menuitem"
+                      (click)="runThreadStatusAction($event, thread, 'delete')"
                     >
                       <app-icon name="delete" width="16px" height="16px"></app-icon>
-                      <span>Archive / Spam</span>
+                      <span>Delete</span>
                     </button>
                   }
                 </div>
@@ -285,6 +319,12 @@
               <span class="thread-meta">
                 {{ thread.messageCount }} {{ thread.messageCount === 1 ? 'message' : 'messages' }}
               </span>
+              @if (thread.status === SupportThreadStatus.Deleted && thread.purgeAfterAt) {
+                @let daysLeft = daysUntilPurge(thread.purgeAfterAt);
+                <span class="thread-meta">
+                  · {{ daysLeft === 0 ? 'Deletes soon' : 'Deletes in ' + daysLeft + (daysLeft === 1 ? ' day' : ' days') }}
+                </span>
+              }
             </a>
 
             @if (thread.status === SupportThreadStatus.Open) {

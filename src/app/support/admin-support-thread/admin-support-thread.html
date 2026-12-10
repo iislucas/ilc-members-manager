@@ -97,15 +97,25 @@
             @case (SupportThreadStatus.Assigned) { Accepted }
             @case (SupportThreadStatus.WaitingOnMember) { Waiting on Member }
             @case (SupportThreadStatus.Completed) { Completed }
-            @case (SupportThreadStatus.Archived) { Archived }
+            @case (SupportThreadStatus.Deleted) { Deleted }
+            @case (SupportThreadStatus.Archived) { Deleted }
           }
         </span>
+        @if (t.isSpam) {
+          <span class="spam-chip">Spam</span>
+        }
         @if (t.assigneeName) {
           <span class="tag-chip">Assigned to: {{ t.assigneeName }}</span>
         }
         <span class="identifier-chip">
           {{ t.channel === SupportChannel.Email ? 'Via Email' : 'Via Portal Chat' }}
         </span>
+        @if (t.status === SupportThreadStatus.Deleted && t.purgeAfterAt) {
+          @let daysLeft = daysUntilPurge(t.purgeAfterAt);
+          <span class="thread-meta">
+            {{ daysLeft === 0 ? 'Deletes soon' : 'Permanently deletes in ' + daysLeft + (daysLeft === 1 ? ' day' : ' days') }}
+          </span>
+        }
       </div>
 
       <div class="from-context-row">
@@ -406,7 +416,8 @@
               </button>
             }
 
-            @if (t.status !== SupportThreadStatus.Open && t.assigneeEmail && t.assigneeEmail !== currentAdminEmail() && t.status !== SupportThreadStatus.Completed && t.status !== SupportThreadStatus.Archived) {
+            @let isDeleted = isDeletedStatus(t.status);
+            @if (t.status !== SupportThreadStatus.Open && t.assigneeEmail && t.assigneeEmail !== currentAdminEmail() && t.status !== SupportThreadStatus.Completed && !isDeleted) {
               <button
                 type="button"
                 [disabled]="isBusy()"
@@ -416,7 +427,7 @@
               </button>
             }
 
-            @if (t.status !== SupportThreadStatus.Archived) {
+            @if (!isDeleted) {
               <button
                 type="button"
                 [disabled]="isBusy() || otherAdmins().length === 0"
@@ -427,7 +438,7 @@
               </button>
             }
 
-            @if (t.status !== SupportThreadStatus.Completed && t.status !== SupportThreadStatus.Archived) {
+            @if (t.status !== SupportThreadStatus.Completed && !isDeleted) {
               <button
                 type="button"
                 [disabled]="isBusy()"
@@ -447,7 +458,7 @@
               </button>
             }
 
-            @if (t.assigneeEmail && t.status !== SupportThreadStatus.Open && t.status !== SupportThreadStatus.Completed) {
+            @if (t.assigneeEmail && t.status !== SupportThreadStatus.Open && t.status !== SupportThreadStatus.Completed && !isDeleted) {
               <button
                 type="button"
                 class="subtle-button"
@@ -458,14 +469,27 @@
               </button>
             }
 
-            @if (t.status !== SupportThreadStatus.Archived) {
+            @if (!(isDeleted && t.isSpam)) {
               <button
                 type="button"
                 class="delete-button"
                 [disabled]="isBusy()"
-                (click)="runStatusAction('archive')"
+                (click)="runStatusAction('mark_spam')"
               >
-                Archive / Spam
+                <app-icon name="warning" width="16px" height="16px"></app-icon>
+                <span>Mark as Spam</span>
+              </button>
+            }
+
+            @if (!isDeleted) {
+              <button
+                type="button"
+                class="delete-button"
+                [disabled]="isBusy()"
+                (click)="runStatusAction('delete')"
+              >
+                <app-icon name="delete" width="16px" height="16px"></app-icon>
+                <span>Delete</span>
               </button>
             }
           </div>

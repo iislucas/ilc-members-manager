@@ -13,6 +13,7 @@
  */
 
 import { onCall, HttpsError, CallableRequest } from 'firebase-functions/v2/https';
+import { onSchedule } from 'firebase-functions/v2/scheduler';
 import * as admin from 'firebase-admin';
 import * as logger from 'firebase-functions/logger';
 import { allowedOrigins, assertAdmin, getUserMemberDocIds, verifiedAuthEmail } from '../common';
@@ -78,6 +79,7 @@ import {
   UpdateSupportThreadSubjectRequest,
   UpdateSupportThreadSubjectResponse,
   buildSupportReplyMessageId,
+  computeSupportPurgeAfterIso,
   formatSupportThreadRef,
   getAdminDisplaySubject,
   getMemberDisplaySubject,
@@ -1318,6 +1320,11 @@ export async function updateSupportThreadStatusCore(
       update['completedAt'] = nowIso;
       update['completedByEmail'] = adminEmail;
       update['completedByName'] = adminName;
+      update['deletedAt'] = admin.firestore.FieldValue.delete();
+      update['deletedByEmail'] = admin.firestore.FieldValue.delete();
+      update['deletedByName'] = admin.firestore.FieldValue.delete();
+      update['purgeAfterAt'] = admin.firestore.FieldValue.delete();
+      update['isSpam'] = admin.firestore.FieldValue.delete();
       update['unreadByAdmin'] = false;
       logText = `${adminName} marked this conversation as complete.${extraNote ? ` Note: ${extraNote}` : ''}`;
       break;
@@ -1329,6 +1336,11 @@ export async function updateSupportThreadStatusCore(
       update['completedAt'] = admin.firestore.FieldValue.delete();
       update['completedByEmail'] = admin.firestore.FieldValue.delete();
       update['completedByName'] = admin.firestore.FieldValue.delete();
+      update['deletedAt'] = admin.firestore.FieldValue.delete();
+      update['deletedByEmail'] = admin.firestore.FieldValue.delete();
+      update['deletedByName'] = admin.firestore.FieldValue.delete();
+      update['purgeAfterAt'] = admin.firestore.FieldValue.delete();
+      update['isSpam'] = admin.firestore.FieldValue.delete();
       logText = `${adminName} reopened this conversation.${extraNote ? ` Note: ${extraNote}` : ''}`;
       break;
     case 'release':
@@ -1341,12 +1353,33 @@ export async function updateSupportThreadStatusCore(
       update['unreadByAdmin'] = true;
       logText = `${adminName} released this conversation back to the unassigned queue.${extraNote ? ` Note: ${extraNote}` : ''}`;
       break;
-    case 'archive':
-      nextStatus = SupportThreadStatus.Archived;
+    case 'delete':
+    case 'archive': {
+      nextStatus = SupportThreadStatus.Deleted;
+      const deletedAt = thread.deletedAt || nowIso;
       update['status'] = nextStatus;
+      update['deletedAt'] = deletedAt;
+      update['deletedByEmail'] = adminEmail;
+      update['deletedByName'] = adminName;
+      update['purgeAfterAt'] = thread.purgeAfterAt || computeSupportPurgeAfterIso(deletedAt);
+      update['isSpam'] = admin.firestore.FieldValue.delete();
       update['unreadByAdmin'] = false;
-      logText = `${adminName} archived this conversation.${extraNote ? ` Note: ${extraNote}` : ''}`;
+      logText = `${adminName} moved this conversation to Deleted (permanently purged after 30 days).${extraNote ? ` Note: ${extraNote}` : ''}`;
       break;
+    }
+    case 'mark_spam': {
+      nextStatus = SupportThreadStatus.Deleted;
+      const deletedAt = thread.deletedAt || nowIso;
+      update['status'] = nextStatus;
+      update['deletedAt'] = deletedAt;
+      update['deletedByEmail'] = adminEmail;
+      update['deletedByName'] = adminName;
+      update['purgeAfterAt'] = thread.purgeAfterAt || computeSupportPurgeAfterIso(deletedAt);
+      update['isSpam'] = true;
+      update['unreadByAdmin'] = false;
+      logText = `${adminName} marked this conversation as spam and moved it to Deleted (permanently purged after 30 days).${extraNote ? ` Note: ${extraNote}` : ''}`;
+      break;
+    }
     default:
       throw new HttpsError('invalid-argument', `Unsupported status action: ${req.action}`);
   }
@@ -1368,7 +1401,12 @@ export async function updateSupportThreadStatusCore(
   await batch.commit();
 
   const adminSubject = getAdminDisplaySubject(thread);
-  if (req.action === 'complete' || req.action === 'archive') {
+  if (
+    req.action === 'complete' ||
+    req.action === 'archive' ||
+    req.action === 'delete' ||
+    req.action === 'mark_spam'
+  ) {
     await dismissAdminNotificationsForOtherAdmins(db, threadId, []);
   } else if (req.action === 'release') {
     const admins = await getActiveAdmins(db);
@@ -2264,4 +2302,97 @@ export const deleteSupportAttachment = onCall<
     adminCaller,
     request.data || ({} as DeleteSupportAttachmentRequest),
   );
+});
+
+/**
+ * Permanently purges soft-deleted / spam support threads whose 30-day retention
+ * window (`purgeAfterAt <= nowIso`) has elapsed, along with their messages,
+ * internal notes, and stored attachment files.
+ */
+export async function purgeExpiredDeletedSupportThreadsCore(
+  db: admin.firestore.Firestore,
+  nowIso = new Date().toISOString(),
+  deleteStorageFile?: SupportStorageDeleter,
+): Promise<{ purgedThreads: number; purgedMessages: number; purgedNotes: number; deletedFiles: number }> {
+  let purgedThreads = 0;
+  let purgedMessages = 0;
+  let purgedNotes = 0;
+  let deletedFiles = 0;
+  const pageLimit = 50;
+
+  while (true) {
+    // Single-field range query uses Firestore's automatic index (no composite index needed).
+    const expiredSnap = await db
+      .collection(FirestoreCollection.SupportThreads)
+      .where('purgeAfterAt', '<=', nowIso)
+      .limit(pageLimit)
+      .get();
+
+    if (expiredSnap.empty) break;
+
+    let deletedAnyInPage = false;
+    for (const threadDoc of expiredSnap.docs) {
+      const data = threadDoc.data() as Partial<SupportThread>;
+      if (data.status !== SupportThreadStatus.Deleted) {
+        continue;
+      }
+
+      const messagesSnap = await threadDoc.ref.collection(FirestoreSubcollection.Messages).get();
+      const notesSnap = await threadDoc.ref.collection(FirestoreSubcollection.InternalNotes).get();
+
+      if (deleteStorageFile) {
+        for (const msgDoc of messagesSnap.docs) {
+          const msg = msgDoc.data() as Partial<SupportMessage>;
+          for (const att of msg.attachments || []) {
+            if (!att?.storagePath) continue;
+            try {
+              await deleteStorageFile(att.storagePath);
+              deletedFiles++;
+            } catch (err) {
+              logger.warn('[Support] Failed deleting expired attachment from storage', {
+                threadId: threadDoc.id,
+                storagePath: att.storagePath,
+                err,
+              });
+            }
+          }
+        }
+      }
+
+      // Delete subcollection docs and parent thread in chunked batches (Firestore limit: 500 ops)
+      const allRefs: admin.firestore.DocumentReference[] = [
+        ...messagesSnap.docs.map((d) => d.ref),
+        ...notesSnap.docs.map((d) => d.ref),
+        threadDoc.ref,
+      ];
+      for (let i = 0; i < allRefs.length; i += 400) {
+        const batch = db.batch();
+        for (const ref of allRefs.slice(i, i + 400)) {
+          batch.delete(ref);
+        }
+        await batch.commit();
+      }
+
+      purgedMessages += messagesSnap.size;
+      purgedNotes += notesSnap.size;
+      purgedThreads++;
+      deletedAnyInPage = true;
+    }
+
+    if (expiredSnap.size < pageLimit || !deletedAnyInPage) break;
+  }
+
+  return { purgedThreads, purgedMessages, purgedNotes, deletedFiles };
+}
+
+export const purgeExpiredDeletedSupportThreads = onSchedule('0 3 * * *', async () => {
+  const db = admin.firestore();
+  const result = await purgeExpiredDeletedSupportThreadsCore(
+    db,
+    new Date().toISOString(),
+    async (storagePath: string) => {
+      await admin.storage().bucket().file(storagePath).delete({ ignoreNotFound: true });
+    },
+  );
+  logger.info('Completed daily purge of expired deleted support threads', result);
 });

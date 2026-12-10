@@ -18,9 +18,16 @@ export enum SupportThreadStatus {
   WaitingOnMember = 'waiting_on_member',
   // Marked resolved / complete by an admin.
   Completed = 'completed',
-  // Spam, bounce, newsletter, or non-actionable noise archived by an admin.
+  // Legacy archived status (treated alongside Deleted in the admin inbox).
   Archived = 'archived',
+  // Soft-deleted or marked as spam; retained for 30 days before permanent purge.
+  Deleted = 'deleted',
 }
+
+/** Number of days soft-deleted / spam support threads remain in Deleted before permanent purge. */
+export const DELETED_SUPPORT_THREAD_RETENTION_DAYS = 30;
+export const DELETED_SUPPORT_THREAD_RETENTION_MS =
+  DELETED_SUPPORT_THREAD_RETENTION_DAYS * 24 * 60 * 60 * 1000;
 
 export enum SupportChannel {
   InApp = 'in_app',
@@ -83,6 +90,13 @@ export interface SupportThread {
   completedAt?: string;
   completedByEmail?: string;
   completedByName?: string;
+
+  // Soft-deletion & spam metadata (retained 30 days before permanent purge)
+  deletedAt?: string;
+  deletedByEmail?: string;
+  deletedByName?: string;
+  purgeAfterAt?: string;
+  isSpam?: boolean;
 
   // Summary metadata for fast inbox list rendering
   lastMessagePreview: string;
@@ -298,7 +312,13 @@ export interface HandoffSupportThreadResponse {
   status: SupportThreadStatus;
 }
 
-export type SupportStatusAction = 'complete' | 'reopen' | 'release' | 'archive';
+export type SupportStatusAction =
+  | 'complete'
+  | 'reopen'
+  | 'release'
+  | 'archive'
+  | 'delete'
+  | 'mark_spam';
 
 export interface UpdateSupportThreadStatusRequest {
   threadId: string;
@@ -719,3 +739,20 @@ export const SUPPORT_CATEGORY_LABELS: Record<SupportCategory, string> = {
   [SupportCategory.Login]: 'Login & Account',
   [SupportCategory.Other]: 'General Question',
 };
+
+/** Computes the ISO timestamp 30 days after `deletedAtIso` when a deleted thread should be permanently purged. */
+export function computeSupportPurgeAfterIso(deletedAtIso: string): string {
+  const baseMs = Date.parse(deletedAtIso);
+  const effectiveMs = Number.isFinite(baseMs) ? baseMs : Date.now();
+  return new Date(effectiveMs + DELETED_SUPPORT_THREAD_RETENTION_MS).toISOString();
+}
+
+/** Returns whole days remaining (rounded up, minimum 0) before a deleted support thread is permanently purged. */
+export function supportDaysUntilPurge(purgeAfterAt?: string, nowMs = Date.now()): number {
+  if (!purgeAfterAt) return DELETED_SUPPORT_THREAD_RETENTION_DAYS;
+  const targetMs = Date.parse(purgeAfterAt);
+  if (!Number.isFinite(targetMs)) return DELETED_SUPPORT_THREAD_RETENTION_DAYS;
+  const remainingMs = targetMs - nowMs;
+  if (remainingMs <= 0) return 0;
+  return Math.ceil(remainingMs / (24 * 60 * 60 * 1000));
+}
