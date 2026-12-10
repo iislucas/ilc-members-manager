@@ -1135,11 +1135,18 @@ export class ClassAttendanceService implements OnDestroy {
     return `/check-in/${ownerType}/${encodeURIComponent(ownerId)}/class/${encodeURIComponent(calendarEventId)}`;
   }
 
-  // Canonical relative path for a school or instructor attendance & QR admin page.
+  // Canonical relative path for a school or instructor Attendance & Balances admin page.
   attendanceAdminPath(ownerType: ClassCalendarOwnerType, ownerId: string): string {
     return ownerType === ClassCalendarOwnerType.School
       ? `/schools/${encodeURIComponent(ownerId)}/attendance`
       : `/instructors/${encodeURIComponent(ownerId)}/attendance`;
+  }
+
+  // Canonical relative path for a school or instructor QR Codes page.
+  qrCodesPath(ownerType: ClassCalendarOwnerType, ownerId: string): string {
+    return ownerType === ClassCalendarOwnerType.School
+      ? `/schools/${encodeURIComponent(ownerId)}/qr-codes`
+      : `/instructors/${encodeURIComponent(ownerId)}/qr-codes`;
   }
 
   // Canonical relative path for the shared per-student × calendar attendance & balance view.

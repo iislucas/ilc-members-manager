@@ -59,7 +59,7 @@
             </div>
           }
         </div>
-        @if (editInstructorHref() || instructorAttendanceHref()) {
+        @if (editInstructorHref() || instructorQrCodesHref() || instructorAttendanceHref()) {
           <div class="profile-menu-container">
             <button
               type="button"
@@ -80,10 +80,16 @@
                     <span>Edit instructor profile</span>
                   </a>
                 }
+                @if (instructorQrCodesHref(); as qrHref) {
+                  <a class="menu-item" [href]="qrHref" (click)="closeMenu()">
+                    <app-icon name="qr_code_2" />
+                    <span>QR Codes</span>
+                  </a>
+                }
                 @if (instructorAttendanceHref(); as attendanceHref) {
                   <a class="menu-item" [href]="attendanceHref" (click)="closeMenu()">
-                    <app-icon name="qr_code_2" />
-                    <span>Class Attendance &amp; QR</span>
+                    <app-icon name="history" />
+                    <span>Attendance &amp; Balances</span>
                   </a>
                 }
                 @if (instructorCheckInSettingsHref(); as settingsHref) {

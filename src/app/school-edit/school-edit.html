@@ -219,7 +219,10 @@
                 · <a class="inline-link-button" [href]="settingsHref">Check-In Settings</a>
               }
               @if (checkInQrHref(); as qrHref) {
-                · <a class="inline-link-button" [href]="qrHref">Manage Attendance &amp; QR Codes</a>
+                · <a class="inline-link-button" [href]="qrHref">QR Codes</a>
+              }
+              @if (attendanceRosterHref(); as attHref) {
+                · <a class="inline-link-button" [href]="attHref">Attendance &amp; Balances</a>
               }
             }
           </span>

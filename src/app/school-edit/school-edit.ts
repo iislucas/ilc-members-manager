@@ -546,15 +546,11 @@ export class SchoolEditComponent {
     );
   });
 
-  // QR codes tab for this school's class calendar.
+  // Dedicated QR codes page for this school's class calendar.
   checkInQrHref = computed(() => {
     const schoolId = this.calendarRouteSchoolId();
     if (!schoolId || !this.hasCheckInEnabled() || !this.canManageCheckIn()) return '';
-    return this.routingService.hrefForView(
-      Views.SchoolAttendance,
-      { schoolId },
-      { tab: 'qr' },
-    );
+    return this.routingService.hrefForView(Views.SchoolQrCodes, { schoolId });
   });
 
   // Attendance roster tab for this school's class calendar.

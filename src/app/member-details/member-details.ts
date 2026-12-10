@@ -850,16 +850,14 @@ export class MemberDetailsComponent {
     );
   });
 
-  /** QR codes tab for this instructor's class calendar (or redirected school). */
+  /** Dedicated QR codes page for this instructor's class calendar (or redirected school). */
   instructorCheckInQrHref = computed(() => {
     const linkedSchool = this.savedLinkedSchoolForCalendar();
     if (linkedSchool?.schoolId && linkedSchool.classCheckInEnabled === true) {
       if (!this.canManageInstructorCheckIn()) return '';
-      return this.routingService.hrefForView(
-        Views.SchoolAttendance,
-        { schoolId: linkedSchool.schoolId },
-        { tab: 'qr' },
-      );
+      return this.routingService.hrefForView(Views.SchoolQrCodes, {
+        schoolId: linkedSchool.schoolId,
+      });
     }
     const instructorId = this.instructorCalendarRouteId();
     if (
@@ -869,11 +867,9 @@ export class MemberDetailsComponent {
     ) {
       return '';
     }
-    return this.routingService.hrefForView(
-      Views.InstructorAttendance,
-      { instructorId },
-      { tab: 'qr' },
-    );
+    return this.routingService.hrefForView(Views.InstructorQrCodes, {
+      instructorId,
+    });
   });
 
   /** Attendance roster tab for this instructor's class calendar. */

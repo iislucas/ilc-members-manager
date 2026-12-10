@@ -72,105 +72,175 @@
     }
     <div class="results-container">
       @for (school of schools(); track school.docId) {
-        <a
+        @let key = schoolKey(school);
+        @let menuOpen = openMenuSchoolKey() === key;
+        <div
           class="school-card selectable-card"
-          [href]="editLink(school)"
-          (click)="onCardClick($event)"
+          [class.menu-open]="menuOpen"
         >
-          <div class="school-header">
-            @if (school.schoolId) {
-              <span class="school-id-chip">{{ school.schoolId }}</span>
-            }
-            <div class="school-header-row">
-              <h3>{{ school.schoolName || "[Name needs to be entered]" }}</h3>
-              @let licenseStatus = schoolLicenseStatus(school);
-              @if (licenseStatus !== ExpiryStatus.Valid) {
-                <span
-                  class="identifier-chip"
-                  [class.expired-recent]="licenseStatus === ExpiryStatus.Recent"
-                  [class.expired-old]="licenseStatus === ExpiryStatus.Expired"
-                >
-                  @if (licenseStatus === ExpiryStatus.Recent) {
-                    recently expired
-                  } @else {
-                    license expired
+          <div class="school-card-row">
+            <a
+              class="school-card-main"
+              [href]="editLink(school)"
+              (click)="onCardClick($event)"
+            >
+              <div class="school-header">
+                @if (school.schoolId) {
+                  <span class="school-id-chip">{{ school.schoolId }}</span>
+                }
+                <div class="school-header-row">
+                  <h3>{{ school.schoolName || "[Name needs to be entered]" }}</h3>
+                  @let licenseStatus = schoolLicenseStatus(school);
+                  @if (licenseStatus !== ExpiryStatus.Valid) {
+                    <span
+                      class="identifier-chip"
+                      [class.expired-recent]="licenseStatus === ExpiryStatus.Recent"
+                      [class.expired-old]="licenseStatus === ExpiryStatus.Expired"
+                    >
+                      @if (licenseStatus === ExpiryStatus.Recent) {
+                        recently expired
+                      } @else {
+                        license expired
+                      }
+                    </span>
                   }
-                </span>
-              }
-            </div>
-            <div class="school-header-details">
-              @if (school.ownerInstructorId) {
-                @if (
-                  membersService.instructors.get(school.ownerInstructorId);
-                  as owner
-                ) {
+                </div>
+                <div class="school-header-details">
+                  @if (school.ownerInstructorId) {
+                    @if (
+                      membersService.instructors.get(school.ownerInstructorId);
+                      as owner
+                    ) {
+                      <div class="header-detail">
+                        <app-icon name="person"></app-icon>
+                        <a
+                          class="subtle-button"
+                          [href]="
+                            '/instructors/' +
+                            school.ownerInstructorId
+                          "
+                          (click)="$event.stopPropagation()"
+                          >{{ owner.name }}</a
+                        >
+                      </div>
+                    }
+                  }
                   <div class="header-detail">
-                    <app-icon name="person"></app-icon>
+                    <app-icon name="location_on"></app-icon>
+                    <span>@if (school.schoolCity) {{{ school.schoolCity }}@if (school.schoolCountyOrState || school.schoolCountry) {, }}@if (school.schoolCountyOrState) {{{ school.schoolCountyOrState }}@if (school.schoolCountry) {, }}@if (school.schoolCountry) {{{ school.schoolCountry }}}</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="school-details">
+                @if (school.schoolWebsite) {
+                  <div class="detail-row">
+                    <app-icon name="link"></app-icon>
                     <a
-                      class="subtle-button"
-                      [href]="
-                        '/instructors/' +
-                        school.ownerInstructorId
-                      "
+                      [href]="ensureHttps(school.schoolWebsite)"
+                      target="_blank"
+                      rel="noopener noreferrer"
                       (click)="$event.stopPropagation()"
-                      >{{ owner.name }}</a
+                      >{{ school.schoolWebsite }}</a
                     >
                   </div>
                 }
-              }
-              <div class="header-detail">
-                <app-icon name="location_on"></app-icon>
-                <span>@if (school.schoolCity) {{{ school.schoolCity }}@if (school.schoolCountyOrState || school.schoolCountry) {, }}@if (school.schoolCountyOrState) {{{ school.schoolCountyOrState }}@if (school.schoolCountry) {, }}@if (school.schoolCountry) {{{ school.schoolCountry }}}</span>
-              </div>
-            </div>
-          </div>
-
-          <div class="school-details">
-            @if (school.schoolWebsite) {
-              <div class="detail-row">
-                <app-icon name="link"></app-icon>
-                <a
-                  [href]="ensureHttps(school.schoolWebsite)"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  (click)="$event.stopPropagation()"
-                  >{{ school.schoolWebsite }}</a
-                >
-              </div>
-            }
-            @if (school.schoolClassGoogleCalendarId) {
-              <div class="detail-row">
-                <app-icon name="calendar_today"></app-icon>
-                <a
-                  class="subtle-button"
-                  [href]="'/calendar/school/' + school.schoolId"
-                  (click)="$event.stopPropagation()"
-                  >Class Calendar</a
-                >
-                @if (school.classCheckInEnabled && featureFlags.classCheckInAvailable() && school.schoolId) {
-                  <a
-                    class="subtle-button"
-                    [href]="'/check-in/school/' + school.schoolId"
-                    (click)="$event.stopPropagation()"
-                    ><app-icon name="how_to_reg" width="14px" height="14px"></app-icon> Check In</a
-                  >
-                  <a
-                    class="subtle-button"
-                    [href]="'/schools/' + school.schoolId + '/attendance?tab=settings'"
-                    (click)="$event.stopPropagation()"
-                    >Check-In Settings</a
-                  >
-                  <a
-                    class="subtle-button"
-                    [href]="'/schools/' + school.schoolId + '/attendance'"
-                    (click)="$event.stopPropagation()"
-                    >Attendance &amp; QR</a
-                  >
+                @if (classCalendarHref(school); as calHref) {
+                  <div class="detail-row school-quick-links">
+                    <a
+                      class="subtle-button"
+                      [href]="calHref"
+                      (click)="$event.stopPropagation()"
+                    >
+                      <app-icon name="calendar_today" width="16px" height="16px"></app-icon>
+                      <span>Class Calendar</span>
+                    </a>
+                    @if (classCheckInHref(school); as checkInHref) {
+                      <a
+                        class="subtle-button"
+                        [href]="checkInHref"
+                        (click)="$event.stopPropagation()"
+                      >
+                        <app-icon name="how_to_reg" width="16px" height="16px"></app-icon>
+                        <span>Check In</span>
+                      </a>
+                    }
+                  </div>
                 }
               </div>
-            }
+            </a>
+
+            <div class="school-menu-container">
+              <button
+                type="button"
+                class="icon-only-button school-menu-trigger"
+                (click)="toggleSchoolMenu($event, key)"
+                [attr.aria-expanded]="menuOpen"
+                [attr.aria-label]="'Options for ' + (school.schoolName || school.schoolId || 'school')"
+                title="School options"
+              >
+                <app-icon name="more_vert" />
+              </button>
+              @if (menuOpen) {
+                <div class="menu-overlay transparent" (click)="closeSchoolMenu()"></div>
+                <div class="school-actions-menu menu-style">
+                  <a class="menu-item" [href]="editLink(school)" (click)="closeSchoolMenu()">
+                    <app-icon name="edit" />
+                    <span>Edit School</span>
+                  </a>
+                  @if (studentsHref(school); as studentsUrl) {
+                    <a class="menu-item" [href]="studentsUrl" (click)="closeSchoolMenu()">
+                      <app-icon name="salut" />
+                      <span>Students</span>
+                    </a>
+                  }
+                  @if (schoolChatHref(school); as chatUrl) {
+                    <a class="menu-item" [href]="chatUrl" (click)="closeSchoolMenu()">
+                      <app-icon name="chat" />
+                      <span>School Chat</span>
+                    </a>
+                  }
+                  @if (qrCodesHref(school); as qrUrl) {
+                    <a class="menu-item" [href]="qrUrl" (click)="closeSchoolMenu()">
+                      <app-icon name="qr_code_2" />
+                      <span>QR Codes</span>
+                    </a>
+                  }
+                  @if (attendanceHref(school); as attUrl) {
+                    <a class="menu-item" [href]="attUrl" (click)="closeSchoolMenu()">
+                      <app-icon name="history" />
+                      <span>Attendance &amp; Balances</span>
+                    </a>
+                  }
+                  @if (checkInSettingsHref(school); as settingsUrl) {
+                    <a class="menu-item" [href]="settingsUrl" (click)="closeSchoolMenu()">
+                      <app-icon name="settings" />
+                      <span>Check-In Settings</span>
+                    </a>
+                  }
+                  @if (licenseRenewalHref(school); as renewUrl) {
+                    <a class="menu-item" [href]="renewUrl" (click)="closeSchoolMenu()">
+                      <app-icon name="payments" />
+                      <span>Renew License</span>
+                    </a>
+                  }
+                  @if (publicListingHref(school); as publicUrl) {
+                    <a
+                      class="menu-item"
+                      [href]="publicUrl"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      (click)="closeSchoolMenu()"
+                    >
+                      <app-icon name="link" />
+                      <span>View Public Listing</span>
+                    </a>
+                  }
+                </div>
+              }
+            </div>
           </div>
-        </a>
+        </div>
       }
       @if (schools().length < totalSchools()) {
         <div class="show-more-container">

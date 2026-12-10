@@ -104,7 +104,9 @@ export class HeaderComponent {
     if (
       view === Views.ClassCheckIn ||
       view === Views.SchoolAttendance ||
-      view === Views.InstructorAttendance
+      view === Views.InstructorAttendance ||
+      view === Views.SchoolQrCodes ||
+      view === Views.InstructorQrCodes
     ) {
       return this.featureFlags?.classCheckInEnabled() ?? false;
     }

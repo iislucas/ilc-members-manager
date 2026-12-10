@@ -114,6 +114,8 @@ export class NavigationTreeService {
         view !== Views.InstructorClassCheckIn &&
         view !== Views.SchoolAttendance &&
         view !== Views.InstructorAttendance &&
+        view !== Views.SchoolQrCodes &&
+        view !== Views.InstructorQrCodes &&
         view !== Views.SchoolStudentAttendance &&
         view !== Views.InstructorStudentAttendance
       ) {
@@ -228,6 +230,8 @@ export class NavigationTreeService {
         : view === Views.ClassCheckIn ||
             view === Views.SchoolAttendance ||
             view === Views.InstructorAttendance ||
+            view === Views.SchoolQrCodes ||
+            view === Views.InstructorQrCodes ||
             view === Views.SchoolStudentAttendance ||
             view === Views.InstructorStudentAttendance
           ? this.featureFlags?.classCheckInRollout() ?? null
@@ -296,6 +300,8 @@ export class NavigationTreeService {
       view === Views.InstructorClassCheckIn ||
       view === Views.SchoolAttendance ||
       view === Views.InstructorAttendance ||
+      view === Views.SchoolQrCodes ||
+      view === Views.InstructorQrCodes ||
       view === Views.SchoolStudentAttendance ||
       view === Views.InstructorStudentAttendance ||
       view === Views.EventsCalendar ||
@@ -636,17 +642,24 @@ export class NavigationTreeService {
           ),
         ];
       }
-      case Views.SchoolAttendance: {
-        const schoolId = this.routing.signals[Views.SchoolAttendance].pathVars.schoolId();
+      case Views.SchoolAttendance:
+      case Views.SchoolQrCodes: {
+        const schoolId =
+          view === Views.SchoolQrCodes
+            ? this.routing.signals[Views.SchoolQrCodes].pathVars.schoolId()
+            : this.routing.signals[Views.SchoolAttendance].pathVars.schoolId();
         const school = this.dataService.schools.get(schoolId);
         return [
           this.node(Views.FindSchool, 'Schools'),
           this.node(Views.SchoolView, school?.schoolName || schoolId, { schoolId }),
         ];
       }
-      case Views.InstructorAttendance: {
+      case Views.InstructorAttendance:
+      case Views.InstructorQrCodes: {
         const instructorId =
-          this.routing.signals[Views.InstructorAttendance].pathVars.instructorId();
+          view === Views.InstructorQrCodes
+            ? this.routing.signals[Views.InstructorQrCodes].pathVars.instructorId()
+            : this.routing.signals[Views.InstructorAttendance].pathVars.instructorId();
         const inst = this.findInstructors.instructors.get(instructorId);
         return [
           this.node(Views.FindAnInstructor, 'Instructors'),
@@ -1241,6 +1254,9 @@ export class NavigationTreeService {
       case Views.SchoolAttendance:
       case Views.InstructorAttendance:
         return this.loadedCheckInTitle() || 'Attendance & Balances';
+      case Views.SchoolQrCodes:
+      case Views.InstructorQrCodes:
+        return this.loadedCheckInTitle() || 'QR Codes';
       case Views.SchoolStudentAttendance:
       case Views.InstructorStudentAttendance:
         return this.loadedCheckInTitle() || 'Student Attendance & Balance';

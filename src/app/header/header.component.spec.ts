@@ -264,6 +264,16 @@ describe('HeaderComponent', () => {
     fixture.detectChanges();
     expect(component.hasTopTabs()).toBe(true);
     expect(headerContainer.classList.contains('has-top-tabs')).toBe(true);
+
+    view.set(Views.SchoolQrCodes);
+    fixture.detectChanges();
+    expect(component.hasTopTabs()).toBe(true);
+    expect(headerContainer.classList.contains('has-top-tabs')).toBe(true);
+
+    view.set(Views.InstructorQrCodes);
+    fixture.detectChanges();
+    expect(component.hasTopTabs()).toBe(true);
+    expect(headerContainer.classList.contains('has-top-tabs')).toBe(true);
   });
 
   it('renders SVG logo directly to the left of the navigation title when logged out on login/welcome page', async () => {
