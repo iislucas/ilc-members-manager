@@ -44,7 +44,7 @@ describe('AdminSupportInboxComponent', () => {
   let mockSupportService: {
     watchAdminThreads: ReturnType<typeof vi.fn>;
     claimThread: ReturnType<typeof vi.fn>;
-    manualSyncEmails: ReturnType<typeof vi.fn>;
+    updateStatus: ReturnType<typeof vi.fn>;
   };
   let mockRouting: {
     signals: Record<string, { urlParams: { tab: ReturnType<typeof signal<string>> } }>;
@@ -65,12 +65,10 @@ describe('AdminSupportInboxComponent', () => {
         assigneeName: 'Lucas Dixon',
         status: SupportThreadStatus.Assigned,
       }),
-      manualSyncEmails: vi.fn().mockResolvedValue({
+      updateStatus: vi.fn().mockResolvedValue({
         success: true,
-        configured: true,
-        processedCount: 2,
-        skippedCount: 1,
-        errorCount: 0,
+        threadId: 'thr_open',
+        status: SupportThreadStatus.Completed,
       }),
     };
 
@@ -108,7 +106,7 @@ describe('AdminSupportInboxComponent', () => {
     fixture.detectChanges();
   });
 
-  it('computes queue counts and filters threads by tab, search query, and channel', () => {
+  it('computes queue counts, merges Completed into Archived, omits Sync Email button, and uses standard search input', () => {
     emitThreads([
       makeThread({ docId: 'thr_open', status: SupportThreadStatus.Open, channel: SupportChannel.Email }),
       makeThread({
@@ -126,13 +124,25 @@ describe('AdminSupportInboxComponent', () => {
         status: SupportThreadStatus.Completed,
         assigneeEmail: 'yen@iliqchuan.com',
       }),
+      makeThread({
+        docId: 'thr_archived',
+        requesterSpecifiedSubject: 'Spam newsletter',
+        status: SupportThreadStatus.Archived,
+      }),
     ]);
     fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    // Sync Email button and separate Completed tab are removed
+    expect(el.textContent).not.toContain('Sync Email');
+    expect(el.querySelector('.pill-tab[data-label="Completed"]')).toBeNull();
+    // Standard text input inside .list-search-header .search-box
+    expect(el.querySelector('.list-search-header .search-box input[type="text"]')).toBeTruthy();
 
     expect(component.unassignedCount()).toBe(1);
     expect(component.mineCount()).toBe(1);
     expect(component.allOpenCount()).toBe(2);
-    expect(component.completedCount()).toBe(1);
+    expect(component.archivedCount()).toBe(2);
 
     // Default tab is unassigned
     expect(component.filteredThreads().map((t) => t.docId)).toEqual(['thr_open']);
@@ -140,13 +150,18 @@ describe('AdminSupportInboxComponent', () => {
     component.selectTab('mine');
     fixture.detectChanges();
     expect(component.filteredThreads().map((t) => t.docId)).toEqual(['thr_mine']);
-    const el = fixture.nativeElement as HTMLElement;
     expect(el.textContent).toContain('HK10 Student Level 3 Grading');
     expect(el.textContent).toContain('User subject: Grading question');
 
     component.selectTab('all');
     expect(component.filteredThreads().length).toBe(2);
 
+    // Archived tab holds both Completed and Archived threads
+    component.selectTab('archived');
+    fixture.detectChanges();
+    expect(component.filteredThreads().map((t) => t.docId)).toEqual(['thr_done', 'thr_archived']);
+
+    component.selectTab('all');
     component.channelFilter.set(SupportChannel.Email);
     expect(component.filteredThreads().map((t) => t.docId)).toEqual(['thr_open']);
 
@@ -156,6 +171,13 @@ describe('AdminSupportInboxComponent', () => {
     expect(component.filteredThreads().map((t) => t.docId)).toEqual(['thr_mine']);
     component.searchQuery.set('student level 3');
     expect(component.filteredThreads().map((t) => t.docId)).toEqual(['thr_mine']);
+  });
+
+  it('maps legacy ?tab=completed URL param to the Archived tab', () => {
+    mockRouting.signals[Views.AdminSupportInbox].urlParams.tab.set('completed');
+    const secondFixture = TestBed.createComponent(AdminSupportInboxComponent);
+    secondFixture.detectChanges();
+    expect(secondFixture.componentInstance.activeTab()).toBe('archived');
   });
 
   it('quick-accepts an unassigned thread and navigates into it', async () => {
@@ -170,9 +192,55 @@ describe('AdminSupportInboxComponent', () => {
     expect(mockRouting.navigateTo).toHaveBeenCalledWith('admin/support/thr_open');
   });
 
-  it('runs manual email sync and displays result status', async () => {
-    await component.syncEmailNow();
-    expect(mockSupportService.manualSyncEmails).toHaveBeenCalled();
-    expect(component.statusMessage()).toContain('2 new message(s)');
+  it('opens the vertical "..." menu on a thread row and runs Mark Complete directly from the inbox', async () => {
+    const openThread = makeThread({ docId: 'thr_open', status: SupportThreadStatus.Open });
+    emitThreads([openThread]);
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    const menuTrigger = el.querySelector('.thread-menu-trigger') as HTMLButtonElement;
+    expect(menuTrigger).toBeTruthy();
+
+    menuTrigger.click();
+    fixture.detectChanges();
+
+    const menuItems = Array.from(
+      el.querySelectorAll('.thread-actions-menu button.menu-item'),
+    ) as HTMLButtonElement[];
+    const labels = menuItems.map((b) => b.textContent?.trim());
+    expect(labels).toContain("I'll handle this");
+    expect(labels).toContain('Mark Complete');
+    expect(labels).toContain('Archive / Spam');
+
+    const completeBtn = menuItems.find((b) => b.textContent?.includes('Mark Complete'))!;
+    completeBtn.click();
+    await Promise.resolve();
+    fixture.detectChanges();
+
+    expect(mockSupportService.updateStatus).toHaveBeenCalledWith({
+      threadId: 'thr_open',
+      action: 'complete',
+    });
+    expect(component.openMenuThreadId()).toBeNull();
+    expect(component.statusMessage()).toContain('moved to Archived');
+    expect(mockRouting.navigateTo).not.toHaveBeenCalled();
+
+    // Once Firestore updates thread to Completed, it leaves Unassigned and appears in Archived
+    emitThreads([{ ...openThread, status: SupportThreadStatus.Completed }]);
+    fixture.detectChanges();
+    expect(component.unassignedCount()).toBe(0);
+    expect(component.archivedCount()).toBe(1);
+    component.selectTab('archived');
+    fixture.detectChanges();
+    expect(component.filteredThreads().map((t) => t.docId)).toEqual(['thr_open']);
+
+    // Inside Archived, the "..." menu exposes Reopen
+    const archivedTrigger = el.querySelector('.thread-menu-trigger') as HTMLButtonElement;
+    archivedTrigger.click();
+    fixture.detectChanges();
+    const archivedLabels = Array.from(
+      el.querySelectorAll('.thread-actions-menu button.menu-item'),
+    ).map((b) => b.textContent?.trim());
+    expect(archivedLabels).toContain('Reopen');
   });
 });
