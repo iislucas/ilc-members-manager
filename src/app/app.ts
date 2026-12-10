@@ -96,7 +96,10 @@ import { SchoolChatComponent } from './school-chat/school-chat/school-chat';
 import { ClassCheckInComponent } from './class-attendance/class-check-in/class-check-in';
 import { CalendarCheckInComponent } from './class-attendance/calendar-check-in/calendar-check-in';
 import { ClassSpecificCheckInComponent } from './class-attendance/class-specific-check-in/class-specific-check-in';
-import { ClassAttendanceAdminComponent } from './class-attendance/class-attendance-admin/class-attendance-admin';
+import {
+  AttendanceAdminPageMode,
+  ClassAttendanceAdminComponent,
+} from './class-attendance/class-attendance-admin/class-attendance-admin';
 import { StudentCalendarAttendanceComponent } from './class-attendance/student-calendar-attendance/student-calendar-attendance';
 import {
   ClassCalendarOwnerType,
@@ -142,6 +145,8 @@ const VIEWS_WITH_OWN_PASSWORD_SETUP: ReadonlySet<Views> = new Set([
   Views.InstructorCalendarCheckIn,
   Views.SchoolAttendance,
   Views.InstructorAttendance,
+  Views.SchoolQrCodes,
+  Views.InstructorQrCodes,
 ]);
 
 @Component({
@@ -238,6 +243,7 @@ export class App {
   protected readonly appVersion = APP_VERSION;
   protected readonly links = environment.links;
   protected readonly ClassCalendarOwnerType = ClassCalendarOwnerType;
+  protected readonly AttendanceAdminPageMode = AttendanceAdminPageMode;
   public updateService = inject(AppUpdateService);
   private analyticsService = inject(AnalyticsService);
   public firebaseService = inject(FirebaseStateService);

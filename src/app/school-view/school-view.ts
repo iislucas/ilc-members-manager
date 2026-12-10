@@ -120,7 +120,25 @@ export class SchoolViewComponent implements OnInit {
     });
   });
 
-  // Attendance & QR route for school owners/managers when check-in is opted in for this school.
+  // Dedicated QR Codes route for school owners/managers when check-in is opted in for this school.
+  schoolQrCodesHref = computed<string | null>(() => {
+    const s = this.school();
+    if (
+      !s ||
+      !s.schoolId ||
+      s.classCheckInEnabled !== true ||
+      !extractGoogleCalendarId(s.schoolClassGoogleCalendarId || '') ||
+      !this.canManageSchool() ||
+      !this.featureFlags.classCheckInAvailable()
+    ) {
+      return null;
+    }
+    return this.routingService.hrefForView(Views.SchoolQrCodes, {
+      schoolId: s.schoolId,
+    });
+  });
+
+  // Attendance & Balances route for school owners/managers when check-in is opted in for this school.
   schoolAttendanceHref = computed<string | null>(() => {
     const s = this.school();
     if (

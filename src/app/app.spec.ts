@@ -752,6 +752,16 @@ describe('App', () => {
       fixture.detectChanges();
       expect(app.viewRendersOwnPasswordSetup()).toBe(true);
       expect(compiled.querySelector('main > app-password-setup')).toBeNull();
+
+      app.routingService.matchedPatternId.set(Views.SchoolQrCodes);
+      fixture.detectChanges();
+      expect(app.viewRendersOwnPasswordSetup()).toBe(true);
+      expect(compiled.querySelector('main > app-password-setup')).toBeNull();
+
+      app.routingService.matchedPatternId.set(Views.InstructorQrCodes);
+      fixture.detectChanges();
+      expect(app.viewRendersOwnPasswordSetup()).toBe(true);
+      expect(compiled.querySelector('main > app-password-setup')).toBeNull();
     });
   });
 

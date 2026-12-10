@@ -22,61 +22,103 @@
     </div>
   } @else if (ownerMeta(); as owner) {
     <div class="header-extension-tabs no-print">
-      <div class="pill-tabs" role="tablist" aria-label="Attendance Management Tabs">
-        <button
-          type="button"
-          role="tab"
-          class="pill-tab"
-          data-label="QR Codes"
-          [class.active]="activeTab() === AttendanceAdminTab.QrCodes"
-          [attr.aria-selected]="activeTab() === AttendanceAdminTab.QrCodes"
-          (click)="setActiveTab(AttendanceAdminTab.QrCodes)"
-        >
-          QR Codes
-        </button>
-        <button
-          type="button"
-          role="tab"
-          class="pill-tab"
-          data-label="Attendance Roster"
-          [class.active]="activeTab() === AttendanceAdminTab.Roster"
-          [attr.aria-selected]="activeTab() === AttendanceAdminTab.Roster"
-          (click)="setActiveTab(AttendanceAdminTab.Roster)"
-        >
-          Attendance Roster
-        </button>
-        <button
-          type="button"
-          role="tab"
-          class="pill-tab"
-          data-label="Students & Balances"
-          [class.active]="activeTab() === AttendanceAdminTab.Students"
-          [attr.aria-selected]="activeTab() === AttendanceAdminTab.Students"
-          (click)="setActiveTab(AttendanceAdminTab.Students)"
-        >
-          Students &amp; Balances
-          @if (balanceStats().needsAttention > 0) {
-            <span class="tab-alert-dot">{{ balanceStats().needsAttention }}</span>
-          }
-        </button>
-        <button
-          type="button"
-          role="tab"
-          class="pill-tab"
-          data-label="Balance Settings"
-          [class.active]="activeTab() === AttendanceAdminTab.Settings"
-          [attr.aria-selected]="activeTab() === AttendanceAdminTab.Settings"
-          (click)="setActiveTab(AttendanceAdminTab.Settings)"
-        >
-          Balance Settings
-        </button>
-      </div>
+      @if (pageMode() === AttendanceAdminPageMode.QrCodes) {
+        <div class="pill-tabs" role="tablist" aria-label="QR Code Views">
+          @let calendarTabLabel =
+            owner.ownerType === ClassCalendarOwnerType.School
+              ? 'School QR'
+              : 'Instructor QR';
+          <button
+            type="button"
+            role="tab"
+            class="pill-tab"
+            [attr.data-label]="calendarTabLabel"
+            [class.active]="qrSubTab() === QrCodeSubTab.Calendar"
+            [attr.aria-selected]="qrSubTab() === QrCodeSubTab.Calendar"
+            (click)="setQrSubTab(QrCodeSubTab.Calendar)"
+          >
+            {{ calendarTabLabel }}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="pill-tab"
+            [attr.data-label]="
+              'Today' + (todayClasses().length > 0 ? ' (' + todayClasses().length + ')' : '')
+            "
+            [class.active]="qrSubTab() === QrCodeSubTab.Today"
+            [attr.aria-selected]="qrSubTab() === QrCodeSubTab.Today"
+            (click)="setQrSubTab(QrCodeSubTab.Today)"
+          >
+            Today
+            @if (todayClasses().length > 0) {
+              <span class="tab-count">({{ todayClasses().length }})</span>
+            }
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="pill-tab"
+            [attr.data-label]="
+              'Forthcoming' +
+              (forthcomingClasses().length > 0 ? ' (' + forthcomingClasses().length + ')' : '')
+            "
+            [class.active]="qrSubTab() === QrCodeSubTab.Forthcoming"
+            [attr.aria-selected]="qrSubTab() === QrCodeSubTab.Forthcoming"
+            (click)="setQrSubTab(QrCodeSubTab.Forthcoming)"
+          >
+            Forthcoming
+            @if (forthcomingClasses().length > 0) {
+              <span class="tab-count">({{ forthcomingClasses().length }})</span>
+            }
+          </button>
+        </div>
+      } @else {
+        <div class="pill-tabs" role="tablist" aria-label="Attendance and Balances Tabs">
+          <button
+            type="button"
+            role="tab"
+            class="pill-tab"
+            data-label="Attendance"
+            [class.active]="activeTab() === AttendanceAdminTab.Roster"
+            [attr.aria-selected]="activeTab() === AttendanceAdminTab.Roster"
+            (click)="setActiveTab(AttendanceAdminTab.Roster)"
+          >
+            Attendance
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="pill-tab"
+            data-label="Balances"
+            [class.active]="activeTab() === AttendanceAdminTab.Students"
+            [attr.aria-selected]="activeTab() === AttendanceAdminTab.Students"
+            (click)="setActiveTab(AttendanceAdminTab.Students)"
+          >
+            Balances
+            @if (balanceStats().needsAttention > 0) {
+              <span class="tab-alert-dot">{{ balanceStats().needsAttention }}</span>
+            }
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="pill-tab"
+            data-label="Settings"
+            [class.active]="activeTab() === AttendanceAdminTab.Settings"
+            [attr.aria-selected]="activeTab() === AttendanceAdminTab.Settings"
+            (click)="setActiveTab(AttendanceAdminTab.Settings)"
+          >
+            Settings
+          </button>
+        </div>
+      }
     </div>
 
     <app-password-setup [framed]="true" />
 
     <div class="admin-owner-header">
-      <div>
+      <div class="admin-owner-title">
         <div class="owner-title-row">
           <h2>{{ owner.ownerName }}</h2>
           <span class="identifier-chip">{{ owner.ownerId }}</span>
@@ -90,29 +132,102 @@
         }
       </div>
 
-      @if (owner.calendarId) {
-        <div class="admin-header-actions">
-          <a
-            class="subtle-button"
-            [href]="attendanceService.calendarCheckInPath(owner.ownerType, owner.ownerId)"
+      <div class="admin-header-actions no-print">
+        @if (syncingIndex()) {
+          <app-spinner>Syncing...</app-spinner>
+        }
+        <div class="admin-menu-container">
+          <button
+            type="button"
+            class="icon-only-button admin-menu-trigger"
+            (click)="toggleHeaderMenu()"
+            [attr.aria-expanded]="headerMenuOpen()"
+            aria-label="More options"
+            title="More options"
           >
-            <app-icon name="how_to_reg" width="16px" height="16px"></app-icon>
-            <span>Preview Student Check-In</span>
-          </a>
-          @if (syncingIndex()) {
-            <app-spinner>Syncing calendar...</app-spinner>
-          } @else {
-            <button
-              type="button"
-              (click)="syncIndexNow()"
-              title="Pull immediate changes from Google Calendar without waiting for the hourly sync"
-            >
-              <app-icon name="sync" width="16px" height="16px"></app-icon>
-              <span>Sync Google Calendar</span>
-            </button>
+            <app-icon name="more_vert" />
+          </button>
+          @if (headerMenuOpen()) {
+            <div class="menu-overlay transparent" (click)="closeHeaderMenu()"></div>
+            <div class="admin-actions-menu menu-style">
+              @if (owner.calendarId) {
+                <button
+                  type="button"
+                  class="menu-item"
+                  [disabled]="syncingIndex()"
+                  (click)="syncFromMenu()"
+                >
+                  <app-icon name="sync" />
+                  <span>Sync Google Calendar</span>
+                </button>
+                <a
+                  class="menu-item"
+                  [href]="attendanceService.calendarCheckInPath(owner.ownerType, owner.ownerId)"
+                  (click)="closeHeaderMenu()"
+                >
+                  <app-icon name="how_to_reg" />
+                  <span>Preview Student Check-In</span>
+                </a>
+                @if (classCalendarHref(); as calHref) {
+                  <a class="menu-item" [href]="calHref" (click)="closeHeaderMenu()">
+                    <app-icon name="calendar_today" />
+                    <span>Class Calendar</span>
+                  </a>
+                }
+              }
+              @if (pageMode() === AttendanceAdminPageMode.QrCodes) {
+                @if (attendancePageHref(); as attHref) {
+                  <a class="menu-item" [href]="attHref" (click)="closeHeaderMenu()">
+                    <app-icon name="history" />
+                    <span>Attendance &amp; Balances</span>
+                  </a>
+                }
+                @if (settingsPageHref(); as setHref) {
+                  <a class="menu-item" [href]="setHref" (click)="closeHeaderMenu()">
+                    <app-icon name="settings" />
+                    <span>Check-In Settings</span>
+                  </a>
+                }
+              } @else {
+                @if (qrCodesPageHref(); as qrHref) {
+                  <a class="menu-item" [href]="qrHref" (click)="closeHeaderMenu()">
+                    <app-icon name="qr_code_2" />
+                    <span>QR Codes</span>
+                  </a>
+                }
+              }
+              @if (schoolStudentsHref(); as studentsHref) {
+                <a class="menu-item" [href]="studentsHref" (click)="closeHeaderMenu()">
+                  <app-icon name="salut" />
+                  <span>Students</span>
+                </a>
+              }
+              @if (editSchoolHref(); as editHref) {
+                <a class="menu-item" [href]="editHref" (click)="closeHeaderMenu()">
+                  <app-icon name="edit" />
+                  <span>Edit School</span>
+                </a>
+              }
+              @if (ownerPublicProfileHref(); as profileHref) {
+                <a
+                  class="menu-item"
+                  [href]="profileHref"
+                  (click)="closeHeaderMenu()"
+                >
+                  <app-icon [name]="owner.ownerType === ClassCalendarOwnerType.School ? 'link' : 'person'" />
+                  <span>
+                    {{
+                      owner.ownerType === ClassCalendarOwnerType.School
+                        ? 'View Public Listing'
+                        : 'View Instructor Profile'
+                    }}
+                  </span>
+                </a>
+              }
+            </div>
           }
         </div>
-      }
+      </div>
     </div>
 
     @if (errorMessage(); as err) {
@@ -146,125 +261,147 @@
       </div>
     }
 
-    @switch (activeTab()) {
-      @case (AttendanceAdminTab.QrCodes) {
-        @if (owner.calendarId) {
-          <div class="qr-subtabs-bar no-print">
-            <div class="pill-tabs" role="tablist" aria-label="QR Code Views">
-              @let calendarTabLabel =
-                owner.ownerType === ClassCalendarOwnerType.School
-                  ? 'School QR Code'
-                  : 'Instructor QR Code';
-              <button
-                type="button"
-                role="tab"
-                class="pill-tab"
-                [attr.data-label]="calendarTabLabel"
-                [class.active]="qrSubTab() === QrCodeSubTab.Calendar"
-                [attr.aria-selected]="qrSubTab() === QrCodeSubTab.Calendar"
-                (click)="setQrSubTab(QrCodeSubTab.Calendar)"
-              >
-                {{ calendarTabLabel }}
-              </button>
-              <button
-                type="button"
-                role="tab"
-                class="pill-tab"
-                [attr.data-label]="
-                  'Today\'s Classes' + (todayClasses().length > 0 ? ' (' + todayClasses().length + ')' : '')
-                "
-                [class.active]="qrSubTab() === QrCodeSubTab.Today"
-                [attr.aria-selected]="qrSubTab() === QrCodeSubTab.Today"
-                (click)="setQrSubTab(QrCodeSubTab.Today)"
-              >
-                Today's Classes
-                @if (todayClasses().length > 0) {
-                  <span class="tab-count">({{ todayClasses().length }})</span>
-                }
-              </button>
-              <button
-                type="button"
-                role="tab"
-                class="pill-tab"
-                [attr.data-label]="
-                  'Forthcoming Classes' +
-                  (forthcomingClasses().length > 0 ? ' (' + forthcomingClasses().length + ')' : '')
-                "
-                [class.active]="qrSubTab() === QrCodeSubTab.Forthcoming"
-                [attr.aria-selected]="qrSubTab() === QrCodeSubTab.Forthcoming"
-                (click)="setQrSubTab(QrCodeSubTab.Forthcoming)"
-              >
-                Forthcoming Classes
-                @if (forthcomingClasses().length > 0) {
-                  <span class="tab-count">({{ forthcomingClasses().length }})</span>
-                }
-              </button>
-            </div>
-          </div>
-
-          @switch (qrSubTab()) {
-            @case (QrCodeSubTab.Calendar) {
-              <section class="qr-poster-section">
-                <div class="qr-poster-card card">
-                  <div class="poster-copy">
-                    <h3>Calendar Check-In QR Code</h3>
-                    <p>
-                      Display or print this permanent QR code at your training hall. Students who scan it see the most relevant class happening right now or next on
-                      <strong>{{ owner.ownerName }}</strong>'s calendar, and can save it to their phone as a standalone Check-In app.
-                    </p>
-                  </div>
-                  <app-qr-code
-                    [value]="calendarQrUrl()"
-                    [label]="owner.ownerName + ' Class Check-In'"
-                    subtitle="Scan to check in to class"
-                    [filename]="owner.ownerId + '-calendar-checkin'"
-                    [showPrint]="true"
-                  ></app-qr-code>
+    @if (pageMode() === AttendanceAdminPageMode.QrCodes) {
+      @if (owner.calendarId) {
+        @switch (qrSubTab()) {
+          @case (QrCodeSubTab.Calendar) {
+            <section class="qr-poster-section">
+              <div class="qr-poster-card card">
+                <div class="poster-copy">
+                  <h3>Calendar Check-In QR Code</h3>
+                  <p>
+                    Display or print this permanent QR code at your training hall. Students who scan it see the most relevant class happening right now or next on
+                    <strong>{{ owner.ownerName }}</strong>'s calendar, and can save it to their phone as a standalone Check-In app.
+                  </p>
                 </div>
-              </section>
-            }
+                <app-qr-code
+                  [value]="calendarQrUrl()"
+                  [label]="owner.ownerName + ' Class Check-In'"
+                  subtitle="Scan to check in to class"
+                  [filename]="owner.ownerId + '-calendar-checkin'"
+                  [showPrint]="true"
+                ></app-qr-code>
+              </div>
+            </section>
+          }
 
-            @case (QrCodeSubTab.Today) {
-              <section class="class-qrs-section">
-                @if (classesLoading()) {
-                  <app-spinner>Loading today's classes...</app-spinner>
-                } @else if (classesError(); as err) {
-                  <div class="error-container" role="alert">
-                    <span class="error-message">{{ err }}</span>
-                  </div>
-                } @else if (todayClasses().length === 0) {
-                  <div class="note-box empty-qr-state">
-                    <p>No classes are scheduled on this calendar for today.</p>
-                    <div class="empty-qr-actions no-print">
-                      @if (forthcomingClasses().length > 0) {
-                        <button
-                          type="button"
-                          class="subtle-button"
-                          (click)="setQrSubTab(QrCodeSubTab.Forthcoming)"
-                        >
-                          View Forthcoming Classes ({{ forthcomingClasses().length }})
-                        </button>
-                      }
+          @case (QrCodeSubTab.Today) {
+            <section class="class-qrs-section">
+              @if (classesLoading()) {
+                <app-spinner>Loading today's classes...</app-spinner>
+              } @else if (classesError(); as err) {
+                <div class="error-container" role="alert">
+                  <span class="error-message">{{ err }}</span>
+                </div>
+              } @else if (todayClasses().length === 0) {
+                <div class="note-box empty-qr-state">
+                  <p>No classes are scheduled on this calendar for today.</p>
+                  <div class="empty-qr-actions no-print">
+                    @if (forthcomingClasses().length > 0) {
                       <button
                         type="button"
                         class="subtle-button"
-                        (click)="setQrSubTab(QrCodeSubTab.Calendar)"
+                        (click)="setQrSubTab(QrCodeSubTab.Forthcoming)"
                       >
-                        View
-                        {{
-                          owner.ownerType === ClassCalendarOwnerType.School
-                            ? 'School QR Code'
-                            : 'Instructor QR Code'
-                        }}
+                        View Forthcoming ({{ forthcomingClasses().length }})
                       </button>
-                    </div>
+                    }
+                    <button
+                      type="button"
+                      class="subtle-button"
+                      (click)="setQrSubTab(QrCodeSubTab.Calendar)"
+                    >
+                      View
+                      {{
+                        owner.ownerType === ClassCalendarOwnerType.School
+                          ? 'School QR'
+                          : 'Instructor QR'
+                      }}
+                    </button>
                   </div>
-                } @else {
-                  <div class="today-class-qr-list">
-                    @for (proposal of todayClasses(); track proposal.entry.calendarEventId) {
-                      @let count = checkInCountByEventId().get(proposal.entry.calendarEventId) || 0;
-                      <article class="today-class-qr-card card">
-                        <div class="class-qr-card-header">
+                </div>
+              } @else {
+                <div class="today-class-qr-list">
+                  @for (proposal of todayClasses(); track proposal.entry.calendarEventId) {
+                    @let count = checkInCountByEventId().get(proposal.entry.calendarEventId) || 0;
+                    <article class="today-class-qr-card card">
+                      <div class="class-qr-card-header">
+                        <div class="class-picker-main">
+                          <div class="class-badges-row">
+                            <span class="tag-chip">{{ proposal.timeLabel }}</span>
+                            @if (count > 0) {
+                              <span class="level-chip">{{ count }} checked in</span>
+                            }
+                          </div>
+                          <h4>{{ proposal.entry.summary }}</h4>
+                          <span class="note">
+                            {{ proposal.entry.startTime | date: 'fullDate' }} ·
+                            {{ proposal.entry.startTime | date: 'shortTime' }}
+                            @if (proposal.entry.endTime) {
+                              – {{ proposal.entry.endTime | date: 'shortTime' }}
+                            }
+                          </span>
+                          @if (proposal.entry.location) {
+                            <span class="note">{{ proposal.entry.location }}</span>
+                          }
+                        </div>
+                        <div class="class-qr-card-actions no-print">
+                          <a
+                            class="subtle-button"
+                            [href]="classRosterHref(proposal.entry)"
+                          >
+                            <app-icon name="group" width="16px" height="16px"></app-icon>
+                            <span>Roster</span>
+                          </a>
+                        </div>
+                      </div>
+
+                      <div class="inline-class-qr-panel">
+                        <app-qr-code
+                          [value]="classQrUrl(proposal.entry)"
+                          [label]="proposal.entry.summary"
+                          [subtitle]="owner.ownerName"
+                          [filename]="owner.ownerId + '-' + proposal.entry.classDate + '-class-qr'"
+                          [compact]="true"
+                          [showPrint]="true"
+                        ></app-qr-code>
+                      </div>
+                    </article>
+                  }
+                </div>
+              }
+            </section>
+          }
+
+          @case (QrCodeSubTab.Forthcoming) {
+            <section class="class-qrs-section">
+              @if (classesLoading()) {
+                <app-spinner>Loading forthcoming classes...</app-spinner>
+              } @else if (classesError(); as err) {
+                <div class="error-container" role="alert">
+                  <span class="error-message">{{ err }}</span>
+                </div>
+              } @else if (forthcomingClasses().length === 0) {
+                <div class="note-box empty-qr-state">
+                  <p>No upcoming classes found after today on this calendar.</p>
+                </div>
+              } @else {
+                <p class="note no-print">
+                  Select any upcoming class to display its direct check-in QR code directly underneath it.
+                </p>
+                <div class="forthcoming-class-list">
+                  @for (proposal of forthcomingClasses(); track proposal.entry.calendarEventId) {
+                    @let count = checkInCountByEventId().get(proposal.entry.calendarEventId) || 0;
+                    @let isExpanded =
+                      expandedForthcomingEventId() === proposal.entry.calendarEventId;
+                    <article class="forthcoming-class-card card" [class.expanded]="isExpanded">
+                      <div class="forthcoming-class-header">
+                        <button
+                          type="button"
+                          class="forthcoming-class-trigger"
+                          [attr.aria-expanded]="isExpanded"
+                          (click)="toggleForthcomingQr(proposal.entry.calendarEventId)"
+                        >
                           <div class="class-picker-main">
                             <div class="class-badges-row">
                               <span class="tag-chip">{{ proposal.timeLabel }}</span>
@@ -274,7 +411,7 @@
                             </div>
                             <h4>{{ proposal.entry.summary }}</h4>
                             <span class="note">
-                              {{ proposal.entry.startTime | date: 'fullDate' }} ·
+                              {{ proposal.entry.startTime | date: 'EEE, MMM d' }} ·
                               {{ proposal.entry.startTime | date: 'shortTime' }}
                               @if (proposal.entry.endTime) {
                                 – {{ proposal.entry.endTime | date: 'shortTime' }}
@@ -284,18 +421,28 @@
                               <span class="note">{{ proposal.entry.location }}</span>
                             }
                           </div>
-                          <div class="class-qr-card-actions no-print">
-                            <button
-                              type="button"
-                              class="subtle-button"
-                              (click)="openClassRoster(proposal.entry)"
-                            >
-                              <app-icon name="group" width="16px" height="16px"></app-icon>
-                              <span>Roster</span>
-                            </button>
-                          </div>
-                        </div>
+                        </button>
 
+                        <div class="class-qr-card-actions no-print">
+                          <a
+                            class="subtle-button"
+                            [href]="classRosterHref(proposal.entry)"
+                          >
+                            Roster
+                          </a>
+                          <button
+                            type="button"
+                            class="subtle-button"
+                            [attr.aria-expanded]="isExpanded"
+                            (click)="toggleForthcomingQr(proposal.entry.calendarEventId)"
+                          >
+                            <app-icon name="qr_code_2" width="16px" height="16px"></app-icon>
+                            <span>{{ isExpanded ? 'Hide QR' : 'Show QR' }}</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      @if (isExpanded) {
                         <div class="inline-class-qr-panel">
                           <app-qr-code
                             [value]="classQrUrl(proposal.entry)"
@@ -306,112 +453,24 @@
                             [showPrint]="true"
                           ></app-qr-code>
                         </div>
-                      </article>
-                    }
-                  </div>
-                }
-              </section>
-            }
-
-            @case (QrCodeSubTab.Forthcoming) {
-              <section class="class-qrs-section">
-                @if (classesLoading()) {
-                  <app-spinner>Loading forthcoming classes...</app-spinner>
-                } @else if (classesError(); as err) {
-                  <div class="error-container" role="alert">
-                    <span class="error-message">{{ err }}</span>
-                  </div>
-                } @else if (forthcomingClasses().length === 0) {
-                  <div class="note-box empty-qr-state">
-                    <p>No upcoming classes found after today on this calendar.</p>
-                  </div>
-                } @else {
-                  <p class="note no-print">
-                    Select any upcoming class to display its direct check-in QR code directly underneath it.
-                  </p>
-                  <div class="forthcoming-class-list">
-                    @for (proposal of forthcomingClasses(); track proposal.entry.calendarEventId) {
-                      @let count = checkInCountByEventId().get(proposal.entry.calendarEventId) || 0;
-                      @let isExpanded =
-                        expandedForthcomingEventId() === proposal.entry.calendarEventId;
-                      <article class="forthcoming-class-card card" [class.expanded]="isExpanded">
-                        <div class="forthcoming-class-header">
-                          <button
-                            type="button"
-                            class="forthcoming-class-trigger"
-                            [attr.aria-expanded]="isExpanded"
-                            (click)="toggleForthcomingQr(proposal.entry.calendarEventId)"
-                          >
-                            <div class="class-picker-main">
-                              <div class="class-badges-row">
-                                <span class="tag-chip">{{ proposal.timeLabel }}</span>
-                                @if (count > 0) {
-                                  <span class="level-chip">{{ count }} checked in</span>
-                                }
-                              </div>
-                              <h4>{{ proposal.entry.summary }}</h4>
-                              <span class="note">
-                                {{ proposal.entry.startTime | date: 'EEE, MMM d' }} ·
-                                {{ proposal.entry.startTime | date: 'shortTime' }}
-                                @if (proposal.entry.endTime) {
-                                  – {{ proposal.entry.endTime | date: 'shortTime' }}
-                                }
-                              </span>
-                              @if (proposal.entry.location) {
-                                <span class="note">{{ proposal.entry.location }}</span>
-                              }
-                            </div>
-                          </button>
-
-                          <div class="class-qr-card-actions no-print">
-                            <button
-                              type="button"
-                              class="subtle-button"
-                              (click)="openClassRoster(proposal.entry)"
-                            >
-                              Roster
-                            </button>
-                            <button
-                              type="button"
-                              class="subtle-button"
-                              [attr.aria-expanded]="isExpanded"
-                              (click)="toggleForthcomingQr(proposal.entry.calendarEventId)"
-                            >
-                              <app-icon name="qr_code_2" width="16px" height="16px"></app-icon>
-                              <span>{{ isExpanded ? 'Hide QR' : 'Show QR' }}</span>
-                            </button>
-                          </div>
-                        </div>
-
-                        @if (isExpanded) {
-                          <div class="inline-class-qr-panel">
-                            <app-qr-code
-                              [value]="classQrUrl(proposal.entry)"
-                              [label]="proposal.entry.summary"
-                              [subtitle]="owner.ownerName"
-                              [filename]="owner.ownerId + '-' + proposal.entry.classDate + '-class-qr'"
-                              [compact]="true"
-                              [showPrint]="true"
-                            ></app-qr-code>
-                          </div>
-                        }
-                      </article>
-                    }
-                  </div>
-                }
-              </section>
-            }
+                      }
+                    </article>
+                  }
+                </div>
+              }
+            </section>
           }
-        } @else {
-          <div class="note-box">
-            <p>
-              Configure a Google Class Calendar ID to generate Check-In QR codes. You can still manage student balances and defaults in the other tabs.
-            </p>
-          </div>
         }
+      } @else {
+        <div class="note-box">
+          <p>
+            Configure a Google Class Calendar ID to generate Check-In QR codes.
+          </p>
+        </div>
       }
-
-      @case (AttendanceAdminTab.Roster) {
+    } @else {
+      @switch (activeTab()) {
+        @case (AttendanceAdminTab.Roster) {
         <div class="stats-strip">
           <div class="stat-pill">
             <span class="stat-num">{{ rosterStats().totalCheckIns }}</span>
@@ -1057,6 +1116,7 @@
             }
           </div>
         </section>
+      }
       }
     }
   }

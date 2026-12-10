@@ -1,14 +1,11 @@
 /* class-attendance-admin.ts
  *
- * Attendance & QR Code management page for school owners/managers, instructors,
- * and admins:
- *   - /schools/:schoolId/attendance
+ * Separate QR Codes and Attendance & Balances management views for school
+ * owners/managers, instructors, and admins:
+ *   - /schools/:schoolId/qr-codes       (pageMode = QrCodes)
+ *   - /instructors/:instructorId/qr-codes
+ *   - /schools/:schoolId/attendance     (pageMode = Attendance)
  *   - /instructors/:instructorId/attendance
- *
- * Tabs (`.pill-tabs`):
- *   - QR Codes (`qr`): Permanent Calendar QR poster + per-class QR codes + Sync Index button
- *   - Attendance Roster (`roster`): Attendance log by class or date range, manual check-in,
- *     cancellation, summary stats, and CSV export.
  */
 
 import {
@@ -65,6 +62,11 @@ import {
   toUtcYmd,
 } from '../../../../functions/src/data-model/class-attendance';
 
+export enum AttendanceAdminPageMode {
+  Attendance = 'attendance',
+  QrCodes = 'qr',
+}
+
 export enum AttendanceAdminTab {
   QrCodes = 'qr',
   Roster = 'roster',
@@ -119,9 +121,11 @@ export class ClassAttendanceAdminComponent {
 
   ownerType = input.required<ClassCalendarOwnerType>();
   ownerId = input.required<string>();
+  pageMode = input<AttendanceAdminPageMode>(AttendanceAdminPageMode.Attendance);
   titleLoaded = output<string>();
 
   protected readonly Views = Views;
+  protected readonly AttendanceAdminPageMode = AttendanceAdminPageMode;
   protected readonly AttendanceAdminTab = AttendanceAdminTab;
   protected readonly QrCodeSubTab = QrCodeSubTab;
   protected readonly StudentBalanceFilter = StudentBalanceFilter;
@@ -234,19 +238,118 @@ export class ClassAttendanceAdminComponent {
     );
   });
 
-  private routeView = computed(() =>
+  private attendanceRouteView = computed(() =>
     this.ownerType() === ClassCalendarOwnerType.School
       ? Views.SchoolAttendance
       : Views.InstructorAttendance,
   );
 
+  private qrRouteView = computed(() =>
+    this.ownerType() === ClassCalendarOwnerType.School
+      ? Views.SchoolQrCodes
+      : Views.InstructorQrCodes,
+  );
+
   protected readonly activeTab = computed<AttendanceAdminTab>(() => {
-    const view = this.routeView();
-    const urlTab = this.routingService.signals[view].urlParams.tab();
-    if (urlTab === AttendanceAdminTab.Roster) return AttendanceAdminTab.Roster;
+    const view = this.attendanceRouteView();
+    const urlTab = this.routingService.signals[view]?.urlParams?.tab?.();
     if (urlTab === AttendanceAdminTab.Students) return AttendanceAdminTab.Students;
     if (urlTab === AttendanceAdminTab.Settings) return AttendanceAdminTab.Settings;
-    return AttendanceAdminTab.QrCodes;
+    return AttendanceAdminTab.Roster;
+  });
+
+  // Header "..." action menu state.
+  protected readonly headerMenuOpen = signal(false);
+
+  protected toggleHeaderMenu(): void {
+    this.headerMenuOpen.update((open) => !open);
+  }
+
+  protected closeHeaderMenu(): void {
+    this.headerMenuOpen.set(false);
+  }
+
+  protected syncFromMenu(): void {
+    this.closeHeaderMenu();
+    void this.syncIndexNow();
+  }
+
+  protected readonly classCalendarHref = computed<string | null>(() => {
+    const meta = this.ownerMeta();
+    if (!meta?.calendarId) return null;
+    if (meta.ownerType === ClassCalendarOwnerType.School) {
+      return typeof this.routingService.hrefForView === 'function'
+        ? this.routingService.hrefForView(Views.SchoolCalendarView, {
+            schoolId: meta.ownerId,
+          })
+        : `/calendar/school/${encodeURIComponent(meta.ownerId)}`;
+    }
+    return typeof this.routingService.hrefForView === 'function'
+      ? this.routingService.hrefForView(Views.ClassCalendarView, {
+          instructorId: meta.ownerId,
+        })
+      : `/calendar/instructor/${encodeURIComponent(meta.ownerId)}`;
+  });
+
+  protected readonly qrCodesPageHref = computed<string | null>(() => {
+    const meta = this.ownerMeta();
+    if (!meta) return null;
+    return typeof this.attendanceService.qrCodesPath === 'function'
+      ? this.attendanceService.qrCodesPath(meta.ownerType, meta.ownerId)
+      : `/${meta.ownerType === ClassCalendarOwnerType.School ? 'schools' : 'instructors'}/${encodeURIComponent(meta.ownerId)}/qr-codes`;
+  });
+
+  protected readonly attendancePageHref = computed<string | null>(() => {
+    const meta = this.ownerMeta();
+    if (!meta) return null;
+    return typeof this.attendanceService.attendanceAdminPath === 'function'
+      ? this.attendanceService.attendanceAdminPath(meta.ownerType, meta.ownerId)
+      : `/${meta.ownerType === ClassCalendarOwnerType.School ? 'schools' : 'instructors'}/${encodeURIComponent(meta.ownerId)}/attendance`;
+  });
+
+  protected readonly settingsPageHref = computed<string | null>(() => {
+    const base = this.attendancePageHref();
+    return base ? `${base}?tab=${AttendanceAdminTab.Settings}` : null;
+  });
+
+  protected readonly schoolStudentsHref = computed<string | null>(() => {
+    const meta = this.ownerMeta();
+    if (!meta || meta.ownerType !== ClassCalendarOwnerType.School) return null;
+    return typeof this.routingService.hrefForView === 'function'
+      ? this.routingService.hrefForView(Views.SchoolMembers, {
+          schoolId: meta.ownerId,
+        })
+      : `/school/${encodeURIComponent(meta.ownerId)}/members`;
+  });
+
+  protected readonly editSchoolHref = computed<string | null>(() => {
+    const meta = this.ownerMeta();
+    const u = this.user();
+    if (!meta || !u || meta.ownerType !== ClassCalendarOwnerType.School) return null;
+    const managesSchool =
+      u.schoolsManaged.includes(meta.ownerDocId) ||
+      u.schoolsManaged.includes(meta.ownerId);
+    const targetView = managesSchool ? Views.MySchoolEdit : Views.ManageSchoolEdit;
+    return typeof this.routingService.hrefForView === 'function'
+      ? this.routingService.hrefForView(targetView, { schoolId: meta.ownerId })
+      : `/${managesSchool ? 'my-schools' : 'schools'}/${encodeURIComponent(meta.ownerId)}`;
+  });
+
+  protected readonly ownerPublicProfileHref = computed<string | null>(() => {
+    const meta = this.ownerMeta();
+    if (!meta) return null;
+    if (meta.ownerType === ClassCalendarOwnerType.School) {
+      return typeof this.routingService.hrefForView === 'function'
+        ? this.routingService.hrefForView(Views.SchoolView, {
+            schoolId: meta.ownerId,
+          })
+        : `/school/${encodeURIComponent(meta.ownerId)}`;
+    }
+    return typeof this.routingService.hrefForView === 'function'
+      ? this.routingService.hrefForView(Views.InstructorView, {
+          instructorId: meta.ownerId,
+        })
+      : `/instructor/${encodeURIComponent(meta.ownerId)}`;
   });
 
   protected readonly selectedEventId = signal('');
@@ -300,9 +403,17 @@ export class ClassAttendanceAdminComponent {
   protected readonly settingsSaving = signal(false);
   protected readonly recomputingSummaries = signal(false);
 
-  // Active QR sub-tab (School/Instructor Code vs Today's Classes vs Forthcoming Classes)
+  // Active QR sub-tab (School/Instructor QR vs Today vs Forthcoming)
   // and currently expanded forthcoming class event ID.
-  protected readonly qrSubTab = signal<QrCodeSubTab>(QrCodeSubTab.Calendar);
+  protected readonly qrSubTabLocal = signal<QrCodeSubTab>(QrCodeSubTab.Calendar);
+  protected readonly qrSubTab = computed<QrCodeSubTab>(() => {
+    const view = this.qrRouteView();
+    const urlTab = this.routingService.signals[view]?.urlParams?.tab?.();
+    if (urlTab === QrCodeSubTab.Today) return QrCodeSubTab.Today;
+    if (urlTab === QrCodeSubTab.Forthcoming) return QrCodeSubTab.Forthcoming;
+    if (urlTab === QrCodeSubTab.Calendar) return QrCodeSubTab.Calendar;
+    return this.qrSubTabLocal();
+  });
   protected readonly expandedForthcomingEventId = signal<string | null>(null);
 
   // Manual check-in state.
@@ -386,8 +497,16 @@ export class ClassAttendanceAdminComponent {
     );
   }
 
+  protected classRosterHref(cls: ClassIndexEntry): string {
+    const base = this.attendancePageHref();
+    if (!base) return '';
+    return `${base}?tab=${AttendanceAdminTab.Roster}&eventId=${encodeURIComponent(cls.calendarEventId)}`;
+  }
+
   protected setQrSubTab(tab: QrCodeSubTab): void {
-    this.qrSubTab.set(tab);
+    this.qrSubTabLocal.set(tab);
+    const view = this.qrRouteView();
+    this.routingService.signals[view]?.urlParams?.tab?.set(tab);
   }
 
   protected toggleForthcomingQr(eventId: string): void {
@@ -563,10 +682,30 @@ export class ClassAttendanceAdminComponent {
   constructor() {
     // Sync URL eventId filter when landing directly on a class roster link.
     effect(() => {
-      const view = this.routeView();
-      const urlEventId = this.routingService.signals[view].urlParams.eventId();
+      if (this.pageMode() !== AttendanceAdminPageMode.Attendance) return;
+      const view = this.attendanceRouteView();
+      const urlEventId = this.routingService.signals[view]?.urlParams?.eventId?.();
       if (urlEventId) {
         this.selectedEventId.set(urlEventId);
+      }
+    });
+
+    // Backward-compatibility redirect: legacy /attendance?tab=qr links redirect
+    // to the dedicated QR Codes page (/schools/:id/qr-codes or /instructors/:id/qr-codes).
+    effect(() => {
+      if (this.pageMode() !== AttendanceAdminPageMode.Attendance) return;
+      const meta = this.ownerMeta();
+      const view = this.attendanceRouteView();
+      const urlTab = this.routingService.signals[view]?.urlParams?.tab?.();
+      if (
+        meta?.ownerId &&
+        urlTab === AttendanceAdminTab.QrCodes &&
+        typeof this.routingService.navigateTo === 'function'
+      ) {
+        const target = this.qrCodesPageHref();
+        if (target) {
+          this.routingService.navigateTo(target, { replaceState: true });
+        }
       }
     });
 
@@ -645,10 +784,11 @@ export class ClassAttendanceAdminComponent {
       this.selectableMembersSet.setEntries([...scoped.values()]);
     });
 
-    // Auto-redirect /instructors/:id/attendance to /schools/:schoolId/attendance
+    // Auto-redirect /instructors/:id/{attendance,qr-codes} to /schools/:schoolId/{attendance,qr-codes}
     // when the instructor shares a calendar with an associated school.
     effect(() => {
       const meta = this.ownerMeta();
+      const mode = this.pageMode();
       if (
         this.ownerType() === ClassCalendarOwnerType.Instructor &&
         meta?.ownerType === ClassCalendarOwnerType.School &&
@@ -656,9 +796,26 @@ export class ClassAttendanceAdminComponent {
         typeof this.routingService.navigateTo === 'function'
       ) {
         const params = new URLSearchParams();
+        if (mode === AttendanceAdminPageMode.QrCodes) {
+          const urlTab = this.routingService.signals[Views.InstructorQrCodes]?.urlParams?.tab?.();
+          if (urlTab) params.set('tab', urlTab);
+          const queryStr = params.toString();
+          const basePath = `/schools/${encodeURIComponent(meta.ownerId)}/qr-codes`;
+          this.routingService.navigateTo(queryStr ? `${basePath}?${queryStr}` : basePath, {
+            replaceState: true,
+          });
+          return;
+        }
         const urlTab = this.routingService.signals[Views.InstructorAttendance]?.urlParams?.tab?.();
         const urlEventId =
           this.routingService.signals[Views.InstructorAttendance]?.urlParams?.eventId?.();
+        if (urlTab === AttendanceAdminTab.QrCodes) {
+          this.routingService.navigateTo(
+            `/schools/${encodeURIComponent(meta.ownerId)}/qr-codes`,
+            { replaceState: true },
+          );
+          return;
+        }
         if (urlTab) params.set('tab', urlTab);
         if (urlEventId) params.set('eventId', urlEventId);
         const queryStr = params.toString();
@@ -674,8 +831,13 @@ export class ClassAttendanceAdminComponent {
     effect((onCleanup) => {
       const meta = this.ownerMeta();
       const allowed = this.canManage();
+      const mode = this.pageMode();
       if (!meta) return;
-      this.titleLoaded.emit(`${meta.ownerName} – Attendance & Balances`);
+      this.titleLoaded.emit(
+        mode === AttendanceAdminPageMode.QrCodes
+          ? `${meta.ownerName} – QR Codes`
+          : `${meta.ownerName} – Attendance & Balances`,
+      );
       if (!allowed) return;
 
       const ownerKey = `${meta.ownerType}:${meta.ownerId}:${meta.ownerDocId}`;
@@ -784,14 +946,14 @@ export class ClassAttendanceAdminComponent {
   private readonly autoSyncedCalendarKeys = new Set<string>();
 
   protected setActiveTab(tab: AttendanceAdminTab): void {
-    const view = this.routeView();
-    this.routingService.signals[view].urlParams.tab.set(tab);
+    const view = this.attendanceRouteView();
+    this.routingService.signals[view]?.urlParams?.tab?.set(tab);
   }
 
   protected selectEventFilter(eventId: string): void {
     this.selectedEventId.set(eventId);
-    const view = this.routeView();
-    this.routingService.signals[view].urlParams.eventId.set(eventId);
+    const view = this.attendanceRouteView();
+    this.routingService.signals[view]?.urlParams?.eventId?.set(eventId);
   }
 
   private applyCalendarSettings(s: ClassCalendarSettings): void {
@@ -809,6 +971,13 @@ export class ClassAttendanceAdminComponent {
   }
 
   protected openClassRoster(entry: ClassIndexEntry): void {
+    if (this.pageMode() === AttendanceAdminPageMode.QrCodes) {
+      const target = this.classRosterHref(entry);
+      if (target && typeof this.routingService.navigateTo === 'function') {
+        this.routingService.navigateTo(target);
+      }
+      return;
+    }
     this.selectEventFilter(entry.calendarEventId);
     this.setActiveTab(AttendanceAdminTab.Roster);
   }
