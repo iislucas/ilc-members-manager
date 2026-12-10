@@ -55,6 +55,7 @@ import {
   SupportThreadStatus,
   getAdminDisplaySubject,
   getAdminReferenceSubject,
+  supportDaysUntilPurge,
 } from '../../../../functions/src/data-model/support';
 
 export type SupportTimelineItem =
@@ -104,6 +105,11 @@ export class AdminSupportThreadComponent {
   readonly categoryLabels = SUPPORT_CATEGORY_LABELS;
   readonly adminDisplaySubject = getAdminDisplaySubject;
   readonly adminReferenceSubject = getAdminReferenceSubject;
+  readonly daysUntilPurge = supportDaysUntilPurge;
+
+  isDeletedStatus(status: SupportThreadStatus): boolean {
+    return status === SupportThreadStatus.Deleted || status === SupportThreadStatus.Archived;
+  }
   readonly editorFeatures: MarkdownFeature[] = [
     'bold',
     'italic',

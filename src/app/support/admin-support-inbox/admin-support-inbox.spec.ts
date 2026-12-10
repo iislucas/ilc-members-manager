@@ -106,7 +106,7 @@ describe('AdminSupportInboxComponent', () => {
     fixture.detectChanges();
   });
 
-  it('computes queue counts, merges Completed into Archived, omits Sync Email button, and uses standard search input', () => {
+  it('computes queue counts with Completed and Deleted tabs, omits Sync Email button, and uses standard search input', () => {
     emitThreads([
       makeThread({ docId: 'thr_open', status: SupportThreadStatus.Open, channel: SupportChannel.Email }),
       makeThread({
@@ -125,24 +125,35 @@ describe('AdminSupportInboxComponent', () => {
         assigneeEmail: 'yen@iliqchuan.com',
       }),
       makeThread({
-        docId: 'thr_archived',
+        docId: 'thr_deleted_spam',
         requesterSpecifiedSubject: 'Spam newsletter',
+        status: SupportThreadStatus.Deleted,
+        isSpam: true,
+        deletedAt: '2026-12-09T00:00:00.000Z',
+        purgeAfterAt: new Date(Date.now() + 20 * 24 * 60 * 60 * 1000).toISOString(),
+      }),
+      makeThread({
+        docId: 'thr_legacy_archived',
+        requesterSpecifiedSubject: 'Old archived thread',
         status: SupportThreadStatus.Archived,
       }),
     ]);
     fixture.detectChanges();
 
     const el = fixture.nativeElement as HTMLElement;
-    // Sync Email button and separate Completed tab are removed
+    // Sync Email button and Archived tab are removed; Completed & Deleted tabs exist
     expect(el.textContent).not.toContain('Sync Email');
-    expect(el.querySelector('.pill-tab[data-label="Completed"]')).toBeNull();
+    expect(el.querySelector('.pill-tab[data-label="Archived"]')).toBeNull();
+    expect(el.querySelector('.pill-tab[data-label="Completed"]')).toBeTruthy();
+    expect(el.querySelector('.pill-tab[data-label="Deleted"]')).toBeTruthy();
     // Standard text input inside .list-search-header .search-box
     expect(el.querySelector('.list-search-header .search-box input[type="text"]')).toBeTruthy();
 
     expect(component.unassignedCount()).toBe(1);
     expect(component.mineCount()).toBe(1);
     expect(component.allOpenCount()).toBe(2);
-    expect(component.archivedCount()).toBe(2);
+    expect(component.completedCount()).toBe(1);
+    expect(component.deletedCount()).toBe(2);
 
     // Default tab is unassigned
     expect(component.filteredThreads().map((t) => t.docId)).toEqual(['thr_open']);
@@ -156,10 +167,20 @@ describe('AdminSupportInboxComponent', () => {
     component.selectTab('all');
     expect(component.filteredThreads().length).toBe(2);
 
-    // Archived tab holds both Completed and Archived threads
-    component.selectTab('archived');
+    // Completed tab holds Completed threads
+    component.selectTab('completed');
     fixture.detectChanges();
-    expect(component.filteredThreads().map((t) => t.docId)).toEqual(['thr_done', 'thr_archived']);
+    expect(component.filteredThreads().map((t) => t.docId)).toEqual(['thr_done']);
+
+    // Deleted tab holds Deleted (including Spam) and legacy Archived threads
+    component.selectTab('deleted');
+    fixture.detectChanges();
+    expect(component.filteredThreads().map((t) => t.docId)).toEqual([
+      'thr_deleted_spam',
+      'thr_legacy_archived',
+    ]);
+    expect(el.querySelector('.spam-chip')?.textContent?.trim()).toBe('Spam');
+    expect(el.textContent).toContain('Deletes in 20 days');
 
     component.selectTab('all');
     component.channelFilter.set(SupportChannel.Email);
@@ -173,11 +194,11 @@ describe('AdminSupportInboxComponent', () => {
     expect(component.filteredThreads().map((t) => t.docId)).toEqual(['thr_mine']);
   });
 
-  it('maps legacy ?tab=completed URL param to the Archived tab', () => {
-    mockRouting.signals[Views.AdminSupportInbox].urlParams.tab.set('completed');
+  it('maps legacy ?tab=archived URL param to the Completed tab', () => {
+    mockRouting.signals[Views.AdminSupportInbox].urlParams.tab.set('archived');
     const secondFixture = TestBed.createComponent(AdminSupportInboxComponent);
     secondFixture.detectChanges();
-    expect(secondFixture.componentInstance.activeTab()).toBe('archived');
+    expect(secondFixture.componentInstance.activeTab()).toBe('completed');
   });
 
   it('quick-accepts an unassigned thread and navigates into it', async () => {
@@ -192,9 +213,13 @@ describe('AdminSupportInboxComponent', () => {
     expect(mockRouting.navigateTo).toHaveBeenCalledWith('admin/support/thr_open');
   });
 
-  it('opens the vertical "..." menu on a thread row and runs Mark Complete directly from the inbox', async () => {
-    const openThread = makeThread({ docId: 'thr_open', status: SupportThreadStatus.Open });
-    emitThreads([openThread]);
+  it('exposes Mark as Spam, Delete, Mark Complete, and Reopen in the vertical "..." menu across tabs', async () => {
+    const completedThread = makeThread({
+      docId: 'thr_done',
+      status: SupportThreadStatus.Completed,
+    });
+    emitThreads([completedThread]);
+    component.selectTab('completed');
     fixture.detectChanges();
 
     const el = fixture.nativeElement as HTMLElement;
@@ -208,39 +233,50 @@ describe('AdminSupportInboxComponent', () => {
       el.querySelectorAll('.thread-actions-menu button.menu-item'),
     ) as HTMLButtonElement[];
     const labels = menuItems.map((b) => b.textContent?.trim());
-    expect(labels).toContain("I'll handle this");
-    expect(labels).toContain('Mark Complete');
-    expect(labels).toContain('Archive / Spam');
+    expect(labels).toContain('Reopen');
+    expect(labels).toContain('Mark as Spam');
+    expect(labels).toContain('Delete');
 
-    const completeBtn = menuItems.find((b) => b.textContent?.includes('Mark Complete'))!;
-    completeBtn.click();
+    // Mark as Spam moves it to Deleted with Spam label
+    const spamBtn = menuItems.find((b) => b.textContent?.includes('Mark as Spam'))!;
+    spamBtn.click();
     await Promise.resolve();
     fixture.detectChanges();
 
     expect(mockSupportService.updateStatus).toHaveBeenCalledWith({
-      threadId: 'thr_open',
-      action: 'complete',
+      threadId: 'thr_done',
+      action: 'mark_spam',
     });
     expect(component.openMenuThreadId()).toBeNull();
-    expect(component.statusMessage()).toContain('moved to Archived');
+    expect(component.statusMessage()).toContain('as spam and moved to Deleted');
     expect(mockRouting.navigateTo).not.toHaveBeenCalled();
 
-    // Once Firestore updates thread to Completed, it leaves Unassigned and appears in Archived
-    emitThreads([{ ...openThread, status: SupportThreadStatus.Completed }]);
+    // Once Firestore updates thread to Deleted + isSpam, it moves from Completed to Deleted
+    emitThreads([
+      {
+        ...completedThread,
+        status: SupportThreadStatus.Deleted,
+        isSpam: true,
+        purgeAfterAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
+      },
+    ]);
     fixture.detectChanges();
-    expect(component.unassignedCount()).toBe(0);
-    expect(component.archivedCount()).toBe(1);
-    component.selectTab('archived');
+    expect(component.completedCount()).toBe(0);
+    expect(component.deletedCount()).toBe(1);
+    component.selectTab('deleted');
     fixture.detectChanges();
-    expect(component.filteredThreads().map((t) => t.docId)).toEqual(['thr_open']);
+    expect(component.filteredThreads().map((t) => t.docId)).toEqual(['thr_done']);
+    expect(el.querySelector('.spam-chip')?.textContent?.trim()).toBe('Spam');
 
-    // Inside Archived, the "..." menu exposes Reopen
-    const archivedTrigger = el.querySelector('.thread-menu-trigger') as HTMLButtonElement;
-    archivedTrigger.click();
+    // Inside Deleted, "..." menu exposes Reopen (and hides redundant Delete / Mark as Spam)
+    const deletedTrigger = el.querySelector('.thread-menu-trigger') as HTMLButtonElement;
+    deletedTrigger.click();
     fixture.detectChanges();
-    const archivedLabels = Array.from(
+    const deletedLabels = Array.from(
       el.querySelectorAll('.thread-actions-menu button.menu-item'),
     ).map((b) => b.textContent?.trim());
-    expect(archivedLabels).toContain('Reopen');
+    expect(deletedLabels).toContain('Reopen');
+    expect(deletedLabels).not.toContain('Mark as Spam');
+    expect(deletedLabels).not.toContain('Delete');
   });
 });

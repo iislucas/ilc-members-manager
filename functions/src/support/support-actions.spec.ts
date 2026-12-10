@@ -10,6 +10,7 @@ import {
   linkSupportThreadMemberCore,
   markSupportMessagesViewedCore,
   markSupportThreadReadCore,
+  purgeExpiredDeletedSupportThreadsCore,
   replyToSupportThreadCore,
   SupportCallerContext,
   updateSupportThreadStatusCore,
@@ -105,6 +106,9 @@ class MemFirestore {
         if (!cur) throw new Error(`NOT_FOUND: ${path}`);
         self.docs.set(path, applyFieldUpdates(cur, patch));
       },
+      async delete() {
+        self.docs.delete(path);
+      },
       collection(sub: string) {
         return self.makeCollRef(`${path}/${sub}`);
       },
@@ -130,7 +134,8 @@ class MemFirestore {
           items = items.filter((item) => {
             const v = item.data[f.field];
             if (f.op === '==') return v === f.value;
-            if (f.op === '>=') return String(v ?? '') >= String(f.value ?? '');
+            if (f.op === '>=') return v !== undefined && String(v) >= String(f.value ?? '');
+            if (f.op === '<=') return v !== undefined && String(v) <= String(f.value ?? '');
             if (f.op === 'array-contains') return Array.isArray(v) && v.includes(f.value);
             return true;
           });
@@ -140,6 +145,7 @@ class MemFirestore {
         }
         const docs = items.map((item) => ({
           id: item.id,
+          ref: self.makeDocRef(`${collPath}/${item.id}`),
           exists: true,
           data: () => ({ ...item.data }),
         }));
@@ -181,6 +187,9 @@ class MemFirestore {
           },
           update(ref: { update: (d: DocData) => Promise<void> }, data: DocData) {
             ops.push(() => ref.update(data));
+          },
+          delete(ref: { delete: () => Promise<void> }) {
+            ops.push(() => ref.delete());
           },
           async commit() {
             for (const op of ops) await op();
@@ -1070,5 +1079,80 @@ describe('support-actions', () => {
 
     const notes = mem.listCollection(`support_threads/${created.threadId}/internal_notes`);
     expect(notes.some((n) => String(n.data.bodyText).includes('removed attachment "wrong.png"'))).toBe(true);
+  });
+
+  it('moves threads to Deleted on delete/mark_spam with 30-day purgeAfterAt, clears on reopen, and permanently purges after 30 days', async () => {
+    const created = await createSupportThreadCore(db, memberNik, {
+      subject: 'Buy cheap watches',
+      bodyText: 'Spam offer with attachment',
+      attachments: [
+        {
+          id: 'att_spam',
+          fileName: 'promo.png',
+          contentType: 'image/png',
+          sizeBytes: 300,
+          storagePath: 'support/pending/me@nik-orlov.com/promo.png',
+        },
+      ],
+    });
+
+    // 1. Mark as Spam -> status=deleted, isSpam=true, purgeAfterAt ~30 days out
+    const spamRes = await updateSupportThreadStatusCore(db, adminLucas, {
+      threadId: created.threadId,
+      action: 'mark_spam',
+    });
+    expect(spamRes.status).toBe(SupportThreadStatus.Deleted);
+    const spamDoc = mem.getDoc(`support_threads/${created.threadId}`)!;
+    expect(spamDoc.status).toBe(SupportThreadStatus.Deleted);
+    expect(spamDoc.isSpam).toBe(true);
+    expect(typeof spamDoc.deletedAt).toBe('string');
+    expect(typeof spamDoc.purgeAfterAt).toBe('string');
+    const diffDays =
+      (Date.parse(String(spamDoc.purgeAfterAt)) - Date.parse(String(spamDoc.deletedAt))) /
+      (24 * 60 * 60 * 1000);
+    expect(Math.round(diffDays)).toBe(30);
+
+    // 2. Reopen restores thread and clears deletedAt, purgeAfterAt, and isSpam
+    const reopenRes = await updateSupportThreadStatusCore(db, adminLucas, {
+      threadId: created.threadId,
+      action: 'reopen',
+    });
+    expect(reopenRes.status).toBe(SupportThreadStatus.Open);
+    const reopenedDoc = mem.getDoc(`support_threads/${created.threadId}`)!;
+    expect(reopenedDoc.deletedAt).toBeUndefined();
+    expect(reopenedDoc.purgeAfterAt).toBeUndefined();
+    expect(reopenedDoc.isSpam).toBeUndefined();
+
+    // 3. Re-mark as spam and test scheduled 30-day purge
+    await updateSupportThreadStatusCore(db, adminLucas, {
+      threadId: created.threadId,
+      action: 'mark_spam',
+    });
+
+    const deletedFiles: string[] = [];
+    // Before 30 days: thread stays intact
+    const earlyPurge = await purgeExpiredDeletedSupportThreadsCore(
+      db,
+      new Date().toISOString(),
+      async (p) => {
+        deletedFiles.push(p);
+      },
+    );
+    expect(earlyPurge.purgedThreads).toBe(0);
+    expect(mem.getDoc(`support_threads/${created.threadId}`)).toBeDefined();
+
+    // After 30 days: thread, messages, internal notes, and attachments are permanently deleted
+    const after31Days = new Date(Date.now() + 31 * 24 * 60 * 60 * 1000).toISOString();
+    const finalPurge = await purgeExpiredDeletedSupportThreadsCore(db, after31Days, async (p) => {
+      deletedFiles.push(p);
+    });
+    expect(finalPurge.purgedThreads).toBe(1);
+    expect(finalPurge.purgedMessages).toBe(1);
+    expect(finalPurge.purgedNotes).toBeGreaterThanOrEqual(3);
+    expect(finalPurge.deletedFiles).toBe(1);
+    expect(deletedFiles).toEqual(['support/pending/me@nik-orlov.com/promo.png']);
+    expect(mem.getDoc(`support_threads/${created.threadId}`)).toBeUndefined();
+    expect(mem.listCollection(`support_threads/${created.threadId}/messages`)).toEqual([]);
+    expect(mem.listCollection(`support_threads/${created.threadId}/internal_notes`)).toEqual([]);
   });
 });

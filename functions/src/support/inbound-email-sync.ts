@@ -152,6 +152,58 @@ export function parseAddressHeader(raw: string): { name: string; email: string }
 }
 
 /**
+ * Parses a comma-separated RFC 5322 recipient header (`To:` / `Cc:`) into
+ * deduplicated `{ name, email }` entries, preserving quoted display names
+ * that contain commas (e.g. `"Dixon, Lucas" <lucas@iliqchuan.com>`).
+ */
+export function parseAddressListHeader(raw: string): Array<{ name: string; email: string }> {
+  const input = (raw || '').trim();
+  if (!input) return [];
+
+  const parts: string[] = [];
+  let current = '';
+  let inQuotes = false;
+  let escaped = false;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
+    if (escaped) {
+      current += ch;
+      escaped = false;
+      continue;
+    }
+    if (ch === '\\' && inQuotes) {
+      current += ch;
+      escaped = true;
+      continue;
+    }
+    if (ch === '"') {
+      inQuotes = !inQuotes;
+      current += ch;
+      continue;
+    }
+    if (ch === ',' && !inQuotes) {
+      parts.push(current);
+      current = '';
+      continue;
+    }
+    current += ch;
+  }
+  if (current.trim()) {
+    parts.push(current);
+  }
+
+  const seen = new Set<string>();
+  const results: Array<{ name: string; email: string }> = [];
+  for (const part of parts) {
+    const parsed = parseAddressHeader(part);
+    if (!parsed.email || seen.has(parsed.email)) continue;
+    seen.add(parsed.email);
+    results.push(parsed);
+  }
+  return results;
+}
+
+/**
  * Resolves the real external sender for Google Groups DMARC-rewritten messages
  * (e.g. `From: "'Chris' via web-helper-team" <web-helper-team@iliqchuan.com>`
  * with `Reply-To: christoferw@yahoo.com` or `X-Original-Sender`).
@@ -432,11 +484,38 @@ export async function ingestInboundEmailMessage(
   const resolvedMember = await resolveMemberByEmailOptional(db, sender.email);
   const senderIsAdmin = await isActiveAdminEmail(db, sender.email);
 
-  // 3b. Never turn an admin's own outgoing/CC'd email into a new support request
-  //     or blast notifications to other admins. Replies from an admin that match
-  //     an existing support thread still append to keep thread history intact.
+  // 3b. When an admin sends an email that doesn't match an existing thread:
+  //     - If they included a non-admin external person in To/Cc alongside
+  //       web-helper-team@ or support@ (looping support into a conversation
+  //       with someone), DO create the thread in the admin inbox with the
+  //       external person as requester and the sending admin as assignee
+  //       (without notifying other admins).
+  //     - If all recipients are only web-helper-team@, support@, or other
+  //       admins (internal admin mail), skip it so it doesn't create noise.
+  let adminLoopedExternalRecipient: { name: string; email: string } | null = null;
   if (!existingThread && senderIsAdmin) {
-    return { action: 'skipped', reason: 'admin_initiated_email' };
+    const candidateRecipients = [
+      ...parseAddressListHeader(parsed.toRaw),
+      ...parseAddressListHeader(parsed.ccRaw),
+    ];
+    for (const recipient of candidateRecipients) {
+      if (
+        recipient.email === groupEmail ||
+        recipient.email === portalFromEmail ||
+        recipient.email === sender.email
+      ) {
+        continue;
+      }
+      if (await isActiveAdminEmail(db, recipient.email)) {
+        continue;
+      }
+      adminLoopedExternalRecipient = recipient;
+      break;
+    }
+
+    if (!adminLoopedExternalRecipient) {
+      return { action: 'skipped', reason: 'admin_initiated_email' };
+    }
   }
 
   const threadRef = existingThread
@@ -525,22 +604,46 @@ export async function ingestInboundEmailMessage(
 
   if (!existingThread) {
     const subject = (parsed.subject || '(No Subject)').trim().slice(0, 200);
+    const externalMember = adminLoopedExternalRecipient
+      ? await resolveMemberByEmailOptional(db, adminLoopedExternalRecipient.email)
+      : null;
+    const requesterEmail = adminLoopedExternalRecipient
+      ? adminLoopedExternalRecipient.email
+      : sender.email;
+    const requesterMember = adminLoopedExternalRecipient ? externalMember : resolvedMember;
+    const requesterName = adminLoopedExternalRecipient
+      ? externalMember?.name ||
+        adminLoopedExternalRecipient.name ||
+        adminLoopedExternalRecipient.email.split('@')[0] ||
+        adminLoopedExternalRecipient.email
+      : authorName;
+
     const threadDoc: Omit<SupportThread, 'docId'> = {
       requesterSpecifiedSubject: subject,
-      status: SupportThreadStatus.Open,
+      status: adminLoopedExternalRecipient
+        ? SupportThreadStatus.WaitingOnMember
+        : SupportThreadStatus.Open,
       channel: SupportChannel.Email,
       category: inferCategoryFromSubject(subject, cleanText),
-      requesterEmail: sender.email,
-      requesterName: authorName,
-      ...(resolvedMember?.memberDocId ? { memberDocId: resolvedMember.memberDocId } : {}),
-      ...(resolvedMember?.memberId ? { memberId: resolvedMember.memberId } : {}),
+      requesterEmail,
+      requesterName,
+      ...(requesterMember?.memberDocId ? { memberDocId: requesterMember.memberDocId } : {}),
+      ...(requesterMember?.memberId ? { memberId: requesterMember.memberId } : {}),
+      ...(adminLoopedExternalRecipient
+        ? {
+            assigneeEmail: sender.email,
+            assigneeName: authorName,
+            ...(resolvedMember?.memberDocId ? { assigneeMemberDocId: resolvedMember.memberDocId } : {}),
+            acceptedAt: nowIso,
+          }
+        : {}),
       lastMessagePreview: makeSupportPreview(cleanText),
       lastMessageAt: nowIso,
       lastMessageRole: authorRole,
       messageCount: 1,
       internalNoteCount: 0,
       hasAttachments: storedAttachments.length > 0,
-      unreadByAdmin: true,
+      unreadByAdmin: !adminLoopedExternalRecipient,
       unreadByMember: false,
       ...(parsed.gmailThreadId
         ? { emailThreadId: parsed.gmailThreadId, emailThreadIds: [parsed.gmailThreadId] }
@@ -558,33 +661,40 @@ export async function ingestInboundEmailMessage(
     batch.set(messageRef, messageDoc);
     await batch.commit();
 
-    const admins = await getActiveAdmins(db);
-    const memberBadge = resolvedMember?.memberId ? ` (${resolvedMember.memberId})` : '';
-    const snippet = makeSupportNotificationSnippet(cleanText);
-    await notifyMemberDocIds(
-      db,
-      admins.flatMap((a) => a.memberDocIds),
-      {
-        kind: NotificationKind.SupportThreadNew,
-        audience: NotificationAudience.Admin,
-        markdown: `New support email: [${subject}](/admin/support/${threadRef.id}) — **${authorName}${memberBadge}**: "${snippet}"`,
-        createdAt: nowIso,
-        dismissed: false,
-        data: {
-          threadId: threadRef.id,
-          subject,
-          messageId: messageRef.id,
-          requesterName: authorName,
-          actorName: authorName,
-          latestSnippet: snippet,
+    // Only notify admins when an external requester initiated the conversation
+    if (!adminLoopedExternalRecipient) {
+      const admins = await getActiveAdmins(db);
+      const memberBadge = requesterMember?.memberId ? ` (${requesterMember.memberId})` : '';
+      const snippet = makeSupportNotificationSnippet(cleanText);
+      await notifyMemberDocIds(
+        db,
+        admins.flatMap((a) => a.memberDocIds),
+        {
+          kind: NotificationKind.SupportThreadNew,
+          audience: NotificationAudience.Admin,
+          markdown: `New support email: [${subject}](/admin/support/${threadRef.id}) — **${requesterName}${memberBadge}**: "${snippet}"`,
+          createdAt: nowIso,
+          dismissed: false,
+          data: {
+            threadId: threadRef.id,
+            subject,
+            messageId: messageRef.id,
+            requesterName,
+            actorName: requesterName,
+            latestSnippet: snippet,
+          },
         },
-      },
-    );
+      );
+    }
 
     return { action: 'created', threadId: threadRef.id, messageId: messageRef.id };
   }
 
   // Appending to an existing thread
+  if (!senderIsAdmin && existingThread.isSpam) {
+    return { action: 'skipped', reason: 'spam_thread_reply', threadId: existingThread.docId };
+  }
+
   const wasCompleted = existingThread.status === SupportThreadStatus.Completed;
   const assigneeIds = await resolveAssigneeMemberDocIds(db, existingThread);
   const ownerStillAdmin =
