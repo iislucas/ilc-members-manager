@@ -210,40 +210,82 @@ button.attachment-image-remove-btn {
   min-width: 0;
 }
 
+.composer-actions {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-end;
+  gap: 0.25rem;
+  flex-shrink: 0;
+
+  &.stacked {
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.15rem;
+
+    button.composer-more-btn {
+      width: 32px;
+      height: 26px;
+      min-height: 26px;
+    }
+  }
+}
+
 .composer-more-wrap {
   position: relative;
   flex-shrink: 0;
   display: flex;
-  align-items: flex-end;
+  align-items: center;
+  justify-content: center;
 }
 
 button.composer-more-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: $composer-control-height;
+  width: 30px;
   height: $composer-control-height;
   min-height: $composer-control-height;
   padding: 0;
   margin: 0;
-  border: 1px solid v.$border-color-light;
+  border: none;
   border-radius: 6px;
-  background-color: v.$theme-bg-color;
-  color: v.$text-secondary;
+  background-color: transparent;
+  box-shadow: none;
+  color: v.$text-muted;
   cursor: pointer;
   box-sizing: border-box;
   line-height: 1;
-  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  transition: background-color 0.15s ease, color 0.15s ease;
 
   &:hover:not(:disabled) {
     background-color: v.$button-hover-bg-color;
-    border-color: v.$border-color-light;
+    border: none;
+    border-color: transparent;
+    box-shadow: none;
     color: v.$text-primary;
+  }
+
+  &:active:not(:disabled) {
+    background-color: v.$button-hover-bg-color;
+    border: none;
+    box-shadow: none;
+    transform: none;
+  }
+
+  &:focus:not(:focus-visible) {
+    outline: none;
+  }
+
+  &:focus-visible {
+    outline: 2px solid v.$heading-accent-color;
+    outline-offset: -2px;
   }
 
   &.active {
     background-color: v.$button-hover-bg-color;
-    border-color: v.$heading-accent-color;
+    border: none;
+    box-shadow: none;
     color: v.$heading-accent-color;
   }
 }
