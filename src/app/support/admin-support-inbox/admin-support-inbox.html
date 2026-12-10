@@ -38,17 +38,6 @@
       type="button"
       role="tab"
       class="pill-tab"
-      data-label="Completed"
-      [class.active]="activeTab() === 'completed'"
-      [attr.aria-selected]="activeTab() === 'completed'"
-      (click)="selectTab('completed')"
-    >
-      Completed ({{ completedCount() }})
-    </button>
-    <button
-      type="button"
-      role="tab"
-      class="pill-tab"
       data-label="Archived"
       [class.active]="activeTab() === 'archived'"
       [attr.aria-selected]="activeTab() === 'archived'"
@@ -58,9 +47,8 @@
     </button>
   </div>
 
-  <!-- Compact toolbar: rollout stage link (when not Public) + Sync Email -->
-  <div class="inbox-toolbar">
-    @if (featureFlags.supportChatStage() !== FeatureRolloutStage.Public) {
+  @if (featureFlags.supportChatStage() !== FeatureRolloutStage.Public) {
+    <div class="inbox-toolbar">
       <a
         class="button subtle-button"
         [href]="featureSettingsHref()"
@@ -69,14 +57,30 @@
         <span class="admin-chip">Rollout: {{ rolloutStageLabels[featureFlags.supportChatStage()] }}</span>
         <span>Manage</span>
       </a>
-    }
+    </div>
+  }
 
-    <button type="button" [disabled]="isSyncing()" (click)="syncEmailNow()">
-      <app-icon name="sync" width="18px" height="18px"></app-icon>
-      <span>{{ isSyncing() ? 'Syncing...' : 'Sync Email' }}</span>
-    </button>
+  <!-- Standard global search header -->
+  <div class="list-search-header inbox-search-header">
+    <div class="search-box">
+      <app-icon name="search" class="search-icon"></app-icon>
+      <input
+        type="text"
+        placeholder="Search by name, email, member ID, or subject..."
+        [ngModel]="searchQuery()"
+        (ngModelChange)="searchQuery.set($event)"
+      />
+    </div>
+    <select
+      aria-label="Filter by channel"
+      [ngModel]="channelFilter()"
+      (ngModelChange)="channelFilter.set($event)"
+    >
+      <option value="all">All Channels</option>
+      <option [value]="SupportChannel.Email">Email (web-helper-team)</option>
+      <option [value]="SupportChannel.InApp">In-App Chat</option>
+    </select>
   </div>
-  <app-activity-bar [active]="isSyncing()" label="Syncing email..."></app-activity-bar>
 
   @if (errorMessage()) {
     <div class="error-container" role="alert">
@@ -95,28 +99,6 @@
       </div>
     </div>
   }
-
-  <!-- Standard global search header -->
-  <div class="list-search-header">
-    <div class="search-box">
-      <app-icon name="search" class="search-icon"></app-icon>
-      <input
-        type="search"
-        placeholder="Search by name, email, member ID, or subject..."
-        [ngModel]="searchQuery()"
-        (ngModelChange)="searchQuery.set($event)"
-      />
-    </div>
-    <select
-      aria-label="Filter by channel"
-      [ngModel]="channelFilter()"
-      (ngModelChange)="channelFilter.set($event)"
-    >
-      <option value="all">All Channels</option>
-      <option [value]="SupportChannel.Email">Email (web-helper-team)</option>
-      <option [value]="SupportChannel.InApp">In-App Chat</option>
-    </select>
-  </div>
 
   @if (isLoading()) {
     <app-spinner>Loading support conversations...</app-spinner>
@@ -145,47 +127,154 @@
   } @else {
     <div class="inbox-thread-list">
       @for (thread of filteredThreads(); track thread.docId) {
-        <a
+        @let isBusy = busyThreadId() === thread.docId;
+        @let isMenuOpen = openMenuThreadId() === thread.docId;
+        <div
           class="inbox-thread-row"
           [class.unread]="thread.unreadByAdmin"
-          [href]="threadHref(thread.docId)"
+          [class.menu-open]="isMenuOpen"
         >
-          <div class="thread-top">
-            <div class="thread-subject-group">
-              <span class="thread-subject">
-                @if (thread.unreadByAdmin) {
-                  <span class="unread-dot" aria-label="Unread"></span>
+          <div class="thread-row-main">
+            <a class="thread-row-link" [href]="threadHref(thread.docId)">
+              <div class="thread-top">
+                <div class="thread-subject-group">
+                  <span class="thread-subject">
+                    @if (thread.unreadByAdmin) {
+                      <span class="unread-dot" aria-label="Unread"></span>
+                    }
+                    <span class="identifier-chip">
+                      {{ thread.channel === SupportChannel.Email ? 'Email' : 'In-App' }}
+                    </span>
+                    <span>{{ adminDisplaySubject(thread) }}</span>
+                  </span>
+                  @if (adminReferenceSubject(thread); as userSubject) {
+                    <span class="thread-alt-subject">User subject: {{ userSubject }}</span>
+                  }
+                </div>
+                <span class="thread-meta">{{ thread.lastMessageAt | date: 'short' }}</span>
+              </div>
+
+              <div class="level-info">
+                <span class="requester-name">{{ thread.requesterName }}</span>
+                <span class="email-chip">{{ thread.requesterEmail }}</span>
+                @if (thread.memberId) {
+                  <span class="identifier-chip">{{ thread.memberId }}</span>
                 }
-                <span class="identifier-chip">
-                  {{ thread.channel === SupportChannel.Email ? 'Email' : 'In-App' }}
-                </span>
-                <span>{{ adminDisplaySubject(thread) }}</span>
-              </span>
-              @if (adminReferenceSubject(thread); as userSubject) {
-                <span class="thread-alt-subject">User subject: {{ userSubject }}</span>
+                @if (thread.hasAttachments) {
+                  <span class="identifier-chip">Attachments</span>
+                }
+                @if (thread.internalNoteCount > 0) {
+                  <span class="admin-chip">{{ thread.internalNoteCount }} internal</span>
+                }
+              </div>
+
+              <p class="thread-preview">{{ thread.lastMessagePreview }}</p>
+            </a>
+
+            <div class="thread-menu-wrap">
+              <button
+                type="button"
+                class="icon-only-button thread-menu-trigger"
+                aria-haspopup="menu"
+                [attr.aria-expanded]="isMenuOpen"
+                aria-label="Conversation actions"
+                title="Conversation actions"
+                [disabled]="isBusy"
+                (click)="toggleThreadMenu($event, thread.docId)"
+              >
+                <app-icon name="more_vert" width="18px" height="18px"></app-icon>
+              </button>
+
+              @if (isMenuOpen) {
+                <div class="menu-overlay transparent" (click)="closeThreadMenu()"></div>
+                <div class="thread-actions-menu" role="menu">
+                  @if (thread.status === SupportThreadStatus.Open) {
+                    <button
+                      type="button"
+                      class="menu-item"
+                      role="menuitem"
+                      (click)="acceptThreadFromMenu($event, thread, false)"
+                    >
+                      <app-icon name="check" width="16px" height="16px"></app-icon>
+                      <span>I'll handle this</span>
+                    </button>
+                  } @else if (
+                    thread.assigneeEmail &&
+                    thread.assigneeEmail !== currentAdminEmail() &&
+                    thread.status !== SupportThreadStatus.Completed &&
+                    thread.status !== SupportThreadStatus.Archived
+                  ) {
+                    <button
+                      type="button"
+                      class="menu-item"
+                      role="menuitem"
+                      (click)="acceptThreadFromMenu($event, thread, true)"
+                    >
+                      <app-icon name="person" width="16px" height="16px"></app-icon>
+                      <span>Take Over</span>
+                    </button>
+                  }
+
+                  @if (
+                    thread.status !== SupportThreadStatus.Completed &&
+                    thread.status !== SupportThreadStatus.Archived
+                  ) {
+                    <button
+                      type="button"
+                      class="menu-item"
+                      role="menuitem"
+                      (click)="runThreadStatusAction($event, thread, 'complete')"
+                    >
+                      <app-icon name="check_circle" width="16px" height="16px"></app-icon>
+                      <span>Mark Complete</span>
+                    </button>
+                  } @else {
+                    <button
+                      type="button"
+                      class="menu-item"
+                      role="menuitem"
+                      (click)="runThreadStatusAction($event, thread, 'reopen')"
+                    >
+                      <app-icon name="refresh" width="16px" height="16px"></app-icon>
+                      <span>Reopen</span>
+                    </button>
+                  }
+
+                  @if (
+                    thread.assigneeEmail &&
+                    thread.status !== SupportThreadStatus.Open &&
+                    thread.status !== SupportThreadStatus.Completed &&
+                    thread.status !== SupportThreadStatus.Archived
+                  ) {
+                    <button
+                      type="button"
+                      class="menu-item"
+                      role="menuitem"
+                      (click)="runThreadStatusAction($event, thread, 'release')"
+                    >
+                      <app-icon name="undo" width="16px" height="16px"></app-icon>
+                      <span>Release to Queue</span>
+                    </button>
+                  }
+
+                  @if (thread.status !== SupportThreadStatus.Archived) {
+                    <button
+                      type="button"
+                      class="menu-item danger-item"
+                      role="menuitem"
+                      (click)="runThreadStatusAction($event, thread, 'archive')"
+                    >
+                      <app-icon name="delete" width="16px" height="16px"></app-icon>
+                      <span>Archive / Spam</span>
+                    </button>
+                  }
+                </div>
               }
             </div>
-            <span class="thread-meta">{{ thread.lastMessageAt | date: 'short' }}</span>
           </div>
-
-          <div class="level-info">
-            <span class="requester-name">{{ thread.requesterName }}</span>
-            <span class="email-chip">{{ thread.requesterEmail }}</span>
-            @if (thread.memberId) {
-              <span class="identifier-chip">{{ thread.memberId }}</span>
-            }
-            @if (thread.hasAttachments) {
-              <span class="identifier-chip">Attachments</span>
-            }
-            @if (thread.internalNoteCount > 0) {
-              <span class="admin-chip">{{ thread.internalNoteCount }} internal</span>
-            }
-          </div>
-
-          <p class="thread-preview">{{ thread.lastMessagePreview }}</p>
 
           <div class="thread-footer">
-            <div class="level-info">
+            <a class="thread-footer-link level-info" [href]="threadHref(thread.docId)">
               <span
                 class="identifier-chip"
                 [class.status-issue]="thread.status === SupportThreadStatus.Open"
@@ -196,26 +285,22 @@
               <span class="thread-meta">
                 {{ thread.messageCount }} {{ thread.messageCount === 1 ? 'message' : 'messages' }}
               </span>
-            </div>
+            </a>
 
             @if (thread.status === SupportThreadStatus.Open) {
               <button
                 type="button"
-                class="primary-button"
-                [disabled]="claimingThreadId() === thread.docId"
+                class="primary-button quick-accept-btn"
+                [disabled]="isBusy"
                 (click)="quickAccept($event, thread)"
               >
-                {{ claimingThreadId() === thread.docId ? 'Assigning...' : "I'll handle this" }}
+                {{ isBusy ? 'Assigning...' : "I'll handle this" }}
               </button>
             }
           </div>
-          @if (thread.status === SupportThreadStatus.Open) {
-            <app-activity-bar
-              [active]="claimingThreadId() === thread.docId"
-              label="Assigning conversation..."
-            ></app-activity-bar>
-          }
-        </a>
+
+          <app-activity-bar [active]="isBusy" [label]="busyActionLabel()"></app-activity-bar>
+        </div>
       }
     </div>
   }
