@@ -349,7 +349,15 @@ export class NotificationSettingsComponent implements OnInit {
     }
   }
 
-  setAllPush(enabled: boolean) {
+  isPushKindEnabled(kind: NotificationKind): boolean {
+    const memberPush = this.currentUser()?.member?.notificationSettings?.pushEnabled;
+    if (memberPush && kind in memberPush) {
+      return memberPush[kind] !== false;
+    }
+    return this.localSettings().pushEnabled[kind] !== false;
+  }
+
+  async setAllPush(enabled: boolean) {
     const updated: { [kind in NotificationKind]?: boolean } = {};
     this.notificationKinds.forEach((kind) => {
       updated[kind] = enabled;
@@ -359,6 +367,8 @@ export class NotificationSettingsComponent implements OnInit {
     if (enabled && this.permissionStatus() === 'default') {
       this.notificationService.requestPermission();
     }
+
+    await this.persistMemberPushEnabled(updated);
   }
 
   setAllHome(enabled: boolean) {
@@ -369,11 +379,35 @@ export class NotificationSettingsComponent implements OnInit {
     this.notificationService.updateLocalSettings({ homeEnabled: updated });
   }
 
-  togglePushNotification(kind: NotificationKind, checked: boolean) {
-    const current = this.localSettings().pushEnabled;
+  async togglePushNotification(kind: NotificationKind, checked: boolean) {
+    const currentLocal = this.localSettings().pushEnabled;
+    const currentMember =
+      this.currentUser()?.member?.notificationSettings?.pushEnabled || {};
+    const merged = { ...currentLocal, ...currentMember, [kind]: checked };
     this.notificationService.updateLocalSettings({
-      pushEnabled: { ...current, [kind]: checked },
+      pushEnabled: { ...currentLocal, [kind]: checked },
     });
+    await this.persistMemberPushEnabled(merged);
+  }
+
+  private async persistMemberPushEnabled(
+    pushEnabled: { [kind in NotificationKind]?: boolean },
+  ): Promise<void> {
+    const member = this.currentUser()?.member;
+    if (!member) return;
+    try {
+      const updated: Member = {
+        ...member,
+        notificationSettings: {
+          homeEnabled: {},
+          ...member.notificationSettings,
+          pushEnabled,
+        },
+      };
+      await this.dataManager.updateMember(member.docId, updated, member);
+    } catch (e) {
+      console.error('Failed to update per-kind push notification settings', e);
+    }
   }
 
   toggleHomeNotification(kind: NotificationKind, checked: boolean) {

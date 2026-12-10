@@ -65,6 +65,7 @@ import {
   NotificationUploadData,
   NotificationUploadsSummaryData,
   firestoreDocToMemberNotification,
+  notificationPushTitle,
   notificationStyle,
 } from '../../functions/src/data-model/notifications';
 import {
@@ -1955,6 +1956,15 @@ export class NotificationService implements OnDestroy {
       return;
     }
 
+    // When this device holds an active Web Push subscription, server-side Web
+    // Push (`sendPushOnNotification` / `sendSchoolChatMessage` -> ngsw-worker)
+    // already displays the OS notification. Showing a second client-side
+    // notification from the Firestore listener would duplicate every alert.
+    if (this.pushDeviceEnabled()) {
+      this.seedPushedCache(activeNotifications);
+      return;
+    }
+
     if (typeof window === 'undefined' || !('Notification' in window)) {
       console.log(
         '[NotificationService] Notification API is not available on this window context',
@@ -1978,11 +1988,21 @@ export class NotificationService implements OnDestroy {
       return;
     }
 
+    // Mirror server-side opt-in gating: do not show OS alerts unless the member
+    // has enabled push notifications account-wide.
+    if (member.notificationSettings?.globalPushEnabled !== true) {
+      this.seedPushedCache(activeNotifications);
+      return;
+    }
+
     const pushedIds = this.getPushedIds();
     const settings = this.localSettings();
+    const memberPushEnabled = member.notificationSettings?.pushEnabled;
     const unpushed = activeNotifications.filter((n) => {
       const isAlreadyPushed = pushedIds.includes(n.docId);
-      const isPushEnabled = settings.pushEnabled[n.kind] !== false;
+      const isPushEnabled =
+        memberPushEnabled?.[n.kind] !== false &&
+        settings.pushEnabled[n.kind] !== false;
       console.log(
         `[NotificationService] Notification ${n.docId}: alreadyPushed=${isAlreadyPushed}, pushEnabled=${isPushEnabled}`,
       );
@@ -1995,23 +2015,45 @@ export class NotificationService implements OnDestroy {
     );
     if (unpushed.length === 0) return;
 
-    // Trigger Browser Notification
+    // Trigger Browser Notification fallback (environments without active Web Push)
     if (unpushed.length === 1) {
       const notif = unpushed[0];
       const rawText = this.stripMarkdown(notif.markdown);
       console.log('[NotificationService] Triggering single alert:', rawText);
-      this.triggerNativeNotification('New Member Notification', {
+      this.triggerNativeNotification(notificationPushTitle(notif.kind), {
         body: rawText,
-        icon: '/iliqchuan.png',
+        icon: '/icons/icon-192x192.png',
+        badge: '/icons/icon-192x192.png',
+        tag: notif.docId,
+        data: {
+          notifId: notif.docId,
+          kind: notif.kind,
+          onActionClick: {
+            default: {
+              operation: 'focusLastFocusedOrOpen',
+              url: '/notifications',
+            },
+          },
+        },
       });
     } else {
       console.log(
         '[NotificationService] Triggering summary alert, count:',
         unpushed.length,
       );
-      this.triggerNativeNotification('New Notifications Summary', {
+      this.triggerNativeNotification('I Liq Chuan', {
         body: `You have ${unpushed.length} new updates in your member portal.`,
-        icon: '/iliqchuan.png',
+        icon: '/icons/icon-192x192.png',
+        badge: '/icons/icon-192x192.png',
+        tag: 'ilc-notifications-summary',
+        data: {
+          onActionClick: {
+            default: {
+              operation: 'focusLastFocusedOrOpen',
+              url: '/notifications',
+            },
+          },
+        },
       });
     }
 

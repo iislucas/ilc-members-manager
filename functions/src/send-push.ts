@@ -24,7 +24,12 @@ import * as admin from 'firebase-admin';
 import * as logger from 'firebase-functions/logger';
 import webpush from 'web-push';
 import { Member, PushSubscriptionDoc } from './data-model/members';
-import { MemberNotification, MemberNotificationSettings, NotificationKind } from './data-model/notifications';
+import {
+  MemberNotification,
+  MemberNotificationSettings,
+  NotificationKind,
+  notificationPushTitle,
+} from './data-model/notifications';
 import { environment } from './environment/environment';
 import { recordDeletionLog } from './common';
 import {
@@ -35,54 +40,6 @@ import {
 } from './data-model/deletion-logs';
 
 const vapidPrivateKey = defineSecret('VAPID_PRIVATE_KEY');
-
-// A friendly title per notification kind for the push banner.
-function notificationTitle(kind: NotificationKind): string {
-  switch (kind) {
-    case NotificationKind.GradingRequestAccepted:
-      return 'Grading request accepted 🎉';
-    case NotificationKind.GradingRequestDeclined:
-      return 'Grading request update';
-    case NotificationKind.GradingRequestsYouAsInstructor:
-      return 'New grading request';
-    case NotificationKind.GradingManagerAdded:
-      return 'Grading request';
-    case NotificationKind.GradingManagerRemoved:
-      return 'Grading request update';
-    case NotificationKind.GradingPurchased:
-      return 'Your grading is ready 🥋';
-    case NotificationKind.GradingPassed:
-      return 'Congratulations! 🎉';
-    case NotificationKind.GradingNotPassed:
-      return 'Your grading result 🙏';
-    case NotificationKind.BlogPost:
-      return 'New post for you';
-    case NotificationKind.NewEventPosted:
-      return 'New event posted';
-    case NotificationKind.EventProposalSubmitted:
-      return 'Event listing request submitted 📝';
-    case NotificationKind.PurchaseFulfilled:
-      return 'Purchase processed ✅';
-    case NotificationKind.ManualOrderFulfilled:
-      return 'Manual order fulfilled ✅';
-    case NotificationKind.EventRegistrationConfirmed:
-      return 'Event registration confirmed ✅';
-    case NotificationKind.EventVideoAvailable:
-      return 'Event video recording ready 🎬';
-    case NotificationKind.SupportThreadNew:
-      return 'New support message 💬';
-    case NotificationKind.SupportThreadAssigned:
-      return 'Support thread handed off to you 📥';
-    case NotificationKind.SupportThreadMemberReplied:
-      return 'Member replied in Support Inbox 💬';
-    case NotificationKind.SupportThreadAdminReplied:
-      return 'New reply from ILC Support 💬';
-    case NotificationKind.SchoolChatMessage:
-      return 'New School Chat message 💬';
-    default:
-      return 'I Liq Chuan';
-  }
-}
 
 // Reduce markdown to readable plain text for the push body (push banners do not
 // render markdown). Mirrors NotificationService.stripMarkdown on the client.
@@ -152,11 +109,11 @@ export async function sendWebPushForNotification(
   // `data.onActionClick.default` to handle taps (focus an open tab or open one).
   const payload = JSON.stringify({
     notification: {
-      title: options?.title || notificationTitle(notification.kind),
+      title: options?.title || notificationPushTitle(notification.kind),
       body: options?.body ?? stripMarkdown(notification.markdown),
       icon: '/icons/icon-192x192.png',
       badge: '/icons/icon-192x192.png',
-      ...(options?.tag ? { tag: options.tag } : {}),
+      tag: options?.tag || notifId,
       data: {
         notifId,
         kind: notification.kind,

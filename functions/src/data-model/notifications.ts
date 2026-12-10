@@ -649,3 +649,70 @@ export function firestoreDocToMemberNotification(doc: GenericFsDoc): MemberNotif
     docId: doc.id,
   } as MemberNotification;
 }
+
+/**
+ * Returns a friendly push notification banner title for a given NotificationKind.
+ * Shared between server-side Web Push (`send-push.ts`) and the client fallback
+ * in `NotificationService` so both produce consistent titles.
+ */
+export function notificationPushTitle(kind: NotificationKind): string {
+  switch (kind) {
+    case NotificationKind.GradingRequestAccepted:
+      return 'Grading request accepted 🎉';
+    case NotificationKind.GradingRequestDeclined:
+      return 'Grading request update';
+    case NotificationKind.GradingRequestsYouAsInstructor:
+      return 'New grading request';
+    case NotificationKind.GradingManagerAdded:
+      return 'Grading request';
+    case NotificationKind.GradingManagerRemoved:
+      return 'Grading request update';
+    case NotificationKind.GradingPurchased:
+      return 'Your grading is ready 🥋';
+    case NotificationKind.GradingPassed:
+      return 'Congratulations! 🎉';
+    case NotificationKind.GradingNotPassed:
+      return 'Your grading result 🙏';
+    case NotificationKind.BlogPost:
+      return 'New post for you';
+    case NotificationKind.NewEventPosted:
+      return 'New event posted';
+    case NotificationKind.EventProposalSubmitted:
+      return 'Event listing request submitted 📝';
+    case NotificationKind.PendingEventApproval:
+      return 'Event awaiting approval';
+    case NotificationKind.OrderNeedsAttention:
+      return 'Order needs attention';
+    case NotificationKind.PurchaseFulfilled:
+      return 'Purchase processed ✅';
+    case NotificationKind.ManualOrderFulfilled:
+      return 'Manual order fulfilled ✅';
+    case NotificationKind.MembershipActivated:
+      return 'Membership activated ✅';
+    case NotificationKind.InstructorLicenseActivated:
+      return 'Instructor license activated ✅';
+    case NotificationKind.EventRegistrationConfirmed:
+      return 'Event registration confirmed ✅';
+    case NotificationKind.EventVideoAvailable:
+      return 'Event video recording ready 🎬';
+    case NotificationKind.VideoAccessGranted:
+      return 'New video unlocked 🎬';
+    case NotificationKind.VideoGiftReceived:
+      return 'You received a video gift 🎁';
+    case NotificationKind.SupportThreadNew:
+      return 'New support message 💬';
+    case NotificationKind.SupportThreadAssigned:
+      return 'Support thread handed off to you 📥';
+    case NotificationKind.SupportThreadMemberReplied:
+      return 'Member replied in Support Inbox 💬';
+    case NotificationKind.SupportThreadAdminReplied:
+      return 'New reply from ILC Support 💬';
+    case NotificationKind.ClassCheckInUndone:
+      return 'Class check-in undone';
+    case NotificationKind.SchoolChatMessage:
+      return 'New School Chat message 💬';
+    default:
+      return 'I Liq Chuan';
+  }
+}
+
