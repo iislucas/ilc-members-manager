@@ -105,7 +105,7 @@
   }
 
   <div class="chat-composer-row">
-    <div class="composer-editor-slot">
+    <div class="composer-editor-slot" #editorSlot>
       <app-markdown-editor
         [initialValue]="initialValue()"
         [enabledFeatures]="enabledFeatures()"
@@ -113,64 +113,66 @@
         [compactChat]="true"
         [hideInlineFormatToggle]="true"
         [placeholder]="placeholder()"
-        (changed)="draftChange.emit($event)"
+        (changed)="onDraftChange($event)"
       ></app-markdown-editor>
     </div>
 
-    <div class="composer-more-wrap" #moreMenuWrap>
-      <button
-        type="button"
-        class="composer-more-btn"
-        [class.active]="moreMenuOpen() || isFormattingOpen()"
-        aria-haspopup="menu"
-        [attr.aria-expanded]="moreMenuOpen()"
-        aria-label="Message options"
-        title="Attach & formatting options"
-        (click)="toggleMoreMenu($event)"
-      >
-        <app-icon name="more_vert" width="18px" height="18px"></app-icon>
-      </button>
+    <div class="composer-actions" [class.stacked]="isStacked()">
+      <div class="composer-more-wrap" #moreMenuWrap>
+        <button
+          type="button"
+          class="composer-more-btn"
+          [class.active]="moreMenuOpen() || isFormattingOpen()"
+          aria-haspopup="menu"
+          [attr.aria-expanded]="moreMenuOpen()"
+          aria-label="Message options"
+          title="Attach & formatting options"
+          (click)="toggleMoreMenu($event)"
+        >
+          <app-icon name="more_vert" width="18px" height="18px"></app-icon>
+        </button>
 
-      @if (moreMenuOpen()) {
-        <div class="composer-more-menu" role="menu" (click)="$event.stopPropagation()">
-          @if (showAttachments()) {
+        @if (moreMenuOpen()) {
+          <div class="composer-more-menu" role="menu" (click)="$event.stopPropagation()">
+            @if (showAttachments()) {
+              <button
+                type="button"
+                class="composer-more-item"
+                role="menuitem"
+                [disabled]="isUploading()"
+                (click)="triggerFilePicker()"
+              >
+                <app-icon name="upload_file" width="16px" height="16px"></app-icon>
+                <span>{{ isUploading() ? 'Uploading...' : attachmentTitle() }}</span>
+              </button>
+            }
             <button
               type="button"
               class="composer-more-item"
+              [class.active]="isFormattingOpen()"
               role="menuitem"
-              [disabled]="isUploading()"
-              (click)="triggerFilePicker()"
+              (click)="toggleFormattingToolbar()"
             >
-              <app-icon name="upload_file" width="16px" height="16px"></app-icon>
-              <span>{{ isUploading() ? 'Uploading...' : attachmentTitle() }}</span>
+              <app-icon name="format" width="16px" height="16px"></app-icon>
+              <span>{{ isFormattingOpen() ? 'Hide formatting' : 'Text formatting' }}</span>
             </button>
-          }
-          <button
-            type="button"
-            class="composer-more-item"
-            [class.active]="isFormattingOpen()"
-            role="menuitem"
-            (click)="toggleFormattingToolbar()"
-          >
-            <app-icon name="format" width="16px" height="16px"></app-icon>
-            <span>{{ isFormattingOpen() ? 'Hide formatting' : 'Text formatting' }}</span>
-          </button>
-        </div>
-      }
-    </div>
+          </div>
+        }
+      </div>
 
-    <button
-      type="button"
-      class="composer-send-btn"
-      [class]="sendButtonClass() + ' composer-send-btn'"
-      [disabled]="sendDisabled() || isUploading()"
-      [title]="sendLabel()"
-      [attr.aria-label]="sendLabel()"
-      (click)="sendSubmit.emit()"
-    >
-      <app-icon name="send" width="16px" height="16px"></app-icon>
-      <span class="send-btn-label">{{ sendLabel() }}</span>
-    </button>
+      <button
+        type="button"
+        class="composer-send-btn"
+        [class]="sendButtonClass() + ' composer-send-btn'"
+        [disabled]="sendDisabled() || isUploading()"
+        [title]="sendLabel()"
+        [attr.aria-label]="sendLabel()"
+        (click)="sendSubmit.emit()"
+      >
+        <app-icon name="send" width="16px" height="16px"></app-icon>
+        <span class="send-btn-label">{{ sendLabel() }}</span>
+      </button>
+    </div>
   </div>
 
   <div class="composer-extra-options-slot">

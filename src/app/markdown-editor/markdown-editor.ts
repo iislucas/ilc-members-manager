@@ -267,7 +267,7 @@ export class MarkdownEditor implements AfterViewInit, OnDestroy {
   // Whether the editor expands vertically to fit its content rather than scrolling.
   autoHeight = input<boolean, unknown>(false, { transform: booleanAttribute });
   // Compact single-line chat composer mode: starts 1 line tall, expands smoothly
-  // up to 4 lines max, and collapses formatting controls behind a top-right toggle.
+  // up to half the screen height (50dvh), and collapses formatting controls behind a top-right toggle.
   compactChat = input<boolean, unknown>(false, { transform: booleanAttribute });
   // When true in compactChat mode, hides the floating top-right format toggle while
   // the formatting toolbar is collapsed (for parents that expose the toggle in an

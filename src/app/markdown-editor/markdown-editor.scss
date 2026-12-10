@@ -79,7 +79,8 @@
     .editor-content-wrapper {
       flex: 0 1 auto;
       height: auto;
-      max-height: 102px;
+      max-height: 50vh;
+      max-height: 50dvh;
       overflow-y: auto;
       overscroll-behavior: contain;
     }
@@ -88,7 +89,8 @@
       flex: 0 1 auto;
       height: auto;
       min-height: 36px;
-      max-height: 102px;
+      max-height: 50vh;
+      max-height: 50dvh;
       overflow-y: auto;
       padding: 7px 36px 7px 10px !important;
       line-height: 22px;
@@ -149,7 +151,9 @@
 
     .raw-markdown-textarea {
       min-height: 36px;
-      max-height: 102px;
+      max-height: 50vh;
+      max-height: 50dvh;
+      field-sizing: content;
       padding: 7px 10px;
       line-height: 22px;
       font-size: 0.92rem;
