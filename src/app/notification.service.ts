@@ -108,10 +108,10 @@ export function deterministicBlogPostNotifDocId(
 }
 
 export function deterministicBlogSummaryNotifDocId(
-  newDocId: string,
+  anchorPostDocId: string,
   feedCollection: string,
 ): string {
-  return `${newDocId}_summary_blog_${feedCollection}`;
+  return `${anchorPostDocId}_summary_blog_${feedCollection}`;
 }
 
 export function deterministicPendingEventNotifDocId(eventId: string): string {
@@ -119,9 +119,9 @@ export function deterministicPendingEventNotifDocId(eventId: string): string {
 }
 
 export function deterministicPendingEventsSummaryNotifDocId(
-  newDocId: string,
+  anchorEventDocId: string,
 ): string {
-  return `${newDocId}_summary_pending_events`;
+  return `${anchorEventDocId}_summary_pending_events`;
 }
 
 export function deterministicOrderIssueNotifDocId(orderId: string): string {
@@ -129,17 +129,19 @@ export function deterministicOrderIssueNotifDocId(orderId: string): string {
 }
 
 export function deterministicOrderIssuesSummaryNotifDocId(
-  newDocId: string,
+  anchorOrderDocId: string,
 ): string {
-  return `${newDocId}_summary_order_issues`;
+  return `${anchorOrderDocId}_summary_order_issues`;
 }
 
 export function deterministicUploadNotifDocId(uploadDocId: string): string {
   return `${uploadDocId}_upload`;
 }
 
-export function deterministicUploadsSummaryNotifDocId(newDocId: string): string {
-  return `${newDocId}_summary_new_uploads`;
+export function deterministicUploadsSummaryNotifDocId(
+  anchorUploadDocId: string,
+): string {
+  return `${anchorUploadDocId}_summary_new_uploads`;
 }
 
 export function deterministicUnpaidGradingNotifDocId(
@@ -149,9 +151,9 @@ export function deterministicUnpaidGradingNotifDocId(
 }
 
 export function deterministicUnpaidGradingsSummaryNotifDocId(
-  newDocId: string,
+  anchorGradingDocId: string,
 ): string {
-  return `${newDocId}_summary_unpaid_gradings`;
+  return `${anchorGradingDocId}_summary_unpaid_gradings`;
 }
 
 // Returns true when `key` is a base64url-encoded 65-byte uncompressed P-256
@@ -900,12 +902,12 @@ export class NotificationService implements OnDestroy {
             ? 'members-area'
             : 'instructors-area';
         const summaryMarkdown = `📰 **${count}** more ${feed.label} ${plural}: [View in ${feed.label} Area](/${areaRoute})`;
+        const newestRemaining = remainingPosts[0];
         const summaryDocId = deterministicBlogSummaryNotifDocId(
-          doc(notifCollection).id,
+          newestRemaining.docId || newestRemaining.id,
           feed.collection,
         );
         const summaryRef = doc(notifCollection, summaryDocId);
-        const newestRemaining = remainingPosts[0];
         const lastSeenDateStr = newestRemaining.publishOn
           ? new Date(newestRemaining.publishOn).toISOString()
           : new Date().toISOString();
@@ -1089,7 +1091,7 @@ export class NotificationService implements OnDestroy {
         const plural = count === 1 ? 'proposed event' : 'proposed events';
         const summaryMarkdown = `🗓️ **${count}** more ${plural} awaiting approval: [View in Manage Events](/manage-events?status=proposed)`;
         const summaryDocId = deterministicPendingEventsSummaryNotifDocId(
-          doc(notifCollection).id,
+          remainingEvents[0].docId,
         );
         const summaryRef = doc(notifCollection, summaryDocId);
         const summaryNotification: MemberNotification = {
@@ -1315,7 +1317,7 @@ export class NotificationService implements OnDestroy {
         const plural = count === 1 ? 'order' : 'orders';
         const summaryMarkdown = `📦 **${count}** more ${plural} need attention: [View in Manage Orders](/orders)`;
         const summaryDocId = deterministicOrderIssuesSummaryNotifDocId(
-          doc(notifCollection).id,
+          remainingOrders[0].docId,
         );
         const summaryRef = doc(notifCollection, summaryDocId);
         const summaryNotification: MemberNotification = {
@@ -1581,7 +1583,7 @@ export class NotificationService implements OnDestroy {
         const summaryMarkdown = `📁 **${count}** more ${plural} ${dateDisplay}: [View in Materials Manager](${link})`;
 
         const summaryDocId = deterministicUploadsSummaryNotifDocId(
-          doc(notifCollection).id,
+          newestRemaining.docId,
         );
         const summaryRef = doc(notifCollection, summaryDocId);
         const summaryNotification: MemberNotification = {
@@ -1811,7 +1813,7 @@ export class NotificationService implements OnDestroy {
         const link = member.instructorId ? '/gradings' : '/my-gradings';
         const summaryMarkdown = `🥋 **${count}** more ${plural}: [View in Gradings](${link})`;
         const summaryDocId = deterministicUnpaidGradingsSummaryNotifDocId(
-          doc(notifCollection).id,
+          remainingUnpaid[0].docId,
         );
         const summaryRef = doc(notifCollection, summaryDocId);
         const summaryNotification: MemberNotification = {

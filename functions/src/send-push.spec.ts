@@ -21,7 +21,11 @@ vi.mock('./common', () => ({
   recordDeletionLog: vi.fn().mockResolvedValue(undefined),
 }));
 
-import { sendWebPushForNotification } from './send-push';
+import {
+  sendWebPushForNotification,
+  resolveNotificationPushUrl,
+  shouldPushSupportNotificationUpdate,
+} from './send-push';
 import { NotificationKind } from './data-model/notifications';
 
 function makeMockDb(memberData: Record<string, unknown>, subscriptions: Array<{ id: string; endpoint: string; keys: { p256dh: string; auth: string } }>) {
@@ -146,3 +150,78 @@ describe('sendWebPushForNotification', () => {
     expect(mockSendNotification).not.toHaveBeenCalled();
   });
 });
+
+describe('resolveNotificationPushUrl', () => {
+  it('deep-links admin support kinds to /admin/support/:threadId and member reply to /support/:threadId', () => {
+    expect(
+      resolveNotificationPushUrl({
+        kind: NotificationKind.SupportThreadNew,
+        data: { threadId: 'thr_1', subject: 'Help' },
+      }),
+    ).toBe('/admin/support/thr_1');
+    expect(
+      resolveNotificationPushUrl({
+        kind: NotificationKind.SupportThreadMemberReplied,
+        data: { threadId: 'thr_1', subject: 'Help' },
+      }),
+    ).toBe('/admin/support/thr_1');
+    expect(
+      resolveNotificationPushUrl({
+        kind: NotificationKind.SupportThreadAdminReplied,
+        data: { threadId: 'thr_1', subject: 'Help' },
+      }),
+    ).toBe('/support/thr_1');
+    expect(
+      resolveNotificationPushUrl({
+        kind: NotificationKind.BlogPost,
+        data: { blogPath: '/members-post', blogCategory: 'members', lastSeenDateStr: '' },
+      }),
+    ).toBe('/notifications');
+  });
+});
+
+describe('shouldPushSupportNotificationUpdate', () => {
+  it('returns true when a support notification is updated with a new reply or assignment', () => {
+    expect(
+      shouldPushSupportNotificationUpdate(
+        {
+          kind: NotificationKind.SupportThreadNew,
+          createdAt: '2026-12-10T10:00:00Z',
+          markdown: 'New thread',
+          dismissed: true,
+        },
+        {
+          kind: NotificationKind.SupportThreadMemberReplied,
+          createdAt: '2026-12-10T10:05:00Z',
+          markdown: 'Follow-up reply',
+          dismissed: false,
+        },
+      ),
+    ).toBe(true);
+  });
+
+  it('returns false on dismiss, markUnread, no-op, or non-support kinds', () => {
+    // Dismiss
+    expect(
+      shouldPushSupportNotificationUpdate(
+        { kind: NotificationKind.SupportThreadNew, createdAt: 't1', markdown: 'm1', dismissed: false },
+        { kind: NotificationKind.SupportThreadNew, createdAt: 't1', markdown: 'm1', dismissed: true },
+      ),
+    ).toBe(false);
+    // Mark unread (no content/timestamp change)
+    expect(
+      shouldPushSupportNotificationUpdate(
+        { kind: NotificationKind.SupportThreadNew, createdAt: 't1', markdown: 'm1', dismissed: true },
+        { kind: NotificationKind.SupportThreadNew, createdAt: 't1', markdown: 'm1', dismissed: false },
+      ),
+    ).toBe(false);
+    // Non-support kind
+    expect(
+      shouldPushSupportNotificationUpdate(
+        { kind: NotificationKind.BlogPost, createdAt: 't1', markdown: 'm1', dismissed: false },
+        { kind: NotificationKind.BlogPost, createdAt: 't2', markdown: 'm2', dismissed: false },
+      ),
+    ).toBe(false);
+  });
+});
+

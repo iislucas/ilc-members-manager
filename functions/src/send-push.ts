@@ -18,7 +18,7 @@ Configuration:
 Generate a pair with `pnpm dlx web-push generate-vapid-keys`.
 */
 
-import { onDocumentCreated } from 'firebase-functions/v2/firestore';
+import { onDocumentCreated, onDocumentUpdated } from 'firebase-functions/v2/firestore';
 import { defineSecret } from 'firebase-functions/params';
 import * as admin from 'firebase-admin';
 import * as logger from 'firebase-functions/logger';
@@ -168,6 +168,53 @@ export async function sendWebPushForNotification(
   return sent;
 }
 
+const SUPPORT_NOTIFICATION_KINDS = new Set<NotificationKind>([
+  NotificationKind.SupportThreadNew,
+  NotificationKind.SupportThreadAssigned,
+  NotificationKind.SupportThreadMemberReplied,
+  NotificationKind.SupportThreadAdminReplied,
+]);
+
+/**
+ * Resolves the best in-app deep-link URL for a notification push banner.
+ */
+export function resolveNotificationPushUrl(
+  notification: Partial<MemberNotification>,
+): string {
+  const data = (notification.data || {}) as Record<string, unknown>;
+  const threadId = typeof data['threadId'] === 'string' ? data['threadId'] : '';
+  if (threadId && notification.kind && SUPPORT_NOTIFICATION_KINDS.has(notification.kind)) {
+    return notification.kind === NotificationKind.SupportThreadAdminReplied
+      ? `/support/${encodeURIComponent(threadId)}`
+      : `/admin/support/${encodeURIComponent(threadId)}`;
+  }
+  return '/notifications';
+}
+
+/**
+ * Returns true when an update to an existing live `${threadId}_support` notification
+ * represents a new reply, reopen, or assignment rather than a dismiss/markUnread toggle.
+ */
+export function shouldPushSupportNotificationUpdate(
+  before: Partial<MemberNotification> | undefined,
+  after: Partial<MemberNotification> | undefined,
+): boolean {
+  if (!after || !after.kind || !SUPPORT_NOTIFICATION_KINDS.has(after.kind)) {
+    return false;
+  }
+  if (after.dismissed === true) {
+    return false;
+  }
+  if (!before) {
+    return false;
+  }
+  return (
+    before.createdAt !== after.createdAt ||
+    before.markdown !== after.markdown ||
+    before.kind !== after.kind
+  );
+}
+
 export const sendPushOnNotification = onDocumentCreated(
   {
     document: 'members/{memberDocId}/notifications/{notifId}',
@@ -178,7 +225,7 @@ export const sendPushOnNotification = onDocumentCreated(
     if (!snap) return;
 
     const notification = snap.data() as MemberNotification;
-    // SchoolChatMessage pushes are dispatched directly by sendSchoolChatMessage
+    // SchoolChatMessage pushes are dispatched directly by onSchoolChatMessageCreated
     // with per-channel title/tag/URL so updates to the single live channel
     // notification also trigger a push without duplicating the initial message.
     if (notification.kind === NotificationKind.SchoolChatMessage) {
@@ -192,6 +239,35 @@ export const sendPushOnNotification = onDocumentCreated(
       notifId,
       notification,
       vapidPrivateKey.value(),
+      { url: resolveNotificationPushUrl(notification) },
     );
   },
 );
+
+export const sendPushOnSupportNotificationUpdated = onDocumentUpdated(
+  {
+    document: 'members/{memberDocId}/notifications/{notifId}',
+    secrets: [vapidPrivateKey],
+  },
+  async (event) => {
+    const snap = event.data;
+    if (!snap) return;
+
+    const before = snap.before.data() as Partial<MemberNotification>;
+    const after = snap.after.data() as MemberNotification;
+    if (!shouldPushSupportNotificationUpdate(before, after)) {
+      return;
+    }
+
+    const { memberDocId, notifId } = event.params as { memberDocId: string; notifId: string };
+    await sendWebPushForNotification(
+      admin.firestore(),
+      memberDocId,
+      notifId,
+      after,
+      vapidPrivateKey.value(),
+      { url: resolveNotificationPushUrl(after) },
+    );
+  },
+);
+
