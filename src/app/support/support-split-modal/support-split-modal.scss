@@ -1,0 +1,215 @@
+@use "../../../scss_variables" as v;
+
+.support-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  background-color: rgba(0, 0, 0, 0.48);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  box-sizing: border-box;
+}
+
+.support-modal {
+  width: 100%;
+  max-width: 660px;
+  max-height: 88dvh;
+  display: flex;
+  flex-direction: column;
+  border-radius: 10px;
+  border: 1px solid v.$border-color-light;
+  background-color: v.$theme-bg-color;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.25);
+  overflow: hidden;
+}
+
+.support-modal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.9rem 1rem 0.75rem;
+  border-bottom: 1px solid v.$border-color-light;
+}
+
+.support-modal-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 0;
+
+  h3 {
+    margin: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-size: 1.05rem;
+    color: v.$text-primary;
+  }
+}
+
+.support-modal-subtitle {
+  margin: 0;
+  font-size: 0.85rem;
+  color: v.$text-secondary;
+  word-break: break-word;
+}
+
+.split-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  padding: 0.65rem 1rem;
+  border-bottom: 1px solid v.$border-color-light;
+  background-color: v.$separator-color;
+}
+
+.ai-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  white-space: nowrap;
+}
+
+.ai-rationale-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.45rem;
+  padding: 0.6rem 1rem;
+  font-size: 0.85rem;
+  color: v.$text-primary;
+  background-color: v.$separator-color;
+  border-bottom: 1px solid v.$border-color-light;
+}
+
+.support-modal-body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 0.85rem 1rem;
+}
+
+.split-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+}
+
+.split-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+
+  label {
+    font-size: 0.84rem;
+    font-weight: 600;
+    color: v.$text-secondary;
+  }
+
+  input[type="text"],
+  select,
+  textarea {
+    width: 100%;
+    box-sizing: border-box;
+  }
+
+  textarea {
+    resize: vertical;
+    min-height: 110px;
+    font-family: inherit;
+    font-size: 0.92rem;
+    line-height: 1.45;
+    padding: 0.55rem 0.7rem;
+    border-radius: 6px;
+    border: 1px solid v.$border-color-light;
+    background-color: v.$theme-bg-color;
+    color: v.$text-primary;
+  }
+}
+
+.split-message-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.split-message-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid v.$border-color-light;
+  border-radius: 6px;
+  background-color: v.$theme-bg-color;
+  cursor: pointer;
+
+  &.selected {
+    border-color: v.$heading-accent-color;
+    background-color: v.$separator-color;
+  }
+}
+
+.split-message-content {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  min-width: 0;
+  flex: 1;
+}
+
+.split-message-meta {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+  font-size: 0.82rem;
+}
+
+.split-msg-time {
+  color: v.$text-muted;
+  font-size: 0.76rem;
+}
+
+.split-message-preview {
+  margin: 0;
+  font-size: 0.83rem;
+  color: v.$text-secondary;
+  word-break: break-word;
+}
+
+.split-validation-hint {
+  margin: 0.2rem 0 0;
+  font-size: 0.82rem;
+  color: v.$theme-error-text-color;
+}
+
+.split-checkbox-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.86rem;
+  color: v.$text-primary;
+  cursor: pointer;
+}
+
+.support-modal-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.75rem 1rem;
+  border-top: 1px solid v.$border-color-light;
+  background-color: v.$theme-bg-color;
+}
+
+.support-modal-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}

@@ -116,6 +116,15 @@ export interface SupportThread {
   emailTo?: string;
   emailCc?: string[];
 
+  // Merge & split lineage metadata
+  mergedIntoThreadId?: string;
+  mergedAt?: string;
+  mergedByEmail?: string;
+  mergedByName?: string;
+  mergedFromThreadIds?: string[];
+  splitFromThreadId?: string;
+  splitChildThreadIds?: string[];
+
   createdAt: string; // ISO string
   lastUpdated?: unknown; // Firestore serverTimestamp
 }
@@ -160,6 +169,8 @@ export interface SupportMessage {
   schemaVersion: number;
   /** Optional client-generated idempotency ID for optimistic local-to-server reconciliation. */
   clientMessageId?: string;
+  /** Original threadId when this message was moved in from a merged thread. */
+  mergedFromThreadId?: string;
   authorRole: SupportMessageAuthorRole;
   authorEmail: string;
   authorName: string;
@@ -408,6 +419,118 @@ export interface DeleteSupportAttachmentResponse {
   hasAttachments: boolean;
 }
 
+export interface AnalyzeSupportThreadRequest {
+  threadId: string;
+  /** Optional admin instructions to steer or refine the drafted reply. */
+  customInstructions?: string;
+}
+
+export interface AnalyzeSupportThreadResponse {
+  success: boolean;
+  threadId: string;
+  model: string;
+  summary: string;
+  analysisPoints: string[];
+  suggestedActions: string[];
+  draftReply: string;
+  memberContextUsed: boolean;
+}
+
+export interface SupportMergeCandidate {
+  threadId: string;
+  subject: string;
+  requesterName: string;
+  requesterEmail: string;
+  status: SupportThreadStatus;
+  channel: SupportChannel;
+  lastMessageAt: string;
+  lastMessagePreview: string;
+  messageCount: number;
+  assigneeName?: string;
+  /** Deterministic match signals (e.g., "Same requester email", "Same linked member"). */
+  matchReasons: string[];
+  /** Deterministic relevance score used to order candidates before optional AI ranking. */
+  matchScore: number;
+  aiRecommended?: boolean;
+  aiConfidence?: 'high' | 'medium' | 'low';
+  aiReason?: string;
+}
+
+export interface SuggestSupportMergeRequest {
+  sourceThreadId: string;
+  /** When true, also inspects the most recent completed/archived threads (default false = active only). */
+  includeCompleted?: boolean;
+  /** Number of recent completed/archived threads to inspect when `includeCompleted` is true (default 20, max 30). */
+  completedLimit?: number;
+  /** When true, asks Gemini 4 Hydrogen to evaluate candidates and explain likely merge targets. */
+  useAi?: boolean;
+}
+
+export interface SuggestSupportMergeResponse {
+  success: boolean;
+  sourceThreadId: string;
+  candidates: SupportMergeCandidate[];
+  usedAi: boolean;
+  model?: string;
+  activeCount: number;
+  completedCount: number;
+}
+
+export interface MergeSupportThreadsRequest {
+  sourceThreadId: string;
+  targetThreadId: string;
+  /** Reopen target thread if it was Completed/Archived (default true). */
+  reopenTargetIfCompleted?: boolean;
+}
+
+export interface MergeSupportThreadsResponse {
+  success: boolean;
+  sourceThreadId: string;
+  targetThreadId: string;
+  movedMessageCount: number;
+  movedNoteCount: number;
+  targetStatus: SupportThreadStatus;
+}
+
+export type SupportSplitMode = 'move_messages' | 'extract_followup';
+
+export interface SuggestSupportSplitRequest {
+  threadId: string;
+}
+
+export interface SuggestSupportSplitResponse {
+  success: boolean;
+  threadId: string;
+  model: string;
+  suggestedSubject: string;
+  suggestedCategory: SupportCategory;
+  suggestedMode: SupportSplitMode;
+  suggestedMessageIds: string[];
+  suggestedOpeningText: string;
+  rationale: string;
+}
+
+export interface SplitSupportThreadRequest {
+  sourceThreadId: string;
+  mode: SupportSplitMode;
+  newSubject: string;
+  category?: SupportCategory;
+  /** Required when `mode === 'move_messages'`; must leave at least 1 message in the original thread. */
+  messageIds?: string[];
+  /** Required when `mode === 'extract_followup'`; text for the opening message of the new split thread. */
+  openingText?: string;
+  /** When true, assigns the newly created thread to the admin performing the split. */
+  assignToSelf?: boolean;
+}
+
+export interface SplitSupportThreadResponse {
+  success: boolean;
+  sourceThreadId: string;
+  newThreadId: string;
+  movedMessageCount: number;
+  mode: SupportSplitMode;
+}
+
 // ---------------------------------------------------------------------------
 // Pure Helpers & Parsers
 // ---------------------------------------------------------------------------
@@ -498,6 +621,7 @@ export function firestoreDocToSupportMessage(doc: GenericFsDoc): SupportMessage 
     threadId: data.threadId || '',
     schemaVersion: typeof data.schemaVersion === 'number' ? data.schemaVersion : 1,
     clientMessageId: data.clientMessageId,
+    mergedFromThreadId: data.mergedFromThreadId,
     authorRole: data.authorRole || SupportMessageAuthorRole.Member,
     authorEmail: data.authorEmail || '',
     authorName: data.authorName || '',
@@ -505,6 +629,7 @@ export function firestoreDocToSupportMessage(doc: GenericFsDoc): SupportMessage 
     channel: data.channel || SupportChannel.InApp,
     bodyText: data.bodyText || '',
     bodyHtmlSanitized: data.bodyHtmlSanitized,
+    emailMetadata: data.emailMetadata,
     attachments: Array.isArray(data.attachments) ? data.attachments : [],
     externalMessageId: data.externalMessageId,
     mailQueueDocId: data.mailQueueDocId,

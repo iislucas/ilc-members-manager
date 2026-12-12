@@ -34,6 +34,8 @@ import {
   SupportMessageEditSubmit,
 } from '../support-message-card/support-message-card';
 import { SupportAttachmentPreviewComponent } from '../support-attachment-preview/support-attachment-preview';
+import { SupportMergeModalComponent } from '../support-merge-modal/support-merge-modal';
+import { SupportSplitModalComponent } from '../support-split-modal/support-split-modal';
 import {
   createClientMessageId,
   mergeDisplayedMessages,
@@ -41,9 +43,12 @@ import {
 } from '../support-message-utils';
 import { Member } from '../../../../functions/src/data-model/members';
 import {
+  AnalyzeSupportThreadResponse,
+  MergeSupportThreadsResponse,
   MessageDeliveryState,
   SUPPORT_CATEGORY_LABELS,
   SUPPORT_MESSAGE_SCHEMA_VERSION,
+  SplitSupportThreadResponse,
   SupportAttachment,
   SupportChannel,
   SupportInternalNote,
@@ -82,6 +87,8 @@ export type SupportTimelineItem =
     ChatComposerComponent,
     SupportMessageCardComponent,
     SupportAttachmentPreviewComponent,
+    SupportMergeModalComponent,
+    SupportSplitModalComponent,
   ],
   templateUrl: './admin-support-thread.html',
   styleUrl: './admin-support-thread.scss',
@@ -161,12 +168,25 @@ export class AdminSupportThreadComponent {
   // Composer state (collapsed by default so the full support request is readable)
   readonly composerOpen = signal(false);
   readonly composerMode = signal<'reply' | 'note'>('reply');
+  readonly draftInitialValue = signal('');
   readonly draftText = signal('');
   readonly draftResetKey = signal(0);
   readonly sendEmailCopy = signal(true);
   readonly pendingAttachments = signal<SupportAttachment[]>([]);
   readonly isUploading = signal(false);
   readonly chatComposerRef = viewChild(ChatComposerComponent);
+
+  // AI analysis & draft reply state (Gemini 4 Hydrogen)
+  readonly aiAnalysis = signal<AnalyzeSupportThreadResponse | null>(null);
+  readonly isAiAnalyzing = signal(false);
+  readonly aiCustomInstructions = signal('');
+
+  // Merge & split modal state
+  readonly showMergeModal = signal(false);
+  readonly showSplitModal = signal(false);
+  readonly recentSplitNotice = signal<{ newThreadId: string; movedMessageCount: number } | null>(
+    null,
+  );
 
   readonly composerAttachmentChips = computed<ChatComposerAttachmentChip[]>(() => {
     const urls = this.attachmentUrls();
@@ -211,6 +231,78 @@ export class AdminSupportThreadComponent {
 
   closeComposer(): void {
     this.composerOpen.set(false);
+  }
+
+  async analyzeWithAi(useCustomInstructions = false): Promise<void> {
+    const t = this.thread();
+    if (!t || this.isAiAnalyzing()) return;
+    this.isAiAnalyzing.set(true);
+    this.errorMessage.set('');
+    try {
+      const instructions = useCustomInstructions ? this.aiCustomInstructions().trim() : '';
+      const res = await this.supportService.analyzeThreadWithAi({
+        threadId: t.docId,
+        ...(instructions ? { customInstructions: instructions } : {}),
+      });
+      this.aiAnalysis.set(res);
+      // Automatically open and pre-fill the Reply composer if no draft has been typed yet
+      // (or when the admin explicitly asked AI to regenerate with instructions).
+      if (res.draftReply && (useCustomInstructions || !this.draftText().trim())) {
+        this.applyAiDraftToComposer();
+      }
+    } catch (err: unknown) {
+      this.errorMessage.set(
+        err instanceof Error ? err.message : 'Failed to analyze conversation with AI.',
+      );
+    } finally {
+      this.isAiAnalyzing.set(false);
+    }
+  }
+
+  applyAiDraftToComposer(): void {
+    const draft = this.aiAnalysis()?.draftReply?.trim();
+    if (!draft) return;
+    const wasOpen = this.composerOpen();
+    this.composerMode.set('reply');
+    this.draftInitialValue.set(draft);
+    this.draftText.set(draft);
+    this.composerOpen.set(true);
+    if (wasOpen) {
+      this.draftResetKey.update((k) => k + 1);
+    }
+    setTimeout(() => {
+      this.chatComposerRef()?.focus();
+    }, 0);
+  }
+
+  dismissAiAnalysis(): void {
+    this.aiAnalysis.set(null);
+    this.aiCustomInstructions.set('');
+  }
+
+  openMergeModal(): void {
+    this.showMergeModal.set(true);
+  }
+
+  onThreadMerged(res: MergeSupportThreadsResponse): void {
+    this.showMergeModal.set(false);
+    this.routingService.navigateTo(`admin/support/${res.targetThreadId}`);
+  }
+
+  openSplitModal(): void {
+    this.showSplitModal.set(true);
+  }
+
+  onThreadSplit(res: SplitSupportThreadResponse): void {
+    this.showSplitModal.set(false);
+    this.recentSplitNotice.set({
+      newThreadId: res.newThreadId,
+      movedMessageCount: res.movedMessageCount,
+    });
+  }
+
+  threadHref(threadId: string): string {
+    return this.routingService.hrefForView(Views.AdminSupportThread, { threadId });
   }
 
   toggleMemberContext(): void {
@@ -317,6 +409,13 @@ export class AdminSupportThreadComponent {
       this.showHandoffPanel.set(false);
       this.showMemberContext.set(false);
       this.composerOpen.set(false);
+      this.draftInitialValue.set('');
+      this.draftText.set('');
+      this.aiAnalysis.set(null);
+      this.aiCustomInstructions.set('');
+      this.showMergeModal.set(false);
+      this.showSplitModal.set(false);
+      this.recentSplitNotice.set(null);
 
       this.unsubs.push(
         this.supportService.watchThread(
@@ -610,6 +709,7 @@ export class AdminSupportThreadComponent {
           threadId: t.docId,
           bodyText: text,
         });
+        this.draftInitialValue.set('');
         this.draftText.set('');
         this.draftResetKey.update((k) => k + 1);
         this.composerOpen.set(false);
@@ -648,6 +748,7 @@ export class AdminSupportThreadComponent {
       ...prev,
       { message: optimisticMsg, state: 'sending', attachments, sendEmail },
     ]);
+    this.draftInitialValue.set('');
     this.draftText.set('');
     this.draftResetKey.update((k) => k + 1);
     this.pendingAttachments.set([]);

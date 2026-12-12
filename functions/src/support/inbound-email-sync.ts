@@ -463,6 +463,25 @@ export async function ingestInboundEmailMessage(
     }
   }
 
+  // Follow mergedIntoThreadId redirects (up to 5 hops) so email replies referencing a
+  // previously merged source thread land in the live merged target conversation.
+  if (existingThread?.mergedIntoThreadId) {
+    const visited = new Set<string>([existingThread.docId]);
+    let hops = 0;
+    while (existingThread?.mergedIntoThreadId && hops < 5) {
+      const nextId: string = existingThread.mergedIntoThreadId;
+      if (visited.has(nextId)) break;
+      visited.add(nextId);
+      const nextSnap: admin.firestore.DocumentSnapshot = await db
+        .collection(FirestoreCollection.SupportThreads)
+        .doc(nextId)
+        .get();
+      if (!nextSnap.exists) break;
+      existingThread = { ...(nextSnap.data() as SupportThread), docId: nextSnap.id };
+      hops++;
+    }
+  }
+
   // 3. Dedupe against already-ingested externalMessageId
   if (existingThread && normalizedMsgId) {
     const dupSnap = await db

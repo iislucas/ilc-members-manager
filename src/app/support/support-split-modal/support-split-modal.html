@@ -1,0 +1,198 @@
+@if (sourceThread(); as src) {
+  <div class="support-modal-backdrop" (click)="onBackdropClick()">
+    <div
+      class="support-modal"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="split-modal-title"
+      (click)="$event.stopPropagation()"
+    >
+      <div class="support-modal-header">
+        <div class="support-modal-title-wrap">
+          <h3 id="split-modal-title">
+            <app-icon name="call_split" width="20px" height="20px"></app-icon>
+            <span>Split Support Request</span>
+          </h3>
+          <p class="support-modal-subtitle">
+            Split <strong>{{ adminDisplaySubject(src) }}</strong> into a second conversation so you
+            can follow up on each issue separately.
+          </p>
+        </div>
+        <button
+          type="button"
+          class="icon-only-button"
+          aria-label="Close"
+          [disabled]="isSubmitting()"
+          (click)="closed.emit()"
+        >
+          <app-icon name="close"></app-icon>
+        </button>
+      </div>
+
+      <div class="split-toolbar">
+        <div class="pill-tabs" role="tablist" aria-label="Split mode">
+          <button
+            type="button"
+            role="tab"
+            class="pill-tab"
+            [class.active]="mode() === 'extract_followup'"
+            [attr.aria-selected]="mode() === 'extract_followup'"
+            (click)="setMode('extract_followup')"
+          >
+            Split into Follow-Up Issue
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="pill-tab"
+            [class.active]="mode() === 'move_messages'"
+            [attr.aria-selected]="mode() === 'move_messages'"
+            [disabled]="!canMoveMessages()"
+            [title]="canMoveMessages() ? 'Move selected messages into a new thread' : 'Needs at least 2 messages to move messages out'"
+            (click)="setMode('move_messages')"
+          >
+            Move Messages ({{ messages().length }})
+          </button>
+        </div>
+
+        <button
+          type="button"
+          class="ai-action-btn"
+          [disabled]="isAiLoading() || isSubmitting()"
+          (click)="suggestWithAi()"
+        >
+          <app-icon name="auto_awesome" width="16px" height="16px"></app-icon>
+          <span>{{ isAiLoading() ? 'Analyzing...' : 'Suggest with AI' }}</span>
+        </button>
+      </div>
+
+      <app-activity-bar
+        [active]="isAiLoading()"
+        label="Asking Gemini 4 Hydrogen how to split this conversation..."
+      ></app-activity-bar>
+
+      @if (aiRationale()) {
+        <div class="ai-rationale-banner">
+          <app-icon name="auto_awesome" width="16px" height="16px"></app-icon>
+          <span>{{ aiRationale() }}</span>
+        </div>
+      }
+
+      @if (errorMessage()) {
+        <div class="error-container" role="alert">
+          <span class="error-message">{{ errorMessage() }}</span>
+        </div>
+      }
+
+      <div class="support-modal-body">
+        <div class="split-fields">
+          <div class="split-field">
+            <label for="split-subject">New conversation subject</label>
+            <input
+              id="split-subject"
+              type="text"
+              maxlength="200"
+              placeholder="e.g., Video access for Butterfly Form"
+              [disabled]="isSubmitting()"
+              [ngModel]="newSubject()"
+              (ngModelChange)="newSubject.set($event)"
+            />
+          </div>
+
+          <div class="split-field">
+            <label for="split-category">Category</label>
+            <select
+              id="split-category"
+              [disabled]="isSubmitting()"
+              [ngModel]="category()"
+              (ngModelChange)="category.set($event)"
+            >
+              @for (opt of categoryOptions; track opt.value) {
+                <option [value]="opt.value">{{ opt.label }}</option>
+              }
+            </select>
+          </div>
+
+          @if (mode() === 'move_messages') {
+            <div class="split-field">
+              <label>
+                Select messages to move ({{ selectedMessageIds().length }} selected ·
+                {{ remainingMessageCount() }} will stay in original)
+              </label>
+              <div class="split-message-list">
+                @for (msg of messages(); track msg.docId) {
+                  @let checked = isMessageSelected(msg.docId);
+                  <label class="split-message-item" [class.selected]="checked">
+                    <input
+                      type="checkbox"
+                      [checked]="checked"
+                      [disabled]="isSubmitting()"
+                      (change)="toggleMessageSelection(msg.docId)"
+                    />
+                    <div class="split-message-content">
+                      <div class="split-message-meta">
+                        <strong>{{ msg.authorName }}</strong>
+                        <span class="identifier-chip">{{ msg.authorRole }}</span>
+                        <span class="split-msg-time">{{ msg.createdAt | date: 'short' }}</span>
+                      </div>
+                      <p class="split-message-preview">{{ previewText(msg.bodyText, 200) }}</p>
+                    </div>
+                  </label>
+                }
+              </div>
+              @if (remainingMessageCount() === 0) {
+                <p class="split-validation-hint">
+                  Keep at least 1 message in the original conversation (or switch to "Split into
+                  Follow-Up Issue").
+                </p>
+              }
+            </div>
+          } @else {
+            <div class="split-field">
+              <label for="split-opening-text">
+                Second issue details (editable excerpt for the new conversation)
+              </label>
+              <textarea
+                id="split-opening-text"
+                rows="6"
+                placeholder="Describe or paste the second part of the request to follow up separately..."
+                [disabled]="isSubmitting()"
+                [ngModel]="openingText()"
+                (ngModelChange)="openingText.set($event)"
+              ></textarea>
+            </div>
+          }
+
+          <label class="split-checkbox-label">
+            <input
+              type="checkbox"
+              [disabled]="isSubmitting()"
+              [ngModel]="assignToSelf()"
+              (ngModelChange)="assignToSelf.set($event)"
+            />
+            <span>Assign the new split conversation to me</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="support-modal-footer">
+        <div class="support-modal-actions">
+          <button type="button" [disabled]="isSubmitting()" (click)="closed.emit()">Cancel</button>
+          <button
+            type="button"
+            class="primary-button"
+            [disabled]="!canSubmit()"
+            (click)="submitSplit()"
+          >
+            <app-icon name="call_split" width="16px" height="16px"></app-icon>
+            <span>{{ isSubmitting() ? 'Splitting...' : 'Create Split Conversation' }}</span>
+          </button>
+        </div>
+        <app-activity-bar
+          [active]="isSubmitting()"
+          label="Creating split conversation..."
+        ></app-activity-bar>
+      </div>
+    </div>
+  </div>
+}

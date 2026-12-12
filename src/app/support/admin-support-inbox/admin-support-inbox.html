@@ -279,6 +279,18 @@
                     </button>
                   }
 
+                  @if (!isDeleted && !thread.mergedIntoThreadId) {
+                    <button
+                      type="button"
+                      class="menu-item"
+                      role="menuitem"
+                      (click)="openMergeFromMenu($event, thread)"
+                    >
+                      <app-icon name="merge" width="16px" height="16px"></app-icon>
+                      <span>Merge into…</span>
+                    </button>
+                  }
+
                   @if (!(isDeleted && thread.isSpam)) {
                     <button
                       type="button"
@@ -316,6 +328,9 @@
               >
                 {{ statusLabel(thread) }}
               </span>
+              @if (thread.mergedIntoThreadId) {
+                <span class="tag-chip">Merged</span>
+              }
               <span class="thread-meta">
                 {{ thread.messageCount }} {{ thread.messageCount === 1 ? 'message' : 'messages' }}
               </span>
@@ -344,4 +359,10 @@
       }
     </div>
   }
+
+  <app-support-merge-modal
+    [sourceThread]="mergeModalThread()"
+    (closed)="mergeModalThread.set(null)"
+    (merged)="onMergedFromInbox($event)"
+  ></app-support-merge-modal>
 </div>

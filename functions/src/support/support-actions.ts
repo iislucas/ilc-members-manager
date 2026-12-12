@@ -60,9 +60,13 @@ import {
   MarkSupportMessagesViewedResponse,
   MarkSupportThreadReadRequest,
   MarkSupportThreadReadResponse,
+  MergeSupportThreadsRequest,
+  MergeSupportThreadsResponse,
   ReplyToSupportThreadRequest,
   ReplyToSupportThreadResponse,
   SUPPORT_MESSAGE_SCHEMA_VERSION,
+  SplitSupportThreadRequest,
+  SplitSupportThreadResponse,
   SupportAttachment,
   SupportCategory,
   SupportChannel,
@@ -1708,7 +1712,7 @@ async function buildAuthenticatedCaller(
   };
 }
 
-async function buildAdminCaller(
+export async function buildAdminCaller(
   db: admin.firestore.Firestore,
   request: CallableRequest<unknown>,
 ): Promise<SupportCallerContext> {
@@ -2395,4 +2399,661 @@ export const purgeExpiredDeletedSupportThreads = onSchedule('0 3 * * *', async (
     },
   );
   logger.info('Completed daily purge of expired deleted support threads', result);
+});
+
+export type SupportStorageCopier = (sourcePath: string, destPath: string) => Promise<void>;
+
+async function copyAttachmentsToThread(
+  attachments: SupportAttachment[] | undefined,
+  destThreadId: string,
+  copyStorageFile?: SupportStorageCopier,
+): Promise<SupportAttachment[]> {
+  if (!Array.isArray(attachments) || attachments.length === 0) return [];
+  const destPrefix = `support/${destThreadId}/attachments/`;
+  const result: SupportAttachment[] = [];
+  for (const att of attachments) {
+    if (!att || !att.storagePath) continue;
+    if (att.storagePath.startsWith(destPrefix) || !copyStorageFile) {
+      result.push(att);
+      continue;
+    }
+    const fileSegment = att.storagePath.split('/').pop() || `${att.id}_${att.fileName}`;
+    const destPath = `${destPrefix}${fileSegment}`;
+    try {
+      await copyStorageFile(att.storagePath, destPath);
+      result.push({ ...att, storagePath: destPath });
+    } catch (err) {
+      logger.warn('[Support] Failed copying attachment to destination thread; preserving original path', {
+        sourcePath: att.storagePath,
+        destPath,
+        err,
+      });
+      result.push(att);
+    }
+  }
+  return result;
+}
+
+function summarizeThreadMessages(messages: SupportMessage[]): {
+  messageCount: number;
+  hasAttachments: boolean;
+  lastMessageAt: string;
+  lastMessagePreview: string;
+  lastMessageRole: SupportMessageAuthorRole;
+} {
+  const sorted = [...messages].sort((a, b) =>
+    (a.createdAt || '').localeCompare(b.createdAt || ''),
+  );
+  const last = sorted[sorted.length - 1];
+  return {
+    messageCount: sorted.length,
+    hasAttachments: sorted.some((m) => Array.isArray(m.attachments) && m.attachments.length > 0),
+    lastMessageAt: last?.createdAt || new Date().toISOString(),
+    lastMessagePreview: last ? makeSupportPreview(last.bodyText) : '',
+    lastMessageRole: last?.authorRole || SupportMessageAuthorRole.Member,
+  };
+}
+
+/**
+ * Merges `sourceThreadId` into `targetThreadId`.
+ * Moves all messages and internal notes to `targetThreadId`, combines email
+ * threading identifiers (`emailThreadIds`, `emailReferences`, `emailCc`),
+ * recomputes target summary fields, reopens Completed targets when requested,
+ * and marks the source thread as merged (`mergedIntoThreadId`) in Deleted so
+ * inbound email replies referencing it redirect cleanly to `targetThreadId`.
+ */
+export async function mergeSupportThreadsCore(
+  db: admin.firestore.Firestore,
+  caller: SupportCallerContext,
+  req: MergeSupportThreadsRequest,
+  copyStorageFile?: SupportStorageCopier,
+): Promise<MergeSupportThreadsResponse> {
+  if (!caller.isAdmin) {
+    throw new HttpsError('permission-denied', 'Admin privileges required.');
+  }
+  const sourceThreadId = (req.sourceThreadId || '').trim();
+  const targetThreadId = (req.targetThreadId || '').trim();
+  if (!sourceThreadId || !targetThreadId) {
+    throw new HttpsError('invalid-argument', 'Both sourceThreadId and targetThreadId are required.');
+  }
+  if (sourceThreadId === targetThreadId) {
+    throw new HttpsError('invalid-argument', 'Cannot merge a conversation into itself.');
+  }
+
+  const sourceRef = db.collection(FirestoreCollection.SupportThreads).doc(sourceThreadId);
+  const targetRef = db.collection(FirestoreCollection.SupportThreads).doc(targetThreadId);
+  const [sourceSnap, targetSnap] = await Promise.all([sourceRef.get(), targetRef.get()]);
+
+  if (!sourceSnap.exists) {
+    throw new HttpsError('not-found', 'Source support conversation not found.');
+  }
+  if (!targetSnap.exists) {
+    throw new HttpsError('not-found', 'Target support conversation not found.');
+  }
+
+  const source = { ...(sourceSnap.data() as SupportThread), docId: sourceSnap.id };
+  const target = { ...(targetSnap.data() as SupportThread), docId: targetSnap.id };
+
+  if (source.mergedIntoThreadId) {
+    throw new HttpsError(
+      'failed-precondition',
+      `Source conversation was already merged into ${source.mergedIntoThreadId}.`,
+    );
+  }
+  if (target.mergedIntoThreadId) {
+    throw new HttpsError(
+      'failed-precondition',
+      `Target conversation was already merged into ${target.mergedIntoThreadId}.`,
+    );
+  }
+  if (target.status === SupportThreadStatus.Deleted || target.isSpam) {
+    throw new HttpsError(
+      'failed-precondition',
+      'Cannot merge into a deleted or spam conversation.',
+    );
+  }
+
+  const [sourceMsgSnap, sourceNotesSnap, targetMsgSnap, targetNotesSnap] = await Promise.all([
+    sourceRef.collection(FirestoreSubcollection.Messages).get(),
+    sourceRef.collection(FirestoreSubcollection.InternalNotes).get(),
+    targetRef.collection(FirestoreSubcollection.Messages).get(),
+    targetRef.collection(FirestoreSubcollection.InternalNotes).get(),
+  ]);
+
+  const nowIso = new Date().toISOString();
+  const existingTargetMsgIds = new Set(targetMsgSnap.docs.map((d) => d.id));
+  const existingTargetNoteIds = new Set(targetNotesSnap.docs.map((d) => d.id));
+  const allTargetMessages: SupportMessage[] = targetMsgSnap.docs.map((d) => ({
+    ...(d.data() as SupportMessage),
+    docId: d.id,
+  }));
+
+  type BatchOp =
+    | { kind: 'set'; ref: admin.firestore.DocumentReference; data: Record<string, unknown> }
+    | { kind: 'delete'; ref: admin.firestore.DocumentReference };
+  const ops: BatchOp[] = [];
+
+  for (const d of sourceMsgSnap.docs) {
+    const rawMsg = d.data() as SupportMessage;
+    const copiedAttachments = await copyAttachmentsToThread(
+      rawMsg.attachments,
+      targetThreadId,
+      copyStorageFile,
+    );
+    const destId = existingTargetMsgIds.has(d.id) ? `merged_${sourceThreadId}_${d.id}` : d.id;
+    existingTargetMsgIds.add(destId);
+    const destRef = targetRef.collection(FirestoreSubcollection.Messages).doc(destId);
+    const movedMsg: SupportMessage = {
+      ...rawMsg,
+      docId: destId,
+      threadId: targetThreadId,
+      mergedFromThreadId: rawMsg.mergedFromThreadId || sourceThreadId,
+      attachments: copiedAttachments,
+    };
+    ops.push({ kind: 'set', ref: destRef, data: movedMsg as unknown as Record<string, unknown> });
+    ops.push({ kind: 'delete', ref: d.ref });
+    allTargetMessages.push(movedMsg);
+  }
+
+  for (const d of sourceNotesSnap.docs) {
+    const rawNote = d.data() as SupportInternalNote;
+    const destId = existingTargetNoteIds.has(d.id) ? `merged_${sourceThreadId}_${d.id}` : d.id;
+    existingTargetNoteIds.add(destId);
+    const destRef = targetRef.collection(FirestoreSubcollection.InternalNotes).doc(destId);
+    const movedNote: SupportInternalNote = {
+      ...rawNote,
+      docId: destId,
+      threadId: targetThreadId,
+    };
+    ops.push({ kind: 'set', ref: destRef, data: movedNote as unknown as Record<string, unknown> });
+    ops.push({ kind: 'delete', ref: d.ref });
+  }
+
+  // Audit trail notes on both target and source
+  const sourceTitle = getAdminDisplaySubject(source);
+  const targetTitle = getAdminDisplaySubject(target);
+
+  const targetAuditRef = targetRef.collection(FirestoreSubcollection.InternalNotes).doc();
+  const targetAuditNote: SupportInternalNote = {
+    docId: targetAuditRef.id,
+    threadId: targetThreadId,
+    kind: SupportInternalNoteKind.StatusChange,
+    authorEmail: caller.email,
+    authorName: caller.displayName,
+    authorMemberDocId: caller.memberDocId,
+    bodyText: `${caller.displayName} merged conversation "${sourceTitle}" (#${sourceThreadId}) into this conversation (${sourceMsgSnap.size} message${sourceMsgSnap.size === 1 ? '' : 's'} moved).`,
+    createdAt: nowIso,
+  };
+  ops.push({
+    kind: 'set',
+    ref: targetAuditRef,
+    data: targetAuditNote as unknown as Record<string, unknown>,
+  });
+
+  const sourceAuditRef = sourceRef.collection(FirestoreSubcollection.InternalNotes).doc();
+  const sourceAuditNote: SupportInternalNote = {
+    docId: sourceAuditRef.id,
+    threadId: sourceThreadId,
+    kind: SupportInternalNoteKind.StatusChange,
+    authorEmail: caller.email,
+    authorName: caller.displayName,
+    authorMemberDocId: caller.memberDocId,
+    bodyText: `${caller.displayName} merged this conversation into "${targetTitle}" (#${targetThreadId}).`,
+    createdAt: nowIso,
+  };
+  ops.push({
+    kind: 'set',
+    ref: sourceAuditRef,
+    data: sourceAuditNote as unknown as Record<string, unknown>,
+  });
+
+  // Commit subcollection moves in chunks under Firestore's 500-op batch limit
+  for (let i = 0; i < ops.length; i += 400) {
+    const batch = db.batch();
+    for (const op of ops.slice(i, i + 400)) {
+      if (op.kind === 'set') {
+        batch.set(op.ref, op.data);
+      } else {
+        batch.delete(op.ref);
+      }
+    }
+    await batch.commit();
+  }
+
+  // Merge email threading identifiers onto target so future replies on either email
+  // thread land in the merged target conversation.
+  const combinedEmailThreadIds = Array.from(
+    new Set(
+      [
+        ...(target.emailThreadIds || []),
+        target.emailThreadId || '',
+        ...(source.emailThreadIds || []),
+        source.emailThreadId || '',
+      ].filter(Boolean),
+    ),
+  );
+  const combinedEmailReferences = mergeEmailReferences(target.emailReferences, [
+    ...(source.emailReferences || []),
+    ...(source.lastEmailMessageId ? [source.lastEmailMessageId] : []),
+    ...(target.lastEmailMessageId ? [target.lastEmailMessageId] : []),
+  ]);
+  const combinedEmailCc = Array.from(
+    new Set(
+      [...(target.emailCc || []), ...(source.emailCc || [])]
+        .map((e) => normalizeEmail(e))
+        .filter(Boolean),
+    ),
+  );
+  const combinedMergedFrom = Array.from(
+    new Set([...(target.mergedFromThreadIds || []), sourceThreadId, ...(source.mergedFromThreadIds || [])]),
+  );
+
+  const summary = summarizeThreadMessages(allTargetMessages);
+  const reopenTarget = req.reopenTargetIfCompleted !== false;
+  let nextTargetStatus = target.status;
+  if (
+    reopenTarget &&
+    (target.status === SupportThreadStatus.Completed ||
+      target.status === SupportThreadStatus.Archived)
+  ) {
+    nextTargetStatus = target.assigneeEmail
+      ? SupportThreadStatus.Assigned
+      : SupportThreadStatus.Open;
+  }
+
+  const targetUpdate: Record<string, unknown> = {
+    status: nextTargetStatus,
+    messageCount: summary.messageCount,
+    internalNoteCount: targetNotesSnap.size + sourceNotesSnap.size + 1,
+    hasAttachments: summary.hasAttachments,
+    lastMessageAt: summary.lastMessageAt,
+    lastMessagePreview: summary.lastMessagePreview,
+    lastMessageRole: summary.lastMessageRole,
+    unreadByAdmin: true,
+    mergedFromThreadIds: combinedMergedFrom,
+    lastUpdated: admin.firestore.FieldValue.serverTimestamp(),
+  };
+
+  if (combinedEmailThreadIds.length > 0) {
+    targetUpdate['emailThreadIds'] = combinedEmailThreadIds;
+    if (!target.emailThreadId) {
+      targetUpdate['emailThreadId'] = combinedEmailThreadIds[0];
+    }
+  }
+  if (combinedEmailReferences.length > 0) {
+    targetUpdate['emailReferences'] = combinedEmailReferences;
+  }
+  if (source.lastEmailMessageId && (!target.lastEmailMessageId || (source.lastMessageAt || '') > (target.lastMessageAt || ''))) {
+    targetUpdate['lastEmailMessageId'] = source.lastEmailMessageId;
+  }
+  if (combinedEmailCc.length > 0) {
+    targetUpdate['emailCc'] = combinedEmailCc;
+  }
+  if (!target.memberDocId && source.memberDocId) {
+    targetUpdate['memberDocId'] = source.memberDocId;
+    if (source.memberId) targetUpdate['memberId'] = source.memberId;
+  }
+  if (source.channel === SupportChannel.Email && target.channel !== SupportChannel.Email) {
+    targetUpdate['channel'] = SupportChannel.Email;
+  }
+
+  const sourceUpdate: Record<string, unknown> = {
+    status: SupportThreadStatus.Deleted,
+    mergedIntoThreadId: targetThreadId,
+    mergedAt: nowIso,
+    mergedByEmail: caller.email,
+    mergedByName: caller.displayName,
+    deletedAt: nowIso,
+    deletedByEmail: caller.email,
+    deletedByName: caller.displayName,
+    purgeAfterAt: computeSupportPurgeAfterIso(nowIso),
+    unreadByAdmin: false,
+    unreadByMember: false,
+    messageCount: 0,
+    internalNoteCount: 1,
+    hasAttachments: false,
+    lastMessagePreview: `Merged into "${targetTitle}"`,
+    emailThreadId: admin.firestore.FieldValue.delete(),
+    emailThreadIds: admin.firestore.FieldValue.delete(),
+    emailReferences: admin.firestore.FieldValue.delete(),
+    lastUpdated: admin.firestore.FieldValue.serverTimestamp(),
+  };
+
+  const finalBatch = db.batch();
+  finalBatch.update(targetRef, targetUpdate);
+  finalBatch.update(sourceRef, sourceUpdate);
+  await finalBatch.commit();
+
+  await dismissAdminNotificationsForOtherAdmins(db, sourceThreadId, []);
+
+  return {
+    success: true,
+    sourceThreadId,
+    targetThreadId,
+    movedMessageCount: sourceMsgSnap.size,
+    movedNoteCount: sourceNotesSnap.size,
+    targetStatus: nextTargetStatus,
+  };
+}
+
+/**
+ * Splits a support conversation into a second tracked conversation so admins can
+ * follow up on two separate issues independently.
+ *
+ * Supports two modes:
+ * - `'move_messages'`: moves selected message(s) into a new thread (keeping >= 1 in source).
+ * - `'extract_followup'`: creates a new follow-up thread seeded with editable opening text
+ *   (ideal when a single email/message contains two distinct issues).
+ */
+export async function splitSupportThreadCore(
+  db: admin.firestore.Firestore,
+  caller: SupportCallerContext,
+  req: SplitSupportThreadRequest,
+  copyStorageFile?: SupportStorageCopier,
+): Promise<SplitSupportThreadResponse> {
+  if (!caller.isAdmin) {
+    throw new HttpsError('permission-denied', 'Admin privileges required.');
+  }
+  const sourceThreadId = (req.sourceThreadId || '').trim();
+  if (!sourceThreadId) {
+    throw new HttpsError('invalid-argument', 'sourceThreadId is required.');
+  }
+  const mode = req.mode;
+  if (mode !== 'move_messages' && mode !== 'extract_followup') {
+    throw new HttpsError('invalid-argument', 'mode must be "move_messages" or "extract_followup".');
+  }
+  const newSubject = (req.newSubject || '').trim();
+  if (newSubject.length < 2 || newSubject.length > MAX_SUBJECT_LEN) {
+    throw new HttpsError(
+      'invalid-argument',
+      `newSubject must be between 2 and ${MAX_SUBJECT_LEN} characters.`,
+    );
+  }
+
+  const sourceRef = db.collection(FirestoreCollection.SupportThreads).doc(sourceThreadId);
+  const sourceSnap = await sourceRef.get();
+  if (!sourceSnap.exists) {
+    throw new HttpsError('not-found', 'Source support conversation not found.');
+  }
+  const source = { ...(sourceSnap.data() as SupportThread), docId: sourceSnap.id };
+  if (source.mergedIntoThreadId) {
+    throw new HttpsError(
+      'failed-precondition',
+      'Cannot split a conversation that has already been merged.',
+    );
+  }
+
+  const nowIso = new Date().toISOString();
+  const newThreadRef = db.collection(FirestoreCollection.SupportThreads).doc();
+  const newThreadId = newThreadRef.id;
+  const category = validateCategory(req.category || source.category);
+  const assignToSelf = Boolean(req.assignToSelf);
+  const newStatus = assignToSelf ? SupportThreadStatus.Assigned : SupportThreadStatus.Open;
+
+  let movedMessageCount = 0;
+
+  if (mode === 'move_messages') {
+    const requestedIds = Array.from(
+      new Set((req.messageIds || []).map((id) => String(id || '').trim()).filter(Boolean)),
+    );
+    if (requestedIds.length === 0) {
+      throw new HttpsError(
+        'invalid-argument',
+        'Select at least one message to move into the new conversation.',
+      );
+    }
+
+    const msgSnap = await sourceRef.collection(FirestoreSubcollection.Messages).get();
+    const allMessages: SupportMessage[] = msgSnap.docs.map((d) => ({
+      ...(d.data() as SupportMessage),
+      docId: d.id,
+    }));
+    const requestedSet = new Set(requestedIds);
+    const toMove = allMessages.filter((m) => requestedSet.has(m.docId));
+    const remaining = allMessages.filter((m) => !requestedSet.has(m.docId));
+
+    if (toMove.length !== requestedIds.length) {
+      throw new HttpsError('not-found', 'One or more selected messages were not found in this conversation.');
+    }
+    if (remaining.length === 0) {
+      throw new HttpsError(
+        'failed-precondition',
+        'At least one message must remain in the original conversation. Use "Split into Follow-Up Issue" to split a single-message thread.',
+      );
+    }
+
+    const movedWithCopiedAtts: SupportMessage[] = [];
+    for (const msg of toMove) {
+      const copiedAtts = await copyAttachmentsToThread(msg.attachments, newThreadId, copyStorageFile);
+      movedWithCopiedAtts.push({
+        ...msg,
+        threadId: newThreadId,
+        attachments: copiedAtts,
+      });
+    }
+
+    const newSummary = summarizeThreadMessages(movedWithCopiedAtts);
+    const sourceSummary = summarizeThreadMessages(remaining);
+
+    const newThread: SupportThread = {
+      docId: newThreadId,
+      requesterSpecifiedSubject: newSubject,
+      status: newStatus,
+      channel: source.channel,
+      category,
+      requesterEmail: source.requesterEmail,
+      requesterName: source.requesterName,
+      ...(source.memberDocId ? { memberDocId: source.memberDocId } : {}),
+      ...(source.memberId ? { memberId: source.memberId } : {}),
+      ...(assignToSelf
+        ? {
+            assigneeEmail: caller.email,
+            assigneeMemberDocId: caller.memberDocId,
+            assigneeName: caller.displayName,
+            acceptedAt: nowIso,
+          }
+        : {}),
+      lastMessagePreview: newSummary.lastMessagePreview,
+      lastMessageAt: newSummary.lastMessageAt,
+      lastMessageRole: newSummary.lastMessageRole,
+      messageCount: newSummary.messageCount,
+      internalNoteCount: 1,
+      hasAttachments: newSummary.hasAttachments,
+      unreadByAdmin: !assignToSelf,
+      unreadByMember: false,
+      splitFromThreadId: sourceThreadId,
+      createdAt: nowIso,
+      lastUpdated: admin.firestore.FieldValue.serverTimestamp(),
+    };
+
+    const batch = db.batch();
+    batch.set(newThreadRef, newThread);
+
+    for (const movedMsg of movedWithCopiedAtts) {
+      batch.set(
+        newThreadRef.collection(FirestoreSubcollection.Messages).doc(movedMsg.docId),
+        movedMsg,
+      );
+      batch.delete(sourceRef.collection(FirestoreSubcollection.Messages).doc(movedMsg.docId));
+    }
+
+    const newAuditRef = newThreadRef.collection(FirestoreSubcollection.InternalNotes).doc();
+    const newAuditNote: SupportInternalNote = {
+      docId: newAuditRef.id,
+      threadId: newThreadId,
+      kind: SupportInternalNoteKind.StatusChange,
+      authorEmail: caller.email,
+      authorName: caller.displayName,
+      authorMemberDocId: caller.memberDocId,
+      bodyText: `${caller.displayName} split this conversation from "${getAdminDisplaySubject(source)}" (#${sourceThreadId}), moving ${movedWithCopiedAtts.length} message${movedWithCopiedAtts.length === 1 ? '' : 's'}.`,
+      createdAt: nowIso,
+    };
+    batch.set(newAuditRef, newAuditNote);
+
+    const srcAuditRef = sourceRef.collection(FirestoreSubcollection.InternalNotes).doc();
+    const srcAuditNote: SupportInternalNote = {
+      docId: srcAuditRef.id,
+      threadId: sourceThreadId,
+      kind: SupportInternalNoteKind.StatusChange,
+      authorEmail: caller.email,
+      authorName: caller.displayName,
+      authorMemberDocId: caller.memberDocId,
+      bodyText: `${caller.displayName} split ${movedWithCopiedAtts.length} message${movedWithCopiedAtts.length === 1 ? '' : 's'} into new conversation "${newSubject}" (#${newThreadId}).`,
+      createdAt: nowIso,
+    };
+    batch.set(srcAuditRef, srcAuditNote);
+
+    batch.update(sourceRef, {
+      messageCount: sourceSummary.messageCount,
+      hasAttachments: sourceSummary.hasAttachments,
+      lastMessageAt: sourceSummary.lastMessageAt,
+      lastMessagePreview: sourceSummary.lastMessagePreview,
+      lastMessageRole: sourceSummary.lastMessageRole,
+      internalNoteCount: admin.firestore.FieldValue.increment(1),
+      splitChildThreadIds: admin.firestore.FieldValue.arrayUnion(newThreadId),
+      lastUpdated: admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    await batch.commit();
+    movedMessageCount = movedWithCopiedAtts.length;
+  } else {
+    const openingText = (req.openingText || '').trim();
+    if (!openingText || openingText.length > MAX_BODY_LEN) {
+      throw new HttpsError(
+        'invalid-argument',
+        `openingText is required and must be at most ${MAX_BODY_LEN} characters.`,
+      );
+    }
+
+    const openingMsgRef = newThreadRef.collection(FirestoreSubcollection.Messages).doc();
+    const openingMsg: SupportMessage = {
+      docId: openingMsgRef.id,
+      threadId: newThreadId,
+      schemaVersion: SUPPORT_MESSAGE_SCHEMA_VERSION,
+      authorRole: source.memberDocId
+        ? SupportMessageAuthorRole.Member
+        : SupportMessageAuthorRole.Guest,
+      authorEmail: source.requesterEmail,
+      authorName: source.requesterName,
+      ...(source.memberDocId ? { authorMemberDocId: source.memberDocId } : {}),
+      channel: source.channel,
+      bodyText: openingText,
+      attachments: [],
+      createdAt: nowIso,
+      editHistory: [],
+      serverUpdatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    };
+
+    const newThread: SupportThread = {
+      docId: newThreadId,
+      requesterSpecifiedSubject: newSubject,
+      status: newStatus,
+      channel: source.channel,
+      category,
+      requesterEmail: source.requesterEmail,
+      requesterName: source.requesterName,
+      ...(source.memberDocId ? { memberDocId: source.memberDocId } : {}),
+      ...(source.memberId ? { memberId: source.memberId } : {}),
+      ...(assignToSelf
+        ? {
+            assigneeEmail: caller.email,
+            assigneeMemberDocId: caller.memberDocId,
+            assigneeName: caller.displayName,
+            acceptedAt: nowIso,
+          }
+        : {}),
+      lastMessagePreview: makeSupportPreview(openingText),
+      lastMessageAt: nowIso,
+      lastMessageRole: openingMsg.authorRole,
+      messageCount: 1,
+      internalNoteCount: 1,
+      hasAttachments: false,
+      unreadByAdmin: !assignToSelf,
+      unreadByMember: false,
+      splitFromThreadId: sourceThreadId,
+      createdAt: nowIso,
+      lastUpdated: admin.firestore.FieldValue.serverTimestamp(),
+    };
+
+    const batch = db.batch();
+    batch.set(newThreadRef, newThread);
+    batch.set(openingMsgRef, openingMsg);
+
+    const newAuditRef = newThreadRef.collection(FirestoreSubcollection.InternalNotes).doc();
+    const newAuditNote: SupportInternalNote = {
+      docId: newAuditRef.id,
+      threadId: newThreadId,
+      kind: SupportInternalNoteKind.StatusChange,
+      authorEmail: caller.email,
+      authorName: caller.displayName,
+      authorMemberDocId: caller.memberDocId,
+      bodyText: `${caller.displayName} split this follow-up issue from "${getAdminDisplaySubject(source)}" (#${sourceThreadId}).`,
+      createdAt: nowIso,
+    };
+    batch.set(newAuditRef, newAuditNote);
+
+    const srcAuditRef = sourceRef.collection(FirestoreSubcollection.InternalNotes).doc();
+    const srcAuditNote: SupportInternalNote = {
+      docId: srcAuditRef.id,
+      threadId: sourceThreadId,
+      kind: SupportInternalNoteKind.StatusChange,
+      authorEmail: caller.email,
+      authorName: caller.displayName,
+      authorMemberDocId: caller.memberDocId,
+      bodyText: `${caller.displayName} split out a separate follow-up conversation: "${newSubject}" (#${newThreadId}).`,
+      createdAt: nowIso,
+    };
+    batch.set(srcAuditRef, srcAuditNote);
+
+    batch.update(sourceRef, {
+      internalNoteCount: admin.firestore.FieldValue.increment(1),
+      splitChildThreadIds: admin.firestore.FieldValue.arrayUnion(newThreadId),
+      lastUpdated: admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    await batch.commit();
+    movedMessageCount = 1;
+  }
+
+  return {
+    success: true,
+    sourceThreadId,
+    newThreadId,
+    movedMessageCount,
+    mode,
+  };
+}
+
+export const mergeSupportThreads = onCall<
+  MergeSupportThreadsRequest,
+  Promise<MergeSupportThreadsResponse>
+>({ cors: allowedOrigins }, async (request) => {
+  const db = admin.firestore();
+  const adminCaller = await buildAdminCaller(db, request);
+  return mergeSupportThreadsCore(
+    db,
+    adminCaller,
+    request.data || ({} as MergeSupportThreadsRequest),
+    async (sourcePath: string, destPath: string) => {
+      const bucket = admin.storage().bucket();
+      await bucket.file(sourcePath).copy(bucket.file(destPath));
+    },
+  );
+});
+
+export const splitSupportThread = onCall<
+  SplitSupportThreadRequest,
+  Promise<SplitSupportThreadResponse>
+>({ cors: allowedOrigins }, async (request) => {
+  const db = admin.firestore();
+  const adminCaller = await buildAdminCaller(db, request);
+  return splitSupportThreadCore(
+    db,
+    adminCaller,
+    request.data || ({} as SplitSupportThreadRequest),
+    async (sourcePath: string, destPath: string) => {
+      const bucket = admin.storage().bucket();
+      await bucket.file(sourcePath).copy(bucket.file(destPath));
+    },
+  );
 });

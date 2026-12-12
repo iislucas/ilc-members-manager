@@ -29,6 +29,8 @@ import { ACL } from '../../../functions/src/data-model/system';
 import {
   AddSupportInternalNoteRequest,
   AddSupportInternalNoteResponse,
+  AnalyzeSupportThreadRequest,
+  AnalyzeSupportThreadResponse,
   ClaimSupportThreadRequest,
   ClaimSupportThreadResponse,
   CreateSupportThreadRequest,
@@ -45,8 +47,16 @@ import {
   MarkSupportMessagesViewedResponse,
   MarkSupportThreadReadRequest,
   MarkSupportThreadReadResponse,
+  MergeSupportThreadsRequest,
+  MergeSupportThreadsResponse,
   ReplyToSupportThreadRequest,
   ReplyToSupportThreadResponse,
+  SplitSupportThreadRequest,
+  SplitSupportThreadResponse,
+  SuggestSupportMergeRequest,
+  SuggestSupportMergeResponse,
+  SuggestSupportSplitRequest,
+  SuggestSupportSplitResponse,
   SupportAttachment,
   SupportInternalNote,
   SupportMessage,
@@ -542,6 +552,50 @@ export class SupportService {
     const fn = httpsCallable<DeleteSupportAttachmentRequest, DeleteSupportAttachmentResponse>(
       this.requireFunctions(),
       'deleteSupportAttachment',
+    );
+    return (await fn(req)).data;
+  }
+
+  async analyzeThreadWithAi(
+    req: AnalyzeSupportThreadRequest,
+  ): Promise<AnalyzeSupportThreadResponse> {
+    const fn = httpsCallable<AnalyzeSupportThreadRequest, AnalyzeSupportThreadResponse>(
+      this.requireFunctions(),
+      'analyzeSupportThreadWithAi',
+    );
+    return (await fn(req)).data;
+  }
+
+  async suggestMergeCandidates(
+    req: SuggestSupportMergeRequest,
+  ): Promise<SuggestSupportMergeResponse> {
+    const fn = httpsCallable<SuggestSupportMergeRequest, SuggestSupportMergeResponse>(
+      this.requireFunctions(),
+      'suggestSupportMergeCandidates',
+    );
+    return (await fn(req)).data;
+  }
+
+  async mergeThreads(req: MergeSupportThreadsRequest): Promise<MergeSupportThreadsResponse> {
+    const fn = httpsCallable<MergeSupportThreadsRequest, MergeSupportThreadsResponse>(
+      this.requireFunctions(),
+      'mergeSupportThreads',
+    );
+    return (await fn(req)).data;
+  }
+
+  async suggestSplit(req: SuggestSupportSplitRequest): Promise<SuggestSupportSplitResponse> {
+    const fn = httpsCallable<SuggestSupportSplitRequest, SuggestSupportSplitResponse>(
+      this.requireFunctions(),
+      'suggestSupportThreadSplit',
+    );
+    return (await fn(req)).data;
+  }
+
+  async splitThread(req: SplitSupportThreadRequest): Promise<SplitSupportThreadResponse> {
+    const fn = httpsCallable<SplitSupportThreadRequest, SplitSupportThreadResponse>(
+      this.requireFunctions(),
+      'splitSupportThread',
     );
     return (await fn(req)).data;
   }

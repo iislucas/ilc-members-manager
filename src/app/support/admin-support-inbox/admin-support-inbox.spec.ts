@@ -70,6 +70,22 @@ describe('AdminSupportInboxComponent', () => {
         threadId: 'thr_open',
         status: SupportThreadStatus.Completed,
       }),
+      suggestMergeCandidates: vi.fn().mockResolvedValue({
+        success: true,
+        sourceThreadId: 'thr_open',
+        candidates: [],
+        usedAi: false,
+        activeCount: 0,
+        completedCount: 0,
+      }),
+      mergeThreads: vi.fn().mockResolvedValue({
+        success: true,
+        sourceThreadId: 'thr_open',
+        targetThreadId: 'thr_target',
+        movedMessageCount: 1,
+        movedNoteCount: 0,
+        targetStatus: SupportThreadStatus.Assigned,
+      }),
     };
 
     mockRouting = {
@@ -278,5 +294,37 @@ describe('AdminSupportInboxComponent', () => {
     expect(deletedLabels).toContain('Reopen');
     expect(deletedLabels).not.toContain('Mark as Spam');
     expect(deletedLabels).not.toContain('Delete');
+    expect(deletedLabels).not.toContain('Merge into…');
+  });
+
+  it('opens the Merge modal from the inbox vertical "..." menu for active threads', async () => {
+    const openThread = makeThread({ docId: 'thr_open', status: SupportThreadStatus.Open });
+    emitThreads([openThread]);
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    const trigger = el.querySelector('.thread-menu-trigger') as HTMLButtonElement;
+    trigger.click();
+    fixture.detectChanges();
+
+    const mergeItem = Array.from(
+      el.querySelectorAll('.thread-actions-menu button.menu-item'),
+    ).find((b) => b.textContent?.includes('Merge into…')) as HTMLButtonElement;
+    expect(mergeItem).toBeTruthy();
+
+    mergeItem.click();
+    fixture.detectChanges();
+    await Promise.resolve();
+    await Promise.resolve();
+    fixture.detectChanges();
+
+    expect(component.mergeModalThread()?.docId).toBe('thr_open');
+    expect(mockSupportService.suggestMergeCandidates).toHaveBeenCalledWith({
+      sourceThreadId: 'thr_open',
+      includeCompleted: false,
+      completedLimit: 20,
+      useAi: false,
+    });
+    expect(el.querySelector('#merge-modal-title')?.textContent).toContain('Merge Support Request');
   });
 });

@@ -17,11 +17,13 @@ import { AppPathPatterns, Views } from '../../app.config';
 import { IconComponent } from '../../icons/icon.component';
 import { SpinnerComponent } from '../../spinner/spinner.component';
 import { ActivityBarComponent } from '../../activity-bar/activity-bar.component';
+import { SupportMergeModalComponent } from '../support-merge-modal/support-merge-modal';
 import {
   FEATURE_ROLLOUT_STAGE_LABELS,
   FeatureRolloutStage,
 } from '../../../../functions/src/data-model/feature-flags';
 import {
+  MergeSupportThreadsResponse,
   SUPPORT_CATEGORY_LABELS,
   SupportChannel,
   SupportStatusAction,
@@ -37,7 +39,14 @@ export type SupportInboxTab = 'unassigned' | 'mine' | 'all' | 'completed' | 'del
 @Component({
   selector: 'app-admin-support-inbox',
   standalone: true,
-  imports: [CommonModule, FormsModule, IconComponent, SpinnerComponent, ActivityBarComponent],
+  imports: [
+    CommonModule,
+    FormsModule,
+    IconComponent,
+    SpinnerComponent,
+    ActivityBarComponent,
+    SupportMergeModalComponent,
+  ],
   templateUrl: './admin-support-inbox.html',
   styleUrl: './admin-support-inbox.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -73,6 +82,7 @@ export class AdminSupportInboxComponent implements OnInit {
   readonly openMenuThreadId = signal<string | null>(null);
   readonly busyThreadId = signal<string | null>(null);
   readonly busyActionLabel = signal('Updating conversation...');
+  readonly mergeModalThread = signal<SupportThread | null>(null);
 
   readonly activeTab = signal<SupportInboxTab>('unassigned');
   readonly searchQuery = signal('');
@@ -320,6 +330,23 @@ export class AdminSupportInboxComponent implements OnInit {
     } finally {
       this.busyThreadId.set(null);
     }
+  }
+
+  openMergeFromMenu(event: Event, thread: SupportThread): void {
+    event.preventDefault();
+    event.stopPropagation();
+    this.openMenuThreadId.set(null);
+    this.errorMessage.set('');
+    this.statusMessage.set('');
+    this.mergeModalThread.set(thread);
+  }
+
+  onMergedFromInbox(res: MergeSupportThreadsResponse): void {
+    this.mergeModalThread.set(null);
+    this.statusMessage.set(
+      `Merged ${res.movedMessageCount} message${res.movedMessageCount === 1 ? '' : 's'} into target conversation.`,
+    );
+    this.openThread(res.targetThreadId);
   }
 
   isDeletedStatus(status: SupportThreadStatus): boolean {
