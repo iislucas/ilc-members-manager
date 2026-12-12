@@ -74,8 +74,26 @@
 }
 
 .merge-search-box {
+  position: relative;
+  display: flex;
+  align-items: center;
   flex: 1 1 220px;
   min-width: 0;
+
+  .search-icon {
+    position: absolute;
+    left: 0.7rem;
+    color: v.$text-muted;
+    pointer-events: none;
+  }
+
+  input {
+    width: 100%;
+    max-width: 100%;
+    padding-left: 2.25rem;
+    border-radius: 999px;
+    background-color: v.$theme-bg-color;
+  }
 }
 
 .ai-action-btn {
