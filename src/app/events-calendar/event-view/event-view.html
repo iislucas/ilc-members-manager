@@ -229,7 +229,9 @@
                   <div class="registered-responses-list">
                     @for (resp of answeredResps; track resp.questionId) {
                       <div class="registered-response-item">
-                        <span class="registered-response-label">{{ resp.questionLabel }}</span>
+                        <span class="registered-response-label"
+                          ><app-inline-linked-text [text]="resp.questionLabel"
+                        /></span>
                         <span class="registered-response-value">{{
                           formatQuestionResponseValue(resp)
                         }}</span>
@@ -481,26 +483,57 @@
               <span>Add to Calendar</span>
             </a>
           }
-          @if (canManage() && ev.productId) {
-            <a class="action-button admin-action" [href]="registrationsUrl()">
-              <app-icon name="group"></app-icon>
-              <span>Registrations ({{ registrationCount() }})</span>
-            </a>
-            @if (productEditUrl(); as editProdUrl) {
-              <a class="action-button secondary-action" [href]="editProdUrl">
-                <app-icon name="edit"></app-icon>
-                <span>Edit Registration Setup</span>
-              </a>
-            }
-          }
           @if (canEdit()) {
             @if (statusLabel()) {
               <span [class]="statusClass()">{{ statusLabel() }}</span>
             }
             <a class="action-button secondary-action"
                [href]="editUrl()">
+              <app-icon name="edit"></app-icon>
               <span>Edit Event</span>
             </a>
+            @if (canManage()) {
+              <div class="event-manage-menu-container">
+                <button
+                  type="button"
+                  class="icon-only-button event-manage-menu-trigger"
+                  (click)="toggleManageMenu()"
+                  [attr.aria-expanded]="manageMenuOpen()"
+                  aria-label="Event management options"
+                  title="Event management options"
+                >
+                  <app-icon name="more_vert" />
+                </button>
+                @if (manageMenuOpen()) {
+                  <div class="menu-overlay transparent" (click)="closeManageMenu()"></div>
+                  <div class="event-manage-menu menu-style">
+                    @if (ev.productId) {
+                      <a class="menu-item" [href]="registrationsUrl()" (click)="closeManageMenu()">
+                        <app-icon name="group" />
+                        <span>Registrations ({{ registrationCount() }})</span>
+                      </a>
+                      @if (productEditUrl(); as editProdUrl) {
+                        <a class="menu-item" [href]="editProdUrl" (click)="closeManageMenu()">
+                          <app-icon name="settings" />
+                          <span>Edit Registration Setup</span>
+                        </a>
+                      }
+                      @if (registerUrl(); as regUrl) {
+                        <a class="menu-item" [href]="regUrl" (click)="closeManageMenu()">
+                          <app-icon name="how_to_reg" />
+                          <span>Registration Page</span>
+                        </a>
+                      }
+                    } @else if (registrationSetupUrl(); as setupUrl) {
+                      <a class="menu-item" [href]="setupUrl" (click)="closeManageMenu()">
+                        <app-icon name="add" />
+                        <span>Set Up Registration</span>
+                      </a>
+                    }
+                  </div>
+                }
+              </div>
+            }
           }
         </div>
       </div>

@@ -81,11 +81,19 @@ import {
 } from '../../../functions/src/data-model/members';
 import { environment } from '../../environments/environment';
 import { InlineAuthComponent } from '../inline-auth/inline-auth.component';
+import { InlineLinkedTextComponent } from '../inline-links/inline-linked-text.component';
 
 @Component({
   selector: 'app-product-view',
   standalone: true,
-  imports: [FormsModule, IconComponent, SpinnerComponent, MarkdownViewer, InlineAuthComponent],
+  imports: [
+    FormsModule,
+    IconComponent,
+    SpinnerComponent,
+    MarkdownViewer,
+    InlineAuthComponent,
+    InlineLinkedTextComponent,
+  ],
   templateUrl: './product-view.html',
   styleUrl: './product-view.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

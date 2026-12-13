@@ -1412,10 +1412,10 @@
                 @case (RegistrationQuestionKind.ShortText) {
                   <div class="rules-field">
                     <label [for]="'sim-q-' + q.id">
-                      {{ qPrompt }}{{ q.required ? ' *' : '' }}
+                      <app-inline-linked-text [text]="qPrompt" />{{ q.required ? ' *' : '' }}
                     </label>
                     @if (q.description) {
-                      <span class="note" [id]="descId">{{ q.description }}</span>
+                      <span class="note" [id]="descId"><app-inline-linked-text [text]="q.description" /></span>
                     }
                     <input
                       [id]="'sim-q-' + q.id"
@@ -1432,10 +1432,10 @@
                 @case (RegistrationQuestionKind.LongText) {
                   <div class="rules-field">
                     <label [for]="'sim-q-' + q.id">
-                      {{ qPrompt }}{{ q.required ? ' *' : '' }}
+                      <app-inline-linked-text [text]="qPrompt" />{{ q.required ? ' *' : '' }}
                     </label>
                     @if (q.description) {
-                      <span class="note" [id]="descId">{{ q.description }}</span>
+                      <span class="note" [id]="descId"><app-inline-linked-text [text]="q.description" /></span>
                     }
                     <textarea
                       [id]="'sim-q-' + q.id"
@@ -1452,10 +1452,10 @@
                 @case (RegistrationQuestionKind.Select) {
                   <div class="rules-field">
                     <label [for]="'sim-q-' + q.id">
-                      {{ qPrompt }}{{ q.required ? ' *' : '' }}
+                      <app-inline-linked-text [text]="qPrompt" />{{ q.required ? ' *' : '' }}
                     </label>
                     @if (q.description) {
-                      <span class="note" [id]="descId">{{ q.description }}</span>
+                      <span class="note" [id]="descId"><app-inline-linked-text [text]="q.description" /></span>
                     }
                     <select
                       [id]="'sim-q-' + q.id"
@@ -1477,9 +1477,9 @@
                     class="rules-sim-question-fieldset"
                     [attr.aria-describedby]="q.description ? descId : null"
                   >
-                    <legend>{{ qPrompt }}{{ q.required ? ' *' : '' }}</legend>
+                    <legend><app-inline-linked-text [text]="qPrompt" />{{ q.required ? ' *' : '' }}</legend>
                     @if (q.description) {
-                      <span class="note" [id]="descId">{{ q.description }}</span>
+                      <span class="note" [id]="descId"><app-inline-linked-text [text]="q.description" /></span>
                     }
                     <div class="rules-question-checkboxes">
                       @for (choice of q.spec.options; track choice; let cIdx = $index) {

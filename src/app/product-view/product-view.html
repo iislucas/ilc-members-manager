@@ -190,7 +190,9 @@
                   <span class="current-reg-responses-heading">Submitted Form Responses</span>
                   @for (resp of existingAnswered; track resp.questionId) {
                     <div class="reg-response-item">
-                      <span class="detail-label">{{ resp.questionLabel }}</span>
+                      <span class="detail-label"
+                        ><app-inline-linked-text [text]="resp.questionLabel"
+                      /></span>
                       <span class="reg-response-value">{{
                         formatQuestionResponseValue(resp)
                       }}</span>
@@ -782,10 +784,12 @@
                     @case (RegistrationQuestionKind.ShortText) {
                       <div class="form-field" [class.question-locked]="locked">
                         <label [for]="'reg-q-' + fq.id"
-                          >{{ fqPrompt }}{{ fq.required ? " *" : "" }}</label
+                          ><app-inline-linked-text [text]="fqPrompt" />{{ fq.required ? " *" : "" }}</label
                         >
                         @if (fq.description) {
-                          <span class="question-hint" [id]="descId">{{ fq.description }}</span>
+                          <span class="question-hint" [id]="descId"
+                            ><app-inline-linked-text [text]="fq.description"
+                          /></span>
                         }
                         <input
                           [id]="'reg-q-' + fq.id"
@@ -808,10 +812,12 @@
                     @case (RegistrationQuestionKind.LongText) {
                       <div class="form-field" [class.question-locked]="locked">
                         <label [for]="'reg-q-' + fq.id"
-                          >{{ fqPrompt }}{{ fq.required ? " *" : "" }}</label
+                          ><app-inline-linked-text [text]="fqPrompt" />{{ fq.required ? " *" : "" }}</label
                         >
                         @if (fq.description) {
-                          <span class="question-hint" [id]="descId">{{ fq.description }}</span>
+                          <span class="question-hint" [id]="descId"
+                            ><app-inline-linked-text [text]="fq.description"
+                          /></span>
                         }
                         <textarea
                           [id]="'reg-q-' + fq.id"
@@ -834,10 +840,12 @@
                     @case (RegistrationQuestionKind.Select) {
                       <div class="form-field" [class.question-locked]="locked">
                         <label [for]="'reg-q-' + fq.id"
-                          >{{ fqPrompt }}{{ fq.required ? " *" : "" }}</label
+                          ><app-inline-linked-text [text]="fqPrompt" />{{ fq.required ? " *" : "" }}</label
                         >
                         @if (fq.description) {
-                          <span class="question-hint" [id]="descId">{{ fq.description }}</span>
+                          <span class="question-hint" [id]="descId"
+                            ><app-inline-linked-text [text]="fq.description"
+                          /></span>
                         }
                         <select
                           [id]="'reg-q-' + fq.id"
@@ -867,9 +875,11 @@
                         [disabled]="locked"
                         [attr.aria-describedby]="fq.description ? descId : null"
                       >
-                        <legend>{{ fqPrompt }}{{ fq.required ? " *" : "" }}</legend>
+                        <legend><app-inline-linked-text [text]="fqPrompt" />{{ fq.required ? " *" : "" }}</legend>
                         @if (fq.description) {
-                          <span class="question-hint" [id]="descId">{{ fq.description }}</span>
+                          <span class="question-hint" [id]="descId"
+                            ><app-inline-linked-text [text]="fq.description"
+                          /></span>
                         }
                         <div class="question-checkboxes-list">
                           @for (choice of fq.spec.options; track choice; let cIdx = $index) {
