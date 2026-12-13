@@ -80,6 +80,8 @@ import {
   SupportThreadStatus,
   UpdateSupportThreadParticipantsRequest,
   UpdateSupportThreadParticipantsResponse,
+  UpdateSupportThreadReplyByEmailRequest,
+  UpdateSupportThreadReplyByEmailResponse,
   UpdateSupportThreadStatusRequest,
   UpdateSupportThreadStatusResponse,
   UpdateSupportThreadSubjectRequest,
@@ -92,9 +94,11 @@ import {
   getMemberDisplaySubject,
   getRequesterSubject,
   getThreadParticipantEmails,
+  hasThreadReplyableEmail,
   makeSupportPreview,
   mergeEmailReferences,
   normalizeEmailMessageId,
+  resolveThreadReplyByEmail,
 } from '../data-model/support';
 import { createMemberNotification } from '../notifications';
 import { supportMarkdownToHtml, unescapeMarkdownForPlainText } from '../email-markdown';
@@ -463,12 +467,13 @@ export async function queueSupportReplyEmail(
   },
 ): Promise<QueuedSupportReplyEmail | undefined> {
   const fromAddress = environment.email?.from;
-  if (!fromAddress || !params.thread.requesterEmail) {
+  const contactEmail = environment.email?.contact || 'web-helper-team@iliqchuan.com';
+  const recipients = getThreadParticipantEmails(params.thread, [fromAddress || '', contactEmail]);
+  if (!fromAddress || recipients.length === 0) {
     return undefined;
   }
 
   const appBase = (environment.links?.appBase || 'https://app.iliqchuan.com').replace(/\/+$/, '');
-  const contactEmail = environment.email?.contact || 'web-helper-team@iliqchuan.com';
   const refTag = formatSupportThreadRef(params.thread.docId);
   const rawSubject = getMemberDisplaySubject(params.thread) || 'Your Support Request';
   const subjectPrefix = rawSubject.toLowerCase().startsWith('re:') ? rawSubject : `Re: ${rawSubject}`;
@@ -517,11 +522,12 @@ export async function queueSupportReplyEmail(
     }
   }
 
-  const ccRecipients = getAdditionalParticipantEmails(params.thread, [fromAddress, contactEmail]);
+  const primaryRecipient = recipients[0];
+  const ccRecipients = recipients.slice(1);
 
   const mailRef = db.collection(FirestoreCollection.Mail).doc();
   const mailDoc: MailQueueDoc = {
-    to: params.thread.requesterEmail,
+    to: primaryRecipient,
     ...(ccRecipients.length > 0 ? { cc: ccRecipients } : {}),
     from: fromAddress,
     fromName: `${params.adminName} — ILC Support`,
@@ -711,6 +717,7 @@ export async function createSupportThreadCore(
     requesterEmail,
     requesterName,
     participantEmails: [requesterEmail],
+    replyByEmail: Boolean(requesterEmail),
     ...(memberDocId ? { memberDocId } : {}),
     ...(memberId ? { memberId } : {}),
     lastMessagePreview: makeSupportPreview(bodyText),
@@ -894,10 +901,14 @@ export async function replyToSupportThreadCore(
       threadUpdate['acceptedAt'] = nowIso;
     }
 
-    // Queue outbound threaded email copy unless explicitly disabled
+    // Queue outbound threaded email copy according to explicit sendEmail or per-thread replyByEmail setting
     let mailQueueDocId: string | undefined;
     let externalMessageId: string | undefined;
-    if (req.sendEmail !== false) {
+    const shouldSendEmail =
+      typeof req.sendEmail === 'boolean'
+        ? req.sendEmail
+        : resolveThreadReplyByEmail(thread);
+    if (shouldSendEmail && hasThreadReplyableEmail(thread)) {
       const queued = await queueSupportReplyEmail(db, {
         thread,
         messageId: messageRef.id,
@@ -2751,6 +2762,13 @@ export async function mergeSupportThreadsCore(
   if (source.channel === SupportChannel.Email && target.channel !== SupportChannel.Email) {
     targetUpdate['channel'] = SupportChannel.Email;
   }
+  if (
+    typeof target.replyByEmail !== 'boolean' &&
+    combinedParticipantEmails.length > 0 &&
+    (source.channel === SupportChannel.Email || source.replyByEmail === true)
+  ) {
+    targetUpdate['replyByEmail'] = true;
+  }
 
   const sourceUpdate: Record<string, unknown> = {
     status: SupportThreadStatus.Deleted,
@@ -2852,6 +2870,7 @@ export async function splitSupportThreadCore(
   const inheritedEmailCc = inheritedParticipants.filter(
     (e) => e !== normalizeEmail(source.requesterEmail),
   );
+  const inheritedReplyByEmail = resolveThreadReplyByEmail(source, excludedSupportEmails);
 
   let movedMessageCount = 0;
 
@@ -2908,6 +2927,7 @@ export async function splitSupportThreadCore(
       requesterName: source.requesterName,
       ...(inheritedParticipants.length > 0 ? { participantEmails: inheritedParticipants } : {}),
       ...(inheritedEmailCc.length > 0 ? { emailCc: inheritedEmailCc } : {}),
+      replyByEmail: inheritedReplyByEmail,
       ...(source.memberDocId ? { memberDocId: source.memberDocId } : {}),
       ...(source.memberId ? { memberId: source.memberId } : {}),
       ...(assignToSelf
@@ -3019,6 +3039,7 @@ export async function splitSupportThreadCore(
       requesterName: source.requesterName,
       ...(inheritedParticipants.length > 0 ? { participantEmails: inheritedParticipants } : {}),
       ...(inheritedEmailCc.length > 0 ? { emailCc: inheritedEmailCc } : {}),
+      replyByEmail: inheritedReplyByEmail,
       ...(source.memberDocId ? { memberDocId: source.memberDocId } : {}),
       ...(source.memberId ? { memberId: source.memberId } : {}),
       ...(assignToSelf
@@ -3252,5 +3273,92 @@ export const updateSupportThreadParticipants = onCall<
     db,
     adminCaller,
     request.data || ({} as UpdateSupportThreadParticipantsRequest),
+  );
+});
+
+/**
+ * Admin-only toggle for the per-thread `replyByEmail` setting.
+ * Prevents enabling email replies when no valid email address is linked to the thread.
+ */
+export async function updateSupportThreadReplyByEmailCore(
+  db: admin.firestore.Firestore,
+  caller: SupportCallerContext,
+  req: UpdateSupportThreadReplyByEmailRequest,
+): Promise<UpdateSupportThreadReplyByEmailResponse> {
+  if (!caller.isAdmin) {
+    throw new HttpsError('permission-denied', 'Admin privileges required.');
+  }
+  const threadId = (req.threadId || '').trim();
+  if (!threadId) {
+    throw new HttpsError('invalid-argument', 'threadId is required.');
+  }
+  if (typeof req.replyByEmail !== 'boolean') {
+    throw new HttpsError('invalid-argument', 'replyByEmail must be a boolean.');
+  }
+
+  const threadRef = db.collection(FirestoreCollection.SupportThreads).doc(threadId);
+  const snap = await threadRef.get();
+  if (!snap.exists) {
+    throw new HttpsError('not-found', 'Support conversation not found.');
+  }
+  const thread = { ...(snap.data() as SupportThread), docId: snap.id };
+  const excludedSupportEmails = [
+    environment.email?.from || '',
+    environment.email?.contact || '',
+  ].filter(Boolean);
+
+  if (req.replyByEmail && !hasThreadReplyableEmail(thread, excludedSupportEmails)) {
+    throw new HttpsError(
+      'failed-precondition',
+      'Cannot enable email replies because this conversation has no associated email address.',
+    );
+  }
+
+  const prevEffective = resolveThreadReplyByEmail(thread, excludedSupportEmails);
+  const nowIso = new Date().toISOString();
+  const threadUpdate: Record<string, unknown> = {
+    replyByEmail: req.replyByEmail,
+    lastUpdated: admin.firestore.FieldValue.serverTimestamp(),
+  };
+
+  const batch = db.batch();
+  if (prevEffective !== req.replyByEmail) {
+    const noteRef = threadRef.collection(FirestoreSubcollection.InternalNotes).doc();
+    const note: SupportInternalNote = {
+      docId: noteRef.id,
+      threadId,
+      kind: SupportInternalNoteKind.StatusChange,
+      authorEmail: caller.email,
+      authorName: caller.displayName,
+      authorMemberDocId: caller.memberDocId,
+      bodyText: req.replyByEmail
+        ? `${caller.displayName} enabled email replies for this conversation.`
+        : `${caller.displayName} switched this conversation to portal-only replies (no email).`,
+      createdAt: nowIso,
+    };
+    batch.set(noteRef, note);
+    threadUpdate['internalNoteCount'] = admin.firestore.FieldValue.increment(1);
+  }
+
+  batch.update(threadRef, threadUpdate);
+  await batch.commit();
+
+  return {
+    success: true,
+    threadId,
+    replyByEmail: req.replyByEmail,
+  };
+}
+
+export const updateSupportThreadReplyByEmail = onCall<
+  UpdateSupportThreadReplyByEmailRequest,
+  Promise<UpdateSupportThreadReplyByEmailResponse>
+>({ cors: allowedOrigins }, async (request) => {
+  const db = admin.firestore();
+  const adminCaller = await buildAdminCaller(db, request);
+  return updateSupportThreadReplyByEmailCore(
+    db,
+    adminCaller,
+    request.data || ({} as UpdateSupportThreadReplyByEmailRequest),
   );
 });

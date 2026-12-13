@@ -110,6 +110,58 @@
         <span class="identifier-chip">
           {{ t.channel === SupportChannel.Email ? 'Via Email' : 'Via Portal Chat' }}
         </span>
+
+        @if (!hasReplyableEmail()) {
+          <span
+            class="identifier-chip reply-mode-chip no-email"
+            title="Add an email address to this thread to reply by email"
+          >
+            No email · Portal only
+          </span>
+        } @else if (showEmailReceivedPortalOnlyWarning()) {
+          <button
+            type="button"
+            class="reply-mode-chip warning-chip"
+            [disabled]="isUpdatingReplyByEmail()"
+            title="This conversation includes message(s) received by email, but replies are currently portal-only. Click to also send replies by email."
+            (click)="toggleReplyByEmail()"
+          >
+            <app-icon name="warning" width="13px" height="13px"></app-icon>
+            <span>Portal only (email received)</span>
+          </button>
+        } @else if (effectiveReplyByEmail()) {
+          <button
+            type="button"
+            class="reply-mode-chip email-active"
+            [disabled]="isUpdatingReplyByEmail()"
+            [title]="replyEmailRecipientsTitle() + '\nClick to switch to portal-only replies'"
+            (click)="toggleReplyByEmail()"
+          >
+            <app-icon name="mail" width="13px" height="13px"></app-icon>
+            <span>Replies via Email + Portal</span>
+          </button>
+        } @else {
+          <button
+            type="button"
+            class="reply-mode-chip portal-only"
+            [disabled]="isUpdatingReplyByEmail()"
+            title="Admin replies stay in the portal only. Click to also send replies by email."
+            (click)="toggleReplyByEmail()"
+          >
+            <span>Portal only</span>
+          </button>
+        }
+
+        @if (effectiveReplyByEmail() && supportReplyMailStatus() !== MailSendingStatus.Active) {
+          <a
+            class="reply-mode-chip warning-chip mail-disabled-link"
+            [href]="mailSettingsHref()"
+            [title]="'Support Team Replies are currently ' + supportReplyMailStatus().toUpperCase() + ' in Mail Settings — outbound emails will not be delivered until set to Active.'"
+          >
+            <app-icon name="warning" width="13px" height="13px"></app-icon>
+            <span>Mail {{ supportReplyMailStatus() === MailSendingStatus.Paused ? 'Paused' : 'Off' }} in Settings</span>
+          </a>
+        }
         @if (t.status === SupportThreadStatus.Deleted && t.purgeAfterAt) {
           @let daysLeft = daysUntilPurge(t.purgeAfterAt);
           <span class="thread-meta">
@@ -584,18 +636,34 @@
             </div>
 
             @if (composerMode() === 'reply') {
-              <label
-                composer-extra-options
-                class="email-toggle"
-                [title]="replyEmailRecipientsTitle()"
-              >
-                <input
-                  type="checkbox"
-                  [ngModel]="sendEmailCopy()"
-                  (ngModelChange)="sendEmailCopy.set($event)"
-                />
-                <span>{{ replyEmailRecipientsLabel() }}</span>
-              </label>
+              <div composer-extra-options class="email-toggle-group">
+                <label
+                  class="email-toggle"
+                  [class.disabled]="!hasReplyableEmail()"
+                  [title]="replyEmailRecipientsTitle()"
+                >
+                  <input
+                    type="checkbox"
+                    [disabled]="!hasReplyableEmail() || isUpdatingReplyByEmail()"
+                    [checked]="effectiveReplyByEmail()"
+                    (change)="setReplyByEmail($any($event.target).checked)"
+                  />
+                  <span>{{ replyEmailRecipientsLabel() }}</span>
+                </label>
+                @if (showEmailReceivedPortalOnlyWarning()) {
+                  <span class="email-toggle-warning">
+                    <app-icon name="warning" width="13px" height="13px"></app-icon>
+                    <span>Received via email — reply stays in portal only</span>
+                  </span>
+                } @else if (effectiveReplyByEmail() && supportReplyMailStatus() !== MailSendingStatus.Active) {
+                  <a class="email-toggle-warning" [href]="mailSettingsHref()">
+                    <app-icon name="warning" width="13px" height="13px"></app-icon>
+                    <span>
+                      Support reply emails are {{ supportReplyMailStatus() === MailSendingStatus.Paused ? 'Paused' : 'Off' }} in Mail Settings
+                    </span>
+                  </a>
+                }
+              </div>
             }
           </app-chat-composer>
         }

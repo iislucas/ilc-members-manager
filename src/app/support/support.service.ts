@@ -68,6 +68,8 @@ import {
   SyncInboundSupportEmailsResponse,
   UpdateSupportThreadParticipantsRequest,
   UpdateSupportThreadParticipantsResponse,
+  UpdateSupportThreadReplyByEmailRequest,
+  UpdateSupportThreadReplyByEmailResponse,
   UpdateSupportThreadStatusRequest,
   UpdateSupportThreadStatusResponse,
   UpdateSupportThreadSubjectRequest,
@@ -634,6 +636,16 @@ export class SupportService {
       UpdateSupportThreadParticipantsRequest,
       UpdateSupportThreadParticipantsResponse
     >(this.requireFunctions(), 'updateSupportThreadParticipants');
+    return (await fn(req)).data;
+  }
+
+  async updateReplyByEmail(
+    req: UpdateSupportThreadReplyByEmailRequest,
+  ): Promise<UpdateSupportThreadReplyByEmailResponse> {
+    const fn = httpsCallable<
+      UpdateSupportThreadReplyByEmailRequest,
+      UpdateSupportThreadReplyByEmailResponse
+    >(this.requireFunctions(), 'updateSupportThreadReplyByEmail');
     return (await fn(req)).data;
   }
 

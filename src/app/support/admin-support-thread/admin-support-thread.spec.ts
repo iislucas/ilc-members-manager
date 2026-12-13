@@ -17,6 +17,11 @@ import {
   SupportThreadStatus,
 } from '../../../../functions/src/data-model/support';
 import { Member } from '../../../../functions/src/data-model/members';
+import {
+  MailSendingStatus,
+  MailSettings,
+  TransactionalEmailKey,
+} from '../../../../functions/src/data-model/mail';
 
 function makeThread(overrides: Partial<SupportThread> = {}): SupportThread {
   return {
@@ -80,9 +85,11 @@ describe('AdminSupportThreadComponent', () => {
   let suggestSplitSpy: ReturnType<typeof vi.fn>;
   let splitThreadSpy: ReturnType<typeof vi.fn>;
   let updateParticipantsSpy: ReturnType<typeof vi.fn>;
+  let updateReplyByEmailSpy: ReturnType<typeof vi.fn>;
   let getAiSkillSpy: ReturnType<typeof vi.fn>;
   let saveAiSkillSpy: ReturnType<typeof vi.fn>;
   let navigateToSpy: ReturnType<typeof vi.fn>;
+  let mailSettingsSignal: ReturnType<typeof signal<MailSettings>>;
 
   beforeEach(async () => {
     claimThreadSpy = vi.fn().mockResolvedValue({ success: true });
@@ -150,6 +157,11 @@ describe('AdminSupportThreadComponent', () => {
       requesterEmail: 'lucas.dixon@iliqchuan.com',
       participantEmails: ['lucas.dixon@iliqchuan.com', 'helper@iliqchuan.com', 'partner@example.com'],
     });
+    updateReplyByEmailSpy = vi.fn().mockResolvedValue({
+      success: true,
+      threadId: 'thr_1',
+      replyByEmail: false,
+    });
     getAiSkillSpy = vi.fn().mockResolvedValue({
       success: true,
       baseSkillMarkdown: '# Built-in ILC Support Skill',
@@ -165,6 +177,12 @@ describe('AdminSupportThreadComponent', () => {
       updatedByName: 'Admin One',
     });
     navigateToSpy = vi.fn();
+    mailSettingsSignal = signal<MailSettings>({
+      status: MailSendingStatus.Off,
+      notificationStatus: {
+        [TransactionalEmailKey.SupportAdminReply]: MailSendingStatus.Active,
+      },
+    });
 
     const supportServiceMock = {
       watchAdminsDirectory: vi.fn((cb: (list: unknown[]) => void) => {
@@ -199,6 +217,7 @@ describe('AdminSupportThreadComponent', () => {
       suggestSplit: suggestSplitSpy,
       splitThread: splitThreadSpy,
       updateParticipants: updateParticipantsSpy,
+      updateReplyByEmail: updateReplyByEmailSpy,
       getAiSkill: getAiSkillSpy,
       saveAiSkill: saveAiSkillSpy,
     };
@@ -222,6 +241,7 @@ describe('AdminSupportThreadComponent', () => {
       members: {
         get: vi.fn((id: string) => (id === 'mem_lucas' ? memberRecord : undefined)),
       },
+      mailSettings: mailSettingsSignal,
     };
 
     const routingServiceMock = {
@@ -488,5 +508,64 @@ describe('AdminSupportThreadComponent', () => {
       threadId: 'thr_1',
       participantEmails: ['lucas.dixon@iliqchuan.com'],
     });
+  });
+
+  it('shows clickable reply-by-email chip, warns when replying portal-only on an email thread, disables when no email is linked, and flags Off mail settings', async () => {
+    const el = fixture.nativeElement as HTMLElement;
+
+    // 1. Email thread defaults to Replies via Email + Portal; clicking toggles to false
+    const emailActiveChip = el.querySelector('.reply-mode-chip.email-active') as HTMLButtonElement;
+    expect(emailActiveChip).toBeTruthy();
+    expect(emailActiveChip.textContent).toContain('Replies via Email + Portal');
+    emailActiveChip.click();
+    await Promise.resolve();
+    expect(updateReplyByEmailSpy).toHaveBeenCalledWith({
+      threadId: 'thr_1',
+      replyByEmail: false,
+    });
+
+    // 2. When persisted replyByEmail is false on a thread with email messages -> clickable warning chip
+    emitThread?.(makeThread({ replyByEmail: false }));
+    fixture.detectChanges();
+    const warningChip = el.querySelector('button.reply-mode-chip.warning-chip') as HTMLButtonElement;
+    expect(warningChip).toBeTruthy();
+    expect(warningChip.textContent).toContain('Portal only (email received)');
+    warningChip.click();
+    await Promise.resolve();
+    expect(updateReplyByEmailSpy).toHaveBeenLastCalledWith({
+      threadId: 'thr_1',
+      replyByEmail: true,
+    });
+
+    // 3. When Mail Settings has supportAdminReply Off -> warning link chip appears
+    emitThread?.(makeThread({ replyByEmail: true }));
+    mailSettingsSignal.set({ status: MailSendingStatus.Off, notificationStatus: {} });
+    fixture.detectChanges();
+    const mailOffChip = el.querySelector('.reply-mode-chip.mail-disabled-link') as HTMLAnchorElement;
+    expect(mailOffChip).toBeTruthy();
+    expect(mailOffChip.textContent).toContain('Mail Off in Settings');
+
+    // 4. When thread has no associated email address -> disabled No email chip & disabled composer checkbox
+    mailSettingsSignal.set({
+      status: MailSendingStatus.Off,
+      notificationStatus: { [TransactionalEmailKey.SupportAdminReply]: MailSendingStatus.Active },
+    });
+    emitThread?.(
+      makeThread({
+        channel: SupportChannel.InApp,
+        requesterEmail: '',
+        participantEmails: [],
+        emailCc: [],
+      }),
+    );
+    fixture.detectChanges();
+    expect(el.querySelector('.reply-mode-chip.no-email')?.textContent).toContain(
+      'No email · Portal only',
+    );
+    component.openComposer('reply');
+    fixture.detectChanges();
+    const emailCheckbox = el.querySelector('.email-toggle input[type="checkbox"]') as HTMLInputElement;
+    expect(emailCheckbox.disabled).toBe(true);
+    expect(emailCheckbox.checked).toBe(false);
   });
 });

@@ -241,6 +241,7 @@ lazyAll(() => require('./support/support-actions') as typeof import('./support/s
   'mergeSupportThreads',
   'splitSupportThread',
   'updateSupportThreadParticipants',
+  'updateSupportThreadReplyByEmail',
 ]);
 
 lazyAll(() => require('./support/support-ai') as typeof import('./support/support-ai'), [

@@ -117,6 +117,12 @@ export interface SupportThread {
   emailReferences?: string[];
   emailTo?: string;
   emailCc?: string[];
+  /**
+   * Per-thread setting controlling whether admin replies are also sent by email.
+   * Always effectively false when no email address is linked to the thread; otherwise
+   * defaults to true when unset (including all threads with email messages).
+   */
+  replyByEmail?: boolean;
 
   // Merge & split lineage metadata
   mergedIntoThreadId?: string;
@@ -546,6 +552,17 @@ export interface UpdateSupportThreadParticipantsResponse {
   participantEmails: string[];
 }
 
+export interface UpdateSupportThreadReplyByEmailRequest {
+  threadId: string;
+  replyByEmail: boolean;
+}
+
+export interface UpdateSupportThreadReplyByEmailResponse {
+  success: boolean;
+  threadId: string;
+  replyByEmail: boolean;
+}
+
 export interface SupportAiSkillDoc {
   additionalInstructions: string;
   updatedAt?: string;
@@ -672,6 +689,56 @@ export function getAdditionalParticipantEmails(
 ): string[] {
   const primary = extractNormalizedEmail(thread.requesterEmail);
   return getThreadParticipantEmails(thread, excludedEmails).filter((e) => e !== primary);
+}
+
+/** Returns true if the thread has at least one valid non-support email address to reply to. */
+export function hasThreadReplyableEmail(
+  thread: Partial<Pick<SupportThread, 'requesterEmail' | 'participantEmails' | 'emailCc'>>,
+  excludedEmails: string[] = [],
+): boolean {
+  return getThreadParticipantEmails(thread, excludedEmails).length > 0;
+}
+
+/** Returns true if this thread originated from email or contains any email-channel messages. */
+export function hasThreadEmailMessages(
+  thread: Partial<Pick<SupportThread, 'channel' | 'emailThreadId' | 'emailThreadIds'>>,
+  messages?: ReadonlyArray<Pick<SupportMessage, 'channel'>>,
+): boolean {
+  if (thread.channel === SupportChannel.Email) return true;
+  if (thread.emailThreadId) return true;
+  if (Array.isArray(thread.emailThreadIds) && thread.emailThreadIds.length > 0) return true;
+  if (Array.isArray(messages) && messages.some((m) => m.channel === SupportChannel.Email)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Resolves the effective per-thread `replyByEmail` setting:
+ * - Always `false` if there is no associated email address to reply to.
+ * - Honors an explicit persisted boolean on `thread.replyByEmail` when present.
+ * - Otherwise defaults to `true` (so email-originated and email-linked threads send
+ *   email replies by default unless an admin toggles the thread to portal-only).
+ */
+export function resolveThreadReplyByEmail(
+  thread: Partial<
+    Pick<
+      SupportThread,
+      | 'replyByEmail'
+      | 'requesterEmail'
+      | 'participantEmails'
+      | 'emailCc'
+    >
+  >,
+  excludedEmails: string[] = [],
+): boolean {
+  if (!hasThreadReplyableEmail(thread, excludedEmails)) {
+    return false;
+  }
+  if (typeof thread.replyByEmail === 'boolean') {
+    return thread.replyByEmail;
+  }
+  return true;
 }
 
 export function initSupportThread(): SupportThread {
