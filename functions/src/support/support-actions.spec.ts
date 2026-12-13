@@ -15,6 +15,7 @@ import {
   replyToSupportThreadCore,
   splitSupportThreadCore,
   SupportCallerContext,
+  updateSupportThreadParticipantsCore,
   updateSupportThreadStatusCore,
   updateSupportThreadSubjectCore,
 } from './support-actions';
@@ -1333,5 +1334,121 @@ describe('support-actions', () => {
 
     const parentDoc = mem.getDoc(`support_threads/${created.threadId}`)!;
     expect(parentDoc.splitChildThreadIds).toEqual([moveRes.newThreadId, extractRes.newThreadId]);
+  });
+
+  it('supports multiple email participants: admin updates, participant replies, outbound CC in /mail, and merge/split preservation', async () => {
+    const created = await createSupportThreadCore(db, memberNik, {
+      subject: 'Paris workshop group question',
+      bodyText: 'Signing up with my training partner.',
+      category: SupportCategory.Events,
+    });
+
+    // 1. Admin adds a second email participant (rejecting support@ internal address)
+    await expect(
+      updateSupportThreadParticipantsCore(db, adminLucas, {
+        threadId: created.threadId,
+        participantEmails: ['support@iliqchuan.com'],
+      }),
+    ).rejects.toThrow(/internal support address/i);
+
+    const updated = await updateSupportThreadParticipantsCore(db, adminLucas, {
+      threadId: created.threadId,
+      participantEmails: ['partner@example.com', 'Friend@Example.com'],
+    });
+    expect(updated.participantEmails).toEqual([
+      'me@nik-orlov.com',
+      'partner@example.com',
+      'friend@example.com',
+    ]);
+
+    // 2. Second participant can reply, mark read, and edit their own message
+    const partnerCaller: SupportCallerContext = {
+      email: 'partner@example.com',
+      isAdmin: false,
+      memberDocIds: ['member_partner'],
+      memberDocId: 'member_partner',
+      displayName: 'Partner Practitioner',
+    };
+    const partnerReply = await replyToSupportThreadCore(db, partnerCaller, {
+      threadId: created.threadId,
+      bodyText: 'Hi! Confirming I am joining as well.',
+      asRole: 'member',
+    });
+    expect(partnerReply.success).toBe(true);
+    const partnerMsg = mem.getDoc(
+      `support_threads/${created.threadId}/messages/${partnerReply.messageId}`,
+    )!;
+    expect(partnerMsg.authorEmail).toBe('partner@example.com');
+    expect(partnerMsg.authorName).toBe('Partner Practitioner');
+
+    await expect(
+      markSupportThreadReadCore(db, partnerCaller, {
+        threadId: created.threadId,
+        asRole: 'member',
+      }),
+    ).resolves.toEqual({ success: true });
+
+    // Partner can edit their own message, but NOT Nik's original message
+    await expect(
+      editSupportMessageCore(db, partnerCaller, {
+        threadId: created.threadId,
+        messageId: partnerReply.messageId,
+        bodyText: 'Hi! Confirming I am joining for both days.',
+        asRole: 'member',
+      }),
+    ).resolves.toMatchObject({ success: true });
+    await expect(
+      editSupportMessageCore(db, partnerCaller, {
+        threadId: created.threadId,
+        messageId: created.messageId,
+        bodyText: 'Trying to edit primary requester message',
+        asRole: 'member',
+      }),
+    ).rejects.toThrow(/only edit your own/i);
+
+    // 3. Admin reply queues outbound email to requesterEmail with additional participants in CC
+    const adminReply = await replyToSupportThreadCore(db, adminLucas, {
+      threadId: created.threadId,
+      bodyText: 'Great, you are both on the list!',
+      asRole: 'admin',
+      sendEmail: true,
+    });
+    const mailDoc = mem.getDoc(`mail/${adminReply.mailQueueDocId}`)!;
+    expect(mailDoc.to).toBe('me@nik-orlov.com');
+    expect(mailDoc.cc).toEqual(['partner@example.com', 'friend@example.com']);
+
+    // 4. Split carries participantEmails onto the new thread
+    const splitRes = await splitSupportThreadCore(db, adminLucas, {
+      sourceThreadId: created.threadId,
+      mode: 'extract_followup',
+      newSubject: 'Hotel recommendations for Paris workshop',
+      openingText: 'Following up separately on nearby hotels.',
+    });
+    const splitThreadDoc = mem.getDoc(`support_threads/${splitRes.newThreadId}`)!;
+    expect(splitThreadDoc.participantEmails).toEqual([
+      'me@nik-orlov.com',
+      'partner@example.com',
+      'friend@example.com',
+    ]);
+    expect(splitThreadDoc.emailCc).toEqual(['partner@example.com', 'friend@example.com']);
+
+    // 5. Merging a thread from another email preserves that requester email in target.participantEmails
+    const otherGuestThread = await createSupportThreadCore(db, null, {
+      subject: 'Same Paris workshop question from another email',
+      bodyText: 'Writing from my work email.',
+      guestName: 'Nik Work',
+      guestEmail: 'nik.work@example.com',
+    });
+    await mergeSupportThreadsCore(db, adminLucas, {
+      sourceThreadId: otherGuestThread.threadId,
+      targetThreadId: created.threadId,
+    });
+    const mergedTarget = mem.getDoc(`support_threads/${created.threadId}`)!;
+    expect(mergedTarget.participantEmails).toEqual([
+      'me@nik-orlov.com',
+      'partner@example.com',
+      'friend@example.com',
+      'nik.work@example.com',
+    ]);
   });
 });

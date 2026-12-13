@@ -182,7 +182,69 @@
             [class.open]="showMemberContext()"
           ></app-icon>
         </button>
+
+        @for (email of additionalParticipantEmails(); track email) {
+          <span class="email-chip participant-email-chip" title="Included on thread (can view/reply in portal and CC'd on email replies)">
+            <span>{{ email }}</span>
+            <button
+              type="button"
+              class="participant-remove-btn"
+              [attr.aria-label]="'Remove ' + email + ' from conversation'"
+              title="Remove email from conversation"
+              [disabled]="isUpdatingParticipants()"
+              (click)="removeParticipantEmail(email)"
+            >
+              <app-icon name="close" width="12px" height="12px"></app-icon>
+            </button>
+          </span>
+        }
+
+        <button
+          type="button"
+          class="subtle-button add-participant-btn"
+          [disabled]="isUpdatingParticipants()"
+          title="Add another email address to participate in and receive replies on this thread"
+          (click)="toggleAddParticipant()"
+        >
+          <app-icon name="add" width="14px" height="14px"></app-icon>
+          <span>Add email</span>
+        </button>
       </div>
+
+      @if (showAddParticipant()) {
+        <div class="add-participant-row">
+          <input
+            type="email"
+            class="add-participant-input"
+            placeholder="Add participant email (e.g., partner@example.com)"
+            aria-label="Participant email address"
+            [disabled]="isUpdatingParticipants()"
+            [ngModel]="newParticipantEmail()"
+            (ngModelChange)="newParticipantEmail.set($event)"
+            (keydown.enter)="addParticipantEmail()"
+            (keydown.escape)="toggleAddParticipant()"
+          />
+          <button
+            type="button"
+            class="primary-button"
+            [disabled]="isUpdatingParticipants() || !newParticipantEmail().trim()"
+            (click)="addParticipantEmail()"
+          >
+            {{ isUpdatingParticipants() ? 'Adding...' : 'Add' }}
+          </button>
+          <button
+            type="button"
+            [disabled]="isUpdatingParticipants()"
+            (click)="toggleAddParticipant()"
+          >
+            Cancel
+          </button>
+        </div>
+      }
+      <app-activity-bar
+        [active]="isUpdatingParticipants()"
+        label="Updating thread email participants..."
+      ></app-activity-bar>
 
       @if (showMemberContext()) {
         <div
@@ -366,15 +428,26 @@
                   <span class="tag-chip">Account context checked</span>
                 }
               </div>
-              <button
-                type="button"
-                class="icon-only-button"
-                aria-label="Dismiss AI analysis"
-                title="Dismiss AI analysis"
-                (click)="dismissAiAnalysis()"
-              >
-                <app-icon name="close" width="16px" height="16px"></app-icon>
-              </button>
+              <div class="ai-analysis-header-actions">
+                <button
+                  type="button"
+                  class="subtle-button ai-guidelines-btn"
+                  title="Edit AI reply drafting guidelines and view built-in support skill"
+                  (click)="openAiSkillModal()"
+                >
+                  <app-icon name="edit" width="14px" height="14px"></app-icon>
+                  <span>AI Guidelines</span>
+                </button>
+                <button
+                  type="button"
+                  class="icon-only-button"
+                  aria-label="Dismiss AI analysis"
+                  title="Dismiss AI analysis"
+                  (click)="dismissAiAnalysis()"
+                >
+                  <app-icon name="close" width="16px" height="16px"></app-icon>
+                </button>
+              </div>
             </div>
 
             <p class="ai-summary">{{ ai.summary }}</p>
@@ -511,13 +584,17 @@
             </div>
 
             @if (composerMode() === 'reply') {
-              <label composer-extra-options class="email-toggle">
+              <label
+                composer-extra-options
+                class="email-toggle"
+                [title]="replyEmailRecipientsTitle()"
+              >
                 <input
                   type="checkbox"
                   [ngModel]="sendEmailCopy()"
                   (ngModelChange)="sendEmailCopy.set($event)"
                 />
-                <span>Also email {{ t.requesterEmail }}</span>
+                <span>{{ replyEmailRecipientsLabel() }}</span>
               </label>
             }
           </app-chat-composer>
@@ -734,5 +811,10 @@
       (closed)="showSplitModal.set(false)"
       (splitCompleted)="onThreadSplit($event)"
     ></app-support-split-modal>
+
+    <app-support-ai-skill-modal
+      [open]="showAiSkillModal()"
+      (closed)="showAiSkillModal.set(false)"
+    ></app-support-ai-skill-modal>
   }
 </div>

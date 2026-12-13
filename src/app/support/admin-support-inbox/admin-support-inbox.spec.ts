@@ -45,6 +45,10 @@ describe('AdminSupportInboxComponent', () => {
     watchAdminThreads: ReturnType<typeof vi.fn>;
     claimThread: ReturnType<typeof vi.fn>;
     updateStatus: ReturnType<typeof vi.fn>;
+    suggestMergeCandidates: ReturnType<typeof vi.fn>;
+    mergeThreads: ReturnType<typeof vi.fn>;
+    getAiSkill: ReturnType<typeof vi.fn>;
+    saveAiSkill: ReturnType<typeof vi.fn>;
   };
   let mockRouting: {
     signals: Record<string, { urlParams: { tab: ReturnType<typeof signal<string>> } }>;
@@ -85,6 +89,20 @@ describe('AdminSupportInboxComponent', () => {
         movedMessageCount: 1,
         movedNoteCount: 0,
         targetStatus: SupportThreadStatus.Assigned,
+      }),
+      getAiSkill: vi.fn().mockResolvedValue({
+        success: true,
+        baseSkillMarkdown: '# Built-in ILC Support Skill\nAlways be warm and clear.',
+        additionalInstructions: 'Current retreat info.',
+        updatedAt: '2026-12-10T10:00:00.000Z',
+        updatedByName: 'Lucas Dixon',
+      }),
+      saveAiSkill: vi.fn().mockResolvedValue({
+        success: true,
+        additionalInstructions: 'Updated retreat info for 2027.',
+        updatedAt: '2026-12-12T10:00:00.000Z',
+        updatedByEmail: 'lucas.dixon@iliqchuan.com',
+        updatedByName: 'Lucas Dixon',
       }),
     };
 
@@ -326,5 +344,56 @@ describe('AdminSupportInboxComponent', () => {
       useAi: false,
     });
     expect(el.querySelector('#merge-modal-title')?.textContent).toContain('Merge Support Request');
+  });
+
+  it('opens the AI Guidelines modal from the inbox header, loads/saves live guidelines, and indexes participantEmails in search', async () => {
+    emitThreads([
+      makeThread({
+        docId: 'thr_multi',
+        status: SupportThreadStatus.Open,
+        requesterEmail: 'alice@example.com',
+        participantEmails: ['alice@example.com', 'partner@example.com'],
+      }),
+    ]);
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.textContent).toContain('+1 email');
+
+    // Search matches additional participant email
+    component.searchQuery.set('partner@example.com');
+    expect(component.filteredThreads().map((t) => t.docId)).toEqual(['thr_multi']);
+
+    // Click AI Guidelines button -> opens modal and fetches skill
+    const guidelinesBtn = el.querySelector('.inbox-ai-guidelines-btn') as HTMLButtonElement;
+    expect(guidelinesBtn).toBeTruthy();
+    guidelinesBtn.click();
+    fixture.detectChanges();
+    await Promise.resolve();
+    await Promise.resolve();
+    fixture.detectChanges();
+
+    expect(mockSupportService.getAiSkill).toHaveBeenCalled();
+    expect(el.querySelector('#ai-skill-modal-title')?.textContent).toContain(
+      'AI Reply Drafting Guidelines',
+    );
+    const textarea = el.querySelector('#ai-skill-addendum') as HTMLTextAreaElement;
+    expect(textarea).toBeTruthy();
+    textarea.value = 'Updated retreat info for 2027.';
+    textarea.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+
+    const saveBtn = Array.from(el.querySelectorAll('.support-modal-footer button')).find((b) =>
+      b.textContent?.includes('Save Guidelines'),
+    ) as HTMLButtonElement;
+    expect(saveBtn.disabled).toBe(false);
+    saveBtn.click();
+    await Promise.resolve();
+    await Promise.resolve();
+    fixture.detectChanges();
+
+    expect(mockSupportService.saveAiSkill).toHaveBeenCalledWith({
+      additionalInstructions: 'Updated retreat info for 2027.',
+    });
   });
 });

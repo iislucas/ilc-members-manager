@@ -116,6 +116,53 @@
   }
 }
 
+.participant-email-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.participant-remove-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.05rem;
+  margin-right: -0.15rem;
+  border: none;
+  background: transparent;
+  color: v.$text-muted;
+  border-radius: 50%;
+  cursor: pointer;
+  min-width: 0;
+  min-height: 0;
+
+  &:hover:not(:disabled) {
+    color: v.$theme-error-text-color;
+    background-color: v.$button-hover-bg-color;
+  }
+}
+
+.add-participant-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  padding: 0.15rem 0.45rem;
+  font-size: 0.78rem;
+}
+
+.add-participant-row {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.add-participant-input {
+  flex: 1 1 240px;
+  min-width: 0;
+  max-width: 340px;
+}
+
 .thread-action-row {
   display: flex;
   align-items: center;
@@ -378,6 +425,21 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.ai-analysis-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.ai-guidelines-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.2rem 0.5rem;
+  font-size: 0.78rem;
 }
 
 .ai-analysis-title {

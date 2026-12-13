@@ -4,6 +4,9 @@ import {
   SUPPORT_AI_MODEL,
   SupportAiClient,
   analyzeSupportThreadWithAiCore,
+  getSupportAiSkillCore,
+  loadBaseSupportReplySkill,
+  saveSupportAiSkillCore,
   scoreMergeCandidate,
   suggestSupportMergeCandidatesCore,
   suggestSupportThreadSplitCore,
@@ -40,6 +43,10 @@ class SimpleMemFirestore {
           exists: d !== undefined,
           data: () => (d ? { ...d } : undefined),
         };
+      },
+      async set(data: DocData, opts?: { merge?: boolean }) {
+        const prev = opts?.merge ? self.docs.get(path) || {} : {};
+        self.docs.set(path, { ...prev, ...data });
       },
       collection(sub: string) {
         return self.makeQuery(`${path}/${sub}`, [], null, null);
@@ -375,5 +382,53 @@ describe('support-ai (Gemini 4 Hydrogen)', () => {
     expect(strong.score).toBeGreaterThan(weak.score);
     expect(strong.reasons).toContain('Same requester email');
     expect(strong.reasons).toContain('Similar subject');
+  });
+
+  it('loads built-in support-reply-skill.md, saves/reads live Firestore addendum, and injects both into systemInstruction', async () => {
+    const baseSkill = loadBaseSupportReplySkill();
+    expect(baseSkill).toContain('I Liq Chuan');
+    expect(baseSkill).toContain('https://app.iliqchuan.com/videos');
+
+    // Save live admin guidelines via callable core
+    const saved = await saveSupportAiSkillCore(db.asFirestore(), ADMIN_CALLER, {
+      additionalInstructions: 'Paris Autumn Retreat registration closes October 15.',
+    });
+    expect(saved.success).toBe(true);
+    expect(saved.additionalInstructions).toBe('Paris Autumn Retreat registration closes October 15.');
+    expect(saved.updatedByEmail).toBe(ADMIN_CALLER.email);
+
+    // Read back both base skill + live addendum
+    const loaded = await getSupportAiSkillCore(db.asFirestore(), ADMIN_CALLER);
+    expect(loaded.baseSkillMarkdown).toContain('Vimeo-to-Portal Video Migration');
+    expect(loaded.additionalInstructions).toBe(
+      'Paris Autumn Retreat registration closes October 15.',
+    );
+
+    // Non-admin cannot read or write guidelines
+    await expect(getSupportAiSkillCore(db.asFirestore(), MEMBER_CALLER)).rejects.toThrow(
+      /Admin privileges required/,
+    );
+    await expect(
+      saveSupportAiSkillCore(db.asFirestore(), MEMBER_CALLER, { additionalInstructions: 'x' }),
+    ).rejects.toThrow(/Admin privileges required/);
+
+    // Analyze call places base skill first and appends live Firestore addendum in systemInstruction
+    const generateJson = vi.fn().mockResolvedValue({
+      summary: 'Summary',
+      analysisPoints: ['Point 1'],
+      suggestedActions: [],
+      draftReply: 'Hi Alice,',
+    });
+    await analyzeSupportThreadWithAiCore(
+      db.asFirestore(),
+      ADMIN_CALLER,
+      { threadId: 'thr_1' },
+      { model: SUPPORT_AI_MODEL, generateJson },
+    );
+    const sysInstruction: string = generateJson.mock.calls[0][0].systemInstruction;
+    const baseIdx = sysInstruction.indexOf('Vimeo-to-Portal Video Migration');
+    const liveIdx = sysInstruction.indexOf('Paris Autumn Retreat registration closes October 15.');
+    expect(baseIdx).toBeGreaterThan(-1);
+    expect(liveIdx).toBeGreaterThan(baseIdx);
   });
 });

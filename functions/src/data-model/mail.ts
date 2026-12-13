@@ -84,6 +84,7 @@ export interface MailAttachment {
 export interface MailQueueDoc {
   docId?: string;
   to: string | string[];
+  cc?: string | string[];
   from?: string;
   fromName?: string;
   replyTo?: string;

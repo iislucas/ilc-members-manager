@@ -240,12 +240,15 @@ lazyAll(() => require('./support/support-actions') as typeof import('./support/s
   'purgeExpiredDeletedSupportThreads',
   'mergeSupportThreads',
   'splitSupportThread',
+  'updateSupportThreadParticipants',
 ]);
 
 lazyAll(() => require('./support/support-ai') as typeof import('./support/support-ai'), [
   'analyzeSupportThreadWithAi',
   'suggestSupportMergeCandidates',
   'suggestSupportThreadSplit',
+  'getSupportAiSkill',
+  'saveSupportAiSkill',
 ]);
 
 lazyAll(

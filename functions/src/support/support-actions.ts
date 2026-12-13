@@ -78,6 +78,8 @@ import {
   SupportMessageViewReceipt,
   SupportThread,
   SupportThreadStatus,
+  UpdateSupportThreadParticipantsRequest,
+  UpdateSupportThreadParticipantsResponse,
   UpdateSupportThreadStatusRequest,
   UpdateSupportThreadStatusResponse,
   UpdateSupportThreadSubjectRequest,
@@ -85,9 +87,11 @@ import {
   buildSupportReplyMessageId,
   computeSupportPurgeAfterIso,
   formatSupportThreadRef,
+  getAdditionalParticipantEmails,
   getAdminDisplaySubject,
   getMemberDisplaySubject,
   getRequesterSubject,
+  getThreadParticipantEmails,
   makeSupportPreview,
   mergeEmailReferences,
   normalizeEmailMessageId,
@@ -99,6 +103,7 @@ const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const MAX_SUBJECT_LEN = 200;
 const MAX_BODY_LEN = 10000;
 const MAX_ATTACHMENTS = 10;
+const MAX_THREAD_PARTICIPANTS = 15;
 const GUEST_RATE_LIMIT_PER_HOUR = 5;
 
 export interface ResolvedMemberRef {
@@ -114,6 +119,29 @@ export interface SupportCallerContext {
   memberDocId?: string;
   memberId?: string;
   displayName: string;
+}
+
+/**
+ * Returns true if the authenticated caller is a participant on the support thread
+ * (primary `requesterEmail`, any email in `participantEmails`, or linked `memberDocId`).
+ */
+export function isThreadParticipant(
+  thread: Pick<SupportThread, 'requesterEmail' | 'participantEmails' | 'memberDocId'>,
+  caller: Pick<SupportCallerContext, 'email' | 'memberDocIds'>,
+): boolean {
+  const callerEmail = normalizeEmail(caller.email);
+  if (!callerEmail) return false;
+  if (callerEmail === normalizeEmail(thread.requesterEmail)) return true;
+  if (
+    Array.isArray(thread.participantEmails) &&
+    thread.participantEmails.some((e) => normalizeEmail(e) === callerEmail)
+  ) {
+    return true;
+  }
+  if (thread.memberDocId && caller.memberDocIds.includes(thread.memberDocId)) {
+    return true;
+  }
+  return false;
 }
 
 export interface AdminDirectoryEntry {
@@ -489,9 +517,12 @@ export async function queueSupportReplyEmail(
     }
   }
 
+  const ccRecipients = getAdditionalParticipantEmails(params.thread, [fromAddress, contactEmail]);
+
   const mailRef = db.collection(FirestoreCollection.Mail).doc();
   const mailDoc: MailQueueDoc = {
     to: params.thread.requesterEmail,
+    ...(ccRecipients.length > 0 ? { cc: ccRecipients } : {}),
     from: fromAddress,
     fromName: `${params.adminName} — ILC Support`,
     replyTo: contactEmail,
@@ -679,6 +710,7 @@ export async function createSupportThreadCore(
     category,
     requesterEmail,
     requesterName,
+    participantEmails: [requesterEmail],
     ...(memberDocId ? { memberDocId } : {}),
     ...(memberId ? { memberId } : {}),
     lastMessagePreview: makeSupportPreview(bodyText),
@@ -774,9 +806,7 @@ export async function replyToSupportThreadCore(
   const thread = { ...(threadSnap.data() as SupportThread), docId: threadSnap.id };
 
   const callerEmail = normalizeEmail(caller.email);
-  const isRequester =
-    callerEmail === thread.requesterEmail ||
-    (Boolean(thread.memberDocId) && caller.memberDocIds.includes(thread.memberDocId!));
+  const isRequester = isThreadParticipant(thread, caller);
 
   if (!caller.isAdmin && !isRequester) {
     throw new HttpsError('permission-denied', 'You do not have access to this conversation.');
@@ -785,13 +815,13 @@ export async function replyToSupportThreadCore(
   // Determine whether caller is acting as Admin or Member.
   // When an explicit `asRole` is supplied by the UI ('member' from /support/:id,
   // 'admin' from /admin/support/:id), honor it after verifying permissions so an
-  // admin who is also the thread requester can cleanly send messages in either role.
+  // admin who is also a thread participant can cleanly send messages in either role.
   let actingAsAdmin: boolean;
   if (req.asRole === 'member') {
     if (!isRequester) {
       throw new HttpsError(
         'permission-denied',
-        'Only the thread requester can reply in the member role.',
+        'Only the thread requester or a thread participant can reply in the member role.',
       );
     }
     actingAsAdmin = false;
@@ -955,9 +985,24 @@ export async function replyToSupportThreadCore(
       }
     }
 
-    // Notify the member in-app (+ Web Push if opted in)
+    // Notify all member participants on the thread in-app (+ Web Push if opted in)
+    const participantMemberIds = new Set<string>();
     if (thread.memberDocId) {
-      await notifyMemberDocIds(db, [thread.memberDocId], {
+      participantMemberIds.add(thread.memberDocId);
+    }
+    const extraParticipants = getAdditionalParticipantEmails(thread);
+    for (const email of extraParticipants) {
+      try {
+        const resolved = await resolveMemberByEmailOptional(db, email);
+        if (resolved?.memberDocId && !caller.memberDocIds.includes(resolved.memberDocId)) {
+          participantMemberIds.add(resolved.memberDocId);
+        }
+      } catch (err) {
+        logger.warn('Failed resolving participant member for notification:', { email, err });
+      }
+    }
+    if (participantMemberIds.size > 0) {
+      await notifyMemberDocIds(db, Array.from(participantMemberIds), {
         kind: NotificationKind.SupportThreadAdminReplied,
         audience: NotificationAudience.You,
         markdown: `Reply in [${memberSubject}](/support/${threadId}) — **${adminName}**: "${replySnippet}"`,
@@ -983,8 +1028,11 @@ export async function replyToSupportThreadCore(
     };
   }
 
-  // Member reply path (auto-reopens completed / waiting threads back to owner or queue)
-  const memberName = thread.requesterName || caller.displayName || callerEmail;
+  // Member / participant reply path (auto-reopens completed / waiting threads back to owner or queue)
+  const isPrimaryRequester = callerEmail === normalizeEmail(thread.requesterEmail);
+  const memberName = isPrimaryRequester
+    ? thread.requesterName || caller.displayName || callerEmail
+    : caller.displayName || callerEmail;
   const wasCompleted = thread.status === SupportThreadStatus.Completed;
   const assigneeIds = await resolveAssigneeMemberDocIds(db, thread);
   const ownerStillAdmin =
@@ -1665,10 +1713,7 @@ export async function markSupportThreadReadCore(
     throw new HttpsError('not-found', 'Support thread not found.');
   }
   const thread = snap.data() as SupportThread;
-  const callerEmail = normalizeEmail(caller.email);
-  const isRequester =
-    callerEmail === thread.requesterEmail ||
-    (Boolean(thread.memberDocId) && caller.memberDocIds.includes(thread.memberDocId!));
+  const isRequester = isThreadParticipant(thread, caller);
 
   if (!caller.isAdmin && !isRequester) {
     throw new HttpsError('permission-denied', 'You do not have access to this conversation.');
@@ -1873,16 +1918,14 @@ export async function editSupportMessageCore(
     const thread = threadSnap.data() as SupportThread;
     const msg = msgSnap.data() as SupportMessage;
 
-    const isRequester =
-      callerEmail === thread.requesterEmail ||
-      (Boolean(thread.memberDocId) && caller.memberDocIds.includes(thread.memberDocId!));
+    const isRequester = isThreadParticipant(thread, caller);
 
     let actingAsAdmin: boolean;
     if (req.asRole === 'member') {
       if (!isRequester) {
         throw new HttpsError(
           'permission-denied',
-          'Only the thread requester can edit messages in the member role.',
+          'Only thread participants can edit messages in the member role.',
         );
       }
       actingAsAdmin = false;
@@ -1909,7 +1952,10 @@ export async function editSupportMessageCore(
       const isRequesterMessage =
         msg.authorRole === SupportMessageAuthorRole.Member ||
         msg.authorRole === SupportMessageAuthorRole.Guest;
-      if (!isRequester || !isRequesterMessage) {
+      const isOwnMessage =
+        normalizeEmail(msg.authorEmail) === callerEmail ||
+        callerEmail === normalizeEmail(thread.requesterEmail);
+      if (!isRequester || !isRequesterMessage || !isOwnMessage) {
         throw new HttpsError('permission-denied', 'You can only edit your own messages.');
       }
     }
@@ -2001,9 +2047,7 @@ export async function markSupportMessagesViewedCore(
   }
   const thread = threadSnap.data() as SupportThread;
   const callerEmail = normalizeEmail(caller.email);
-  const isRequester =
-    callerEmail === thread.requesterEmail ||
-    (Boolean(thread.memberDocId) && caller.memberDocIds.includes(thread.memberDocId!));
+  const isRequester = isThreadParticipant(thread, caller);
 
   if (req.asRole === 'admin') {
     if (!caller.isAdmin) {
@@ -2127,10 +2171,7 @@ export async function updateSupportThreadSubjectCore(
     throw new HttpsError('not-found', 'Support thread not found.');
   }
   const thread = snap.data() as SupportThread & { subject?: string };
-  const callerEmail = normalizeEmail(caller.email);
-  const isRequester =
-    callerEmail === thread.requesterEmail ||
-    (Boolean(thread.memberDocId) && caller.memberDocIds.includes(thread.memberDocId!));
+  const isRequester = isThreadParticipant(thread, caller);
 
   if (req.asRole === 'admin') {
     if (!caller.isAdmin) {
@@ -2637,13 +2678,24 @@ export async function mergeSupportThreadsCore(
     ...(source.lastEmailMessageId ? [source.lastEmailMessageId] : []),
     ...(target.lastEmailMessageId ? [target.lastEmailMessageId] : []),
   ]);
-  const combinedEmailCc = Array.from(
-    new Set(
-      [...(target.emailCc || []), ...(source.emailCc || [])]
-        .map((e) => normalizeEmail(e))
-        .filter(Boolean),
-    ),
+  const excludedSupportEmails = [
+    environment.email?.from || '',
+    environment.email?.contact || '',
+  ].filter(Boolean);
+  const combinedParticipantEmails = getThreadParticipantEmails(
+    {
+      requesterEmail: target.requesterEmail,
+      participantEmails: [
+        ...(target.participantEmails || []),
+        source.requesterEmail,
+        ...(source.participantEmails || []),
+      ],
+      emailCc: [...(target.emailCc || []), ...(source.emailCc || [])],
+    },
+    excludedSupportEmails,
   );
+  const targetPrimaryEmail = normalizeEmail(target.requesterEmail);
+  const combinedEmailCc = combinedParticipantEmails.filter((e) => e !== targetPrimaryEmail);
   const combinedMergedFrom = Array.from(
     new Set([...(target.mergedFromThreadIds || []), sourceThreadId, ...(source.mergedFromThreadIds || [])]),
   );
@@ -2671,6 +2723,9 @@ export async function mergeSupportThreadsCore(
     lastMessageRole: summary.lastMessageRole,
     unreadByAdmin: true,
     mergedFromThreadIds: combinedMergedFrom,
+    ...(combinedParticipantEmails.length > 0
+      ? { participantEmails: combinedParticipantEmails }
+      : {}),
     lastUpdated: admin.firestore.FieldValue.serverTimestamp(),
   };
 
@@ -2789,6 +2844,14 @@ export async function splitSupportThreadCore(
   const category = validateCategory(req.category || source.category);
   const assignToSelf = Boolean(req.assignToSelf);
   const newStatus = assignToSelf ? SupportThreadStatus.Assigned : SupportThreadStatus.Open;
+  const excludedSupportEmails = [
+    environment.email?.from || '',
+    environment.email?.contact || '',
+  ].filter(Boolean);
+  const inheritedParticipants = getThreadParticipantEmails(source, excludedSupportEmails);
+  const inheritedEmailCc = inheritedParticipants.filter(
+    (e) => e !== normalizeEmail(source.requesterEmail),
+  );
 
   let movedMessageCount = 0;
 
@@ -2843,6 +2906,8 @@ export async function splitSupportThreadCore(
       category,
       requesterEmail: source.requesterEmail,
       requesterName: source.requesterName,
+      ...(inheritedParticipants.length > 0 ? { participantEmails: inheritedParticipants } : {}),
+      ...(inheritedEmailCc.length > 0 ? { emailCc: inheritedEmailCc } : {}),
       ...(source.memberDocId ? { memberDocId: source.memberDocId } : {}),
       ...(source.memberId ? { memberId: source.memberId } : {}),
       ...(assignToSelf
@@ -2952,6 +3017,8 @@ export async function splitSupportThreadCore(
       category,
       requesterEmail: source.requesterEmail,
       requesterName: source.requesterName,
+      ...(inheritedParticipants.length > 0 ? { participantEmails: inheritedParticipants } : {}),
+      ...(inheritedEmailCc.length > 0 ? { emailCc: inheritedEmailCc } : {}),
       ...(source.memberDocId ? { memberDocId: source.memberDocId } : {}),
       ...(source.memberId ? { memberId: source.memberId } : {}),
       ...(assignToSelf
@@ -3024,6 +3091,123 @@ export async function splitSupportThreadCore(
   };
 }
 
+/**
+ * Admin-only update of the participant email list on a support thread.
+ * Always preserves the primary `requesterEmail` as the first entry.
+ * All listed participants can view/reply in-app and are CC'd on outbound admin email replies.
+ */
+export async function updateSupportThreadParticipantsCore(
+  db: admin.firestore.Firestore,
+  caller: SupportCallerContext,
+  req: UpdateSupportThreadParticipantsRequest,
+): Promise<UpdateSupportThreadParticipantsResponse> {
+  if (!caller.isAdmin) {
+    throw new HttpsError('permission-denied', 'Admin privileges required.');
+  }
+  const threadId = (req.threadId || '').trim();
+  if (!threadId) {
+    throw new HttpsError('invalid-argument', 'threadId is required.');
+  }
+  if (!Array.isArray(req.participantEmails)) {
+    throw new HttpsError('invalid-argument', 'participantEmails must be an array.');
+  }
+
+  const threadRef = db.collection(FirestoreCollection.SupportThreads).doc(threadId);
+  const snap = await threadRef.get();
+  if (!snap.exists) {
+    throw new HttpsError('not-found', 'Support conversation not found.');
+  }
+  const thread = { ...(snap.data() as SupportThread), docId: snap.id };
+  const primaryEmail = normalizeEmail(thread.requesterEmail);
+
+  const blockedSupportEmails = new Set(
+    [
+      'support@iliqchuan.com',
+      'web-helper-team@iliqchuan.com',
+      normalizeEmail(environment.email?.from || ''),
+      normalizeEmail(environment.email?.contact || ''),
+    ].filter(Boolean),
+  );
+
+  const normalizedUnique: string[] = [];
+  const seen = new Set<string>();
+  if (primaryEmail) {
+    normalizedUnique.push(primaryEmail);
+    seen.add(primaryEmail);
+  }
+
+  for (const raw of req.participantEmails) {
+    const email = normalizeEmail(typeof raw === 'string' ? raw : '');
+    if (!email) continue;
+    if (!EMAIL_PATTERN.test(email)) {
+      throw new HttpsError('invalid-argument', `Invalid email address: "${raw}".`);
+    }
+    if (blockedSupportEmails.has(email)) {
+      throw new HttpsError(
+        'invalid-argument',
+        `Cannot add internal support address "${email}" as a thread participant.`,
+      );
+    }
+    if (seen.has(email)) continue;
+    seen.add(email);
+    normalizedUnique.push(email);
+  }
+
+  if (normalizedUnique.length > MAX_THREAD_PARTICIPANTS) {
+    throw new HttpsError(
+      'invalid-argument',
+      `A support conversation can have at most ${MAX_THREAD_PARTICIPANTS} email addresses.`,
+    );
+  }
+
+  const prevParticipants = getThreadParticipantEmails(thread, Array.from(blockedSupportEmails));
+  const prevSet = new Set(prevParticipants);
+  const nextSet = new Set(normalizedUnique);
+  const added = normalizedUnique.filter((e) => !prevSet.has(e));
+  const removed = prevParticipants.filter((e) => !nextSet.has(e));
+  const additionalEmails = normalizedUnique.filter((e) => e !== primaryEmail);
+
+  const nowIso = new Date().toISOString();
+  const threadUpdate: Record<string, unknown> = {
+    participantEmails: normalizedUnique,
+    emailCc:
+      additionalEmails.length > 0
+        ? additionalEmails
+        : admin.firestore.FieldValue.delete(),
+    lastUpdated: admin.firestore.FieldValue.serverTimestamp(),
+  };
+
+  const batch = db.batch();
+  if (added.length > 0 || removed.length > 0) {
+    const summaryParts: string[] = [];
+    if (added.length > 0) summaryParts.push(`added ${added.join(', ')}`);
+    if (removed.length > 0) summaryParts.push(`removed ${removed.join(', ')}`);
+    const noteRef = threadRef.collection(FirestoreSubcollection.InternalNotes).doc();
+    const note: SupportInternalNote = {
+      docId: noteRef.id,
+      threadId,
+      kind: SupportInternalNoteKind.StatusChange,
+      authorEmail: caller.email,
+      authorName: caller.displayName,
+      authorMemberDocId: caller.memberDocId,
+      bodyText: `${caller.displayName} updated thread email participants (${summaryParts.join('; ')}).`,
+      createdAt: nowIso,
+    };
+    batch.set(noteRef, note);
+    threadUpdate['internalNoteCount'] = admin.firestore.FieldValue.increment(1);
+  }
+
+  batch.update(threadRef, threadUpdate);
+  await batch.commit();
+
+  return {
+    success: true,
+    threadId,
+    requesterEmail: primaryEmail,
+    participantEmails: normalizedUnique,
+  };
+}
+
 export const mergeSupportThreads = onCall<
   MergeSupportThreadsRequest,
   Promise<MergeSupportThreadsResponse>
@@ -3055,5 +3239,18 @@ export const splitSupportThread = onCall<
       const bucket = admin.storage().bucket();
       await bucket.file(sourcePath).copy(bucket.file(destPath));
     },
+  );
+});
+
+export const updateSupportThreadParticipants = onCall<
+  UpdateSupportThreadParticipantsRequest,
+  Promise<UpdateSupportThreadParticipantsResponse>
+>({ cors: allowedOrigins }, async (request) => {
+  const db = admin.firestore();
+  const adminCaller = await buildAdminCaller(db, request);
+  return updateSupportThreadParticipantsCore(
+    db,
+    adminCaller,
+    request.data || ({} as UpdateSupportThreadParticipantsRequest),
   );
 });

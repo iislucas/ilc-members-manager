@@ -2,7 +2,7 @@
   "name": "google-cal-events-viewer-functions",
   "packageManager": "pnpm@11.22.0",
   "scripts": {
-    "build": "tsc",
+    "build": "tsc && mkdir -p dist/support && cp src/support/support-reply-skill.md dist/support/support-reply-skill.md",
     "build:watch": "tsc --watch",
     "deploy": "pnpm --prefix .. run env:check && pnpm build && firebase deploy --only functions",
     "emulate": "pnpm build && concurrently \"pnpm build:watch\" \"firebase emulators:start\"",

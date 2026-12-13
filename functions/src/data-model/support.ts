@@ -77,6 +77,8 @@ export interface SupportThread {
   // Requester identity (always trimmed lowercase email)
   requesterEmail: string;
   requesterName: string;
+  /** All normalized lowercase participant emails allowed to view, reply, and receive emails on this thread (includes requesterEmail). */
+  participantEmails?: string[];
   memberDocId?: string;
   memberId?: string;
 
@@ -531,6 +533,47 @@ export interface SplitSupportThreadResponse {
   mode: SupportSplitMode;
 }
 
+export interface UpdateSupportThreadParticipantsRequest {
+  threadId: string;
+  /** Desired full list of participant emails (requesterEmail is always preserved). */
+  participantEmails: string[];
+}
+
+export interface UpdateSupportThreadParticipantsResponse {
+  success: boolean;
+  threadId: string;
+  requesterEmail: string;
+  participantEmails: string[];
+}
+
+export interface SupportAiSkillDoc {
+  additionalInstructions: string;
+  updatedAt?: string;
+  updatedByEmail?: string;
+  updatedByName?: string;
+}
+
+export interface GetSupportAiSkillResponse {
+  success: boolean;
+  baseSkillMarkdown: string;
+  additionalInstructions: string;
+  updatedAt?: string;
+  updatedByEmail?: string;
+  updatedByName?: string;
+}
+
+export interface SaveSupportAiSkillRequest {
+  additionalInstructions: string;
+}
+
+export interface SaveSupportAiSkillResponse {
+  success: boolean;
+  additionalInstructions: string;
+  updatedAt: string;
+  updatedByEmail: string;
+  updatedByName: string;
+}
+
 // ---------------------------------------------------------------------------
 // Pure Helpers & Parsers
 // ---------------------------------------------------------------------------
@@ -571,6 +614,66 @@ export function getMemberReferenceSubject(thread: ThreadSubjectFields): string |
   return adminSubj;
 }
 
+/** Extracts a normalized lowercase email from either `user@example.com` or `"Name" <user@example.com>`. */
+export function extractNormalizedEmail(raw?: string): string {
+  const input = (raw || '').trim();
+  if (!input) return '';
+  const angleMatch = input.match(/<([^<>@\s]+@[^<>@\s]+)>/);
+  if (angleMatch) {
+    return angleMatch[1].trim().toLowerCase();
+  }
+  const emailMatch = input.match(/([^\s<>,"']+@[^\s<>,"']+)/);
+  return emailMatch ? emailMatch[1].trim().toLowerCase() : '';
+}
+
+const DEFAULT_SUPPORT_INTERNAL_EMAILS = new Set([
+  'support@iliqchuan.com',
+  'web-helper-team@iliqchuan.com',
+]);
+
+/**
+ * Returns all deduplicated, normalized lowercase participant email addresses on a thread
+ * (primary `requesterEmail` first, followed by `participantEmails`, then `emailCc`),
+ * excluding internal support mailbox/group addresses and any caller-supplied exclusions.
+ */
+export function getThreadParticipantEmails(
+  thread: Partial<Pick<SupportThread, 'requesterEmail' | 'participantEmails' | 'emailCc'>>,
+  excludedEmails: string[] = [],
+): string[] {
+  const excluded = new Set<string>(DEFAULT_SUPPORT_INTERNAL_EMAILS);
+  for (const e of excludedEmails) {
+    const norm = extractNormalizedEmail(e);
+    if (norm) excluded.add(norm);
+  }
+
+  const seen = new Set<string>();
+  const ordered: string[] = [];
+  const pushEmail = (raw?: string) => {
+    const norm = extractNormalizedEmail(raw);
+    if (!norm || excluded.has(norm) || seen.has(norm)) return;
+    seen.add(norm);
+    ordered.push(norm);
+  };
+
+  pushEmail(thread.requesterEmail);
+  for (const e of thread.participantEmails || []) pushEmail(e);
+  for (const e of thread.emailCc || []) pushEmail(e);
+
+  return ordered;
+}
+
+/**
+ * Returns normalized additional participant email addresses beyond `requesterEmail`
+ * (used for CCing everyone on outbound replies and rendering chips next to `From:`).
+ */
+export function getAdditionalParticipantEmails(
+  thread: Partial<Pick<SupportThread, 'requesterEmail' | 'participantEmails' | 'emailCc'>>,
+  excludedEmails: string[] = [],
+): string[] {
+  const primary = extractNormalizedEmail(thread.requesterEmail);
+  return getThreadParticipantEmails(thread, excludedEmails).filter((e) => e !== primary);
+}
+
 export function initSupportThread(): SupportThread {
   const now = new Date().toISOString();
   return {
@@ -601,12 +704,20 @@ export function firestoreDocToSupportThread(doc: GenericFsDoc): SupportThread {
     ''
   ).trim();
   const adminThreadSubject = (data.adminThreadSubject || '').trim() || undefined;
+  const normalizedParticipants = Array.isArray(data.participantEmails)
+    ? Array.from(
+        new Set(data.participantEmails.map((e) => extractNormalizedEmail(e)).filter(Boolean)),
+      )
+    : undefined;
   const thread: SupportThread = {
     ...initSupportThread(),
     ...data,
     docId: doc.id,
     requesterSpecifiedSubject,
     ...(adminThreadSubject ? { adminThreadSubject } : {}),
+    ...(normalizedParticipants && normalizedParticipants.length > 0
+      ? { participantEmails: normalizedParticipants }
+      : {}),
   };
   if (!adminThreadSubject) {
     delete thread.adminThreadSubject;

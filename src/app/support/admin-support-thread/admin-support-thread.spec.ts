@@ -79,6 +79,9 @@ describe('AdminSupportThreadComponent', () => {
   let mergeThreadsSpy: ReturnType<typeof vi.fn>;
   let suggestSplitSpy: ReturnType<typeof vi.fn>;
   let splitThreadSpy: ReturnType<typeof vi.fn>;
+  let updateParticipantsSpy: ReturnType<typeof vi.fn>;
+  let getAiSkillSpy: ReturnType<typeof vi.fn>;
+  let saveAiSkillSpy: ReturnType<typeof vi.fn>;
   let navigateToSpy: ReturnType<typeof vi.fn>;
 
   beforeEach(async () => {
@@ -141,6 +144,26 @@ describe('AdminSupportThreadComponent', () => {
       movedMessageCount: 1,
       mode: 'extract_followup',
     });
+    updateParticipantsSpy = vi.fn().mockResolvedValue({
+      success: true,
+      threadId: 'thr_1',
+      requesterEmail: 'lucas.dixon@iliqchuan.com',
+      participantEmails: ['lucas.dixon@iliqchuan.com', 'helper@iliqchuan.com', 'partner@example.com'],
+    });
+    getAiSkillSpy = vi.fn().mockResolvedValue({
+      success: true,
+      baseSkillMarkdown: '# Built-in ILC Support Skill',
+      additionalInstructions: 'Mention Paris workshop dates.',
+      updatedAt: '2026-12-10T10:00:00.000Z',
+      updatedByName: 'Admin One',
+    });
+    saveAiSkillSpy = vi.fn().mockResolvedValue({
+      success: true,
+      additionalInstructions: 'Updated guidance.',
+      updatedAt: '2026-12-12T10:00:00.000Z',
+      updatedByEmail: 'admin@iliqchuan.com',
+      updatedByName: 'Admin One',
+    });
     navigateToSpy = vi.fn();
 
     const supportServiceMock = {
@@ -175,6 +198,9 @@ describe('AdminSupportThreadComponent', () => {
       mergeThreads: mergeThreadsSpy,
       suggestSplit: suggestSplitSpy,
       splitThread: splitThreadSpy,
+      updateParticipants: updateParticipantsSpy,
+      getAiSkill: getAiSkillSpy,
+      saveAiSkill: saveAiSkillSpy,
     };
 
     const firebaseStateMock = {
@@ -421,5 +447,46 @@ describe('AdminSupportThreadComponent', () => {
       assignToSelf: true,
     });
     expect(el.textContent).toContain('Open Split Conversation');
+  });
+
+  it('displays additional participant emails, adds/removes them, and reflects CC recipients in the reply toggle', async () => {
+    const el = fixture.nativeElement as HTMLElement;
+
+    // Initial thread has emailCc: ['helper@iliqchuan.com'] -> rendered as removable chip
+    expect(el.querySelectorAll('.participant-email-chip')).toHaveLength(1);
+    expect(el.querySelector('.participant-email-chip')?.textContent).toContain('helper@iliqchuan.com');
+
+    // Open composer -> email toggle shows CC recipient
+    component.openComposer('reply');
+    fixture.detectChanges();
+    expect(el.querySelector('.email-toggle')?.textContent).toContain(
+      'Also email lucas.dixon@iliqchuan.com (CC: helper@iliqchuan.com)',
+    );
+
+    // Click "+ Add email" and submit partner@example.com
+    const addBtn = el.querySelector('.add-participant-btn') as HTMLButtonElement;
+    addBtn.click();
+    fixture.detectChanges();
+    component.newParticipantEmail.set('partner@example.com');
+    await component.addParticipantEmail();
+    fixture.detectChanges();
+
+    expect(updateParticipantsSpy).toHaveBeenCalledWith({
+      threadId: 'thr_1',
+      participantEmails: [
+        'lucas.dixon@iliqchuan.com',
+        'helper@iliqchuan.com',
+        'partner@example.com',
+      ],
+    });
+
+    // Click remove on helper@iliqchuan.com
+    const removeBtn = el.querySelector('.participant-remove-btn') as HTMLButtonElement;
+    removeBtn.click();
+    await Promise.resolve();
+    expect(updateParticipantsSpy).toHaveBeenLastCalledWith({
+      threadId: 'thr_1',
+      participantEmails: ['lucas.dixon@iliqchuan.com'],
+    });
   });
 });

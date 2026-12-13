@@ -1,0 +1,137 @@
+@if (open()) {
+  <div
+    class="support-modal-backdrop"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="ai-skill-modal-title"
+    (click)="onBackdropClick($event)"
+  >
+    <div class="support-modal">
+      <div class="support-modal-header">
+        <div class="support-modal-title-wrap">
+          <h3 id="ai-skill-modal-title">
+            <app-icon name="auto_awesome" width="18px" height="18px"></app-icon>
+            <span>AI Reply Drafting Guidelines</span>
+          </h3>
+          <p class="support-modal-subtitle">
+            Used automatically by Gemini 4 Hydrogen whenever an admin clicks <strong>AI Draft</strong>.
+          </p>
+        </div>
+        <button
+          type="button"
+          class="icon-only-button"
+          aria-label="Close AI guidelines modal"
+          [disabled]="isSaving()"
+          (click)="closed.emit()"
+        >
+          <app-icon name="close" width="18px" height="18px"></app-icon>
+        </button>
+      </div>
+
+      <app-activity-bar
+        [active]="isSaving()"
+        label="Saving AI reply guidelines..."
+      ></app-activity-bar>
+
+      <div class="support-modal-body">
+        @if (errorMessage()) {
+          <div class="error-container" role="alert">
+            <span class="error-message">{{ errorMessage() }}</span>
+            <button
+              type="button"
+              class="icon-only-button"
+              aria-label="Dismiss"
+              (click)="errorMessage.set('')"
+            >
+              <app-icon name="close" width="16px" height="16px"></app-icon>
+            </button>
+          </div>
+        }
+
+        @if (savedMessage()) {
+          <div class="note-box skill-saved-notice" role="status">
+            <div class="note-header">
+              <app-icon name="check" width="18px" height="18px"></app-icon>
+              <span>{{ savedMessage() }}</span>
+            </div>
+          </div>
+        }
+
+        @if (isLoading()) {
+          <app-spinner>Loading AI drafting guidelines...</app-spinner>
+        } @else {
+          <div class="skill-section">
+            <label for="ai-skill-addendum" class="skill-label">
+              Live Admin Guidelines &amp; Current Notices
+            </label>
+            <p class="skill-hint">
+              Add policies, seasonal workshop info, FAQ answers, or tone preferences here. Changes take effect immediately—no redeploy required.
+            </p>
+            <textarea
+              id="ai-skill-addendum"
+              class="skill-textarea"
+              rows="8"
+              maxlength="20000"
+              placeholder="Examples:&#10;- Upcoming Paris retreat registration closes May 15.&#10;- For Butterfly Form VOD migration requests, always mention both Part 1 and Part 2 if the receipt shows the full bundle.&#10;- Direct Europe billing questions to..."
+              [disabled]="isSaving()"
+              [ngModel]="additionalInstructions()"
+              (ngModelChange)="additionalInstructions.set($event)"
+            ></textarea>
+            <div class="skill-meta-row">
+              @if (updatedAt()) {
+                <span class="skill-updated-meta">
+                  Last updated {{ updatedAt() | date: 'short' }}
+                  @if (updatedByName()) {
+                    by {{ updatedByName() }}
+                  }
+                </span>
+              } @else {
+                <span class="skill-updated-meta">No custom addendum saved yet.</span>
+              }
+              <span class="skill-char-count">{{ additionalInstructions().length }} / 20,000</span>
+            </div>
+          </div>
+
+          <div class="skill-base-section">
+            <button
+              type="button"
+              class="subtle-button skill-base-toggle"
+              [attr.aria-expanded]="showBaseSkill()"
+              (click)="toggleBaseSkill()"
+            >
+              <app-icon
+                name="chevron_right"
+                width="16px"
+                height="16px"
+                class="skill-chevron"
+                [class.open]="showBaseSkill()"
+              ></app-icon>
+              <span>Built-in Reference Skill (support-reply-skill.md)</span>
+            </button>
+
+            @if (showBaseSkill()) {
+              <div class="skill-base-viewer">
+                <p class="skill-hint">
+                  Version-controlled in <code>functions/src/support/support-reply-skill.md</code> and always prepended before the live guidelines above.
+                </p>
+                <app-markdown-viewer [markdown]="baseSkillMarkdown()"></app-markdown-viewer>
+              </div>
+            }
+          </div>
+        }
+      </div>
+
+      <div class="support-modal-footer">
+        <button type="button" [disabled]="isSaving()" (click)="closed.emit()">Close</button>
+        <button
+          type="button"
+          class="primary-button"
+          [disabled]="isLoading() || isSaving() || !isDirty()"
+          (click)="save()"
+        >
+          {{ isSaving() ? 'Saving...' : 'Save Guidelines' }}
+        </button>
+      </div>
+    </div>
+  </div>
+}

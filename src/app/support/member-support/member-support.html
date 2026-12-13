@@ -226,6 +226,15 @@
             }
           </span>
         </div>
+
+        @if (additionalParticipantEmails(t).length > 0) {
+          <div class="level-info">
+            <span class="support-meta">Participants:</span>
+            @for (email of threadParticipantEmails(t); track email) {
+              <span class="email-chip">{{ email }}</span>
+            }
+          </div>
+        }
       </div>
 
       <div class="support-timeline">
@@ -238,7 +247,7 @@
               [deliveryState]="item.deliveryState"
               [alignment]="item.message.authorRole === SupportMessageAuthorRole.Admin ? 'from-them' : 'from-us'"
               viewerRole="member"
-              [canEdit]="item.message.authorRole !== SupportMessageAuthorRole.Admin"
+              [canEdit]="canEditMessage(t, item.message)"
               [showChannel]="false"
               [attachmentUrls]="attachmentUrls()"
               [attachmentLoadErrors]="attachmentLoadErrors()"

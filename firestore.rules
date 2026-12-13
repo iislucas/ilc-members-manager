@@ -653,6 +653,7 @@ service cloud.firestore {
       function isThreadRequester() {
         return hasAuthEmail() && (
           authEmailLower() == resource.data.requesterEmail ||
+          authEmailLower() in resource.data.get('participantEmails', []) ||
           (resource.data.get('memberDocId', '') != '' &&
            resource.data.memberDocId in getUserMemberDocIds())
         );
@@ -665,6 +666,7 @@ service cloud.firestore {
           let threadPath = /databases/$(database)/documents/support_threads/$(threadId);
           return hasAuthEmail() && exists(threadPath) && (
             authEmailLower() == get(threadPath).data.get('requesterEmail', '') ||
+            authEmailLower() in get(threadPath).data.get('participantEmails', []) ||
             (get(threadPath).data.get('memberDocId', '') != '' &&
              get(threadPath).data.get('memberDocId', '') in getUserMemberDocIds())
           );

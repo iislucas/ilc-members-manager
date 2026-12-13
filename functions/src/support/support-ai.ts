@@ -12,6 +12,8 @@
  * `location: 'global'`) so no separate API key secret needs to be managed.
  */
 
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import * as admin from 'firebase-admin';
 import * as logger from 'firebase-functions/logger';
@@ -23,10 +25,14 @@ import { Member } from '../data-model/members';
 import {
   AnalyzeSupportThreadRequest,
   AnalyzeSupportThreadResponse,
+  GetSupportAiSkillResponse,
+  SaveSupportAiSkillRequest,
+  SaveSupportAiSkillResponse,
   SuggestSupportMergeRequest,
   SuggestSupportMergeResponse,
   SuggestSupportSplitRequest,
   SuggestSupportSplitResponse,
+  SupportAiSkillDoc,
   SupportCategory,
   SupportInternalNote,
   SupportMergeCandidate,
@@ -34,8 +40,10 @@ import {
   SupportSplitMode,
   SupportThread,
   SupportThreadStatus,
+  getAdditionalParticipantEmails,
   getAdminDisplaySubject,
   getRequesterSubject,
+  getThreadParticipantEmails,
 } from '../data-model/support';
 import {
   SupportCallerContext,
@@ -44,12 +52,69 @@ import {
 } from './support-actions';
 
 export const SUPPORT_AI_MODEL = 'gemini-4-hydrogen';
+export const SUPPORT_AI_SKILL_DOC_ID = 'support_ai_skill';
+export const SUPPORT_AI_SKILL_DOC_PATH = `${FirestoreCollection.System}/${SUPPORT_AI_SKILL_DOC_ID}`;
 const VERTEX_LOCATION = 'global';
 const MAX_CUSTOM_INSTRUCTIONS_LEN = 2000;
+const MAX_SKILL_ADDENDUM_LEN = 20000;
 const DEFAULT_COMPLETED_CANDIDATE_LIMIT = 20;
 const MAX_COMPLETED_CANDIDATE_LIMIT = 30;
 const MAX_ACTIVE_CANDIDATES = 100;
 const MAX_AI_MERGE_CANDIDATES = 50;
+
+let cachedBaseSkillMarkdown: string | null = null;
+
+/**
+ * Loads the version-controlled `support-reply-skill.md` bundled alongside the
+ * compiled Cloud Function (or from `src/support/` during Vitest runs).
+ */
+export function loadBaseSupportReplySkill(): string {
+  if (cachedBaseSkillMarkdown !== null) {
+    return cachedBaseSkillMarkdown;
+  }
+  const candidates = [
+    path.join(__dirname, 'support-reply-skill.md'),
+    path.resolve(__dirname, '../../src/support/support-reply-skill.md'),
+  ];
+  for (const candidate of candidates) {
+    try {
+      if (fs.existsSync(candidate)) {
+        cachedBaseSkillMarkdown = fs.readFileSync(candidate, 'utf8').trim();
+        return cachedBaseSkillMarkdown;
+      }
+    } catch (err) {
+      logger.warn('Failed reading support reply skill file:', { candidate, err });
+    }
+  }
+  cachedBaseSkillMarkdown =
+    'You are an expert support assistant for I Liq Chuan (Zhong Xin Dao) Members Portal (app.iliqchuan.com).';
+  return cachedBaseSkillMarkdown;
+}
+
+async function loadSupportAiSkillAddendum(
+  db: admin.firestore.Firestore,
+): Promise<SupportAiSkillDoc> {
+  try {
+    const snap = await db
+      .collection(FirestoreCollection.System)
+      .doc(SUPPORT_AI_SKILL_DOC_ID)
+      .get();
+    if (!snap.exists) {
+      return { additionalInstructions: '' };
+    }
+    const data = (snap.data() || {}) as Partial<SupportAiSkillDoc>;
+    return {
+      additionalInstructions:
+        typeof data.additionalInstructions === 'string' ? data.additionalInstructions.trim() : '',
+      ...(data.updatedAt ? { updatedAt: String(data.updatedAt) } : {}),
+      ...(data.updatedByEmail ? { updatedByEmail: String(data.updatedByEmail) } : {}),
+      ...(data.updatedByName ? { updatedByName: String(data.updatedByName) } : {}),
+    };
+  } catch (err) {
+    logger.warn('Failed reading Firestore support AI skill addendum:', err);
+    return { additionalInstructions: '' };
+  }
+}
 
 export interface SupportAiJsonCallParams {
   systemInstruction: string;
@@ -279,11 +344,12 @@ async function gatherMemberSupportContext(
     }
   }
 
-  // Video / VOD grants (check top-level video_grants by requester email and member emails)
+  // Video / VOD grants (check top-level video_grants by requester email, participant emails, and member emails)
   try {
     const emailsToCheck = new Set<string>();
-    const reqEmail = normalizeEmail(thread.requesterEmail);
-    if (reqEmail) emailsToCheck.add(reqEmail);
+    for (const e of getThreadParticipantEmails(thread)) {
+      if (e) emailsToCheck.add(e);
+    }
     for (const e of member?.emails || []) {
       const norm = normalizeEmail(e);
       if (norm) emailsToCheck.add(norm);
@@ -291,7 +357,7 @@ async function gatherMemberSupportContext(
 
     const grantLines: string[] = [];
     const seenGrantIds = new Set<string>();
-    for (const email of Array.from(emailsToCheck).slice(0, 3)) {
+    for (const email of Array.from(emailsToCheck).slice(0, 5)) {
       const grantsSnap = await db
         .collection(FirestoreCollection.VideoGrants)
         .where('email', '==', email)
@@ -346,6 +412,7 @@ function formatConversationTranscript(
   messages: SupportMessage[],
   internalNotes: SupportInternalNote[],
 ): string {
+  const additionalParticipants = getAdditionalParticipantEmails(thread);
   const header = [
     `Thread ID: ${thread.docId}`,
     `Subject: ${getAdminDisplaySubject(thread)}`,
@@ -356,6 +423,9 @@ function formatConversationTranscript(
     `Category: ${thread.category}`,
     `Status: ${thread.status}`,
     `Requester: ${thread.requesterName} <${thread.requesterEmail}>`,
+    additionalParticipants.length > 0
+      ? `Additional Participant Emails (CC / Thread Members): ${additionalParticipants.join(', ')}`
+      : '',
     thread.assigneeName ? `Assigned Admin: ${thread.assigneeName}` : 'Assigned Admin: Unassigned',
   ]
     .filter(Boolean)
@@ -440,20 +510,27 @@ export async function analyzeSupportThreadWithAiCore(
     .trim()
     .slice(0, MAX_CUSTOM_INSTRUCTIONS_LEN);
 
-  const { thread, messages, internalNotes } = await loadThreadMessagesAndNotes(db, threadId);
+  const [{ thread, messages, internalNotes }, skillAddendum] = await Promise.all([
+    loadThreadMessagesAndNotes(db, threadId),
+    loadSupportAiSkillAddendum(db),
+  ]);
   const memberContext = await gatherMemberSupportContext(db, thread);
   const transcript = formatConversationTranscript(thread, messages, internalNotes);
 
-  const systemInstruction = [
-    'You are an expert support assistant for I Liq Chuan (Zhong Xin Dao) Members Portal (app.iliqchuan.com).',
-    'Your job is to help a human support admin understand an incoming support conversation and draft a clear, helpful, warm, plain-language response.',
-    'Rules:',
-    '- Be concise, accurate, and grounded ONLY in the conversation and provided member account context. Never invent order IDs, grant statuses, or policies that are not in the context.',
-    '- NEVER reveal or quote private internal admin notes in `draftReply`.',
-    '- If an action still needs to be performed by the admin (e.g. granting a video, issuing a Stripe refund, updating membership), clearly list it in `suggestedActions` and write the `draftReply` carefully (either using a clear `[TODO: ...]` placeholder or phrasing appropriately if admin instructions say it is already done).',
-    '- Address the requester by their first name if available, and sign off warmly as the admin or I Liq Chuan Support Team.',
-    '- Match the language of the requester when they wrote in a non-English language (unless admin instructions say otherwise).',
-  ].join('\n');
+  // Place the static built-in skill document first to maximize implicit prefix caching.
+  const baseSkill = loadBaseSupportReplySkill();
+  const systemInstructionParts = [
+    baseSkill,
+    skillAddendum.additionalInstructions
+      ? `--- LIVE ADMIN SUPPORT GUIDELINES & CURRENT NOTICES ---\n${skillAddendum.additionalInstructions}`
+      : '',
+    [
+      '--- OUTPUT CONTRACT ---',
+      'Return valid JSON matching the provided schema (`summary`, `analysisPoints`, `suggestedActions`, `draftReply`).',
+      'Never reveal private internal admin notes in `draftReply`.',
+    ].join('\n'),
+  ].filter(Boolean);
+  const systemInstruction = systemInstructionParts.join('\n\n');
 
   const userPrompt = [
     `Responding Admin: ${caller.displayName} <${caller.email}>`,
@@ -540,9 +617,21 @@ export function scoreMergeCandidate(
 
   const srcEmail = normalizeEmail(source.requesterEmail);
   const candEmail = normalizeEmail(candidate.requesterEmail);
+  const srcEmails = new Set(getThreadParticipantEmails(source));
+  const candEmails = new Set(getThreadParticipantEmails(candidate));
+  let sharedEmail = false;
+  for (const e of srcEmails) {
+    if (candEmails.has(e)) {
+      sharedEmail = true;
+      break;
+    }
+  }
   if (srcEmail && candEmail && srcEmail === candEmail) {
     score += 60;
     reasons.push('Same requester email');
+  } else if (sharedEmail) {
+    score += 55;
+    reasons.push('Shared participant email');
   }
 
   if (source.memberDocId && candidate.memberDocId && source.memberDocId === candidate.memberDocId) {
@@ -929,6 +1018,66 @@ export async function suggestSupportThreadSplitCore(
 }
 
 // ---------------------------------------------------------------------------
+// 4. Support AI Reply Skill / Guidelines Management
+// ---------------------------------------------------------------------------
+
+export async function getSupportAiSkillCore(
+  db: admin.firestore.Firestore,
+  caller: SupportCallerContext,
+): Promise<GetSupportAiSkillResponse> {
+  if (!caller.isAdmin) {
+    throw new HttpsError('permission-denied', 'Admin privileges required.');
+  }
+  const addendum = await loadSupportAiSkillAddendum(db);
+  return {
+    success: true,
+    baseSkillMarkdown: loadBaseSupportReplySkill(),
+    additionalInstructions: addendum.additionalInstructions,
+    ...(addendum.updatedAt ? { updatedAt: addendum.updatedAt } : {}),
+    ...(addendum.updatedByEmail ? { updatedByEmail: addendum.updatedByEmail } : {}),
+    ...(addendum.updatedByName ? { updatedByName: addendum.updatedByName } : {}),
+  };
+}
+
+export async function saveSupportAiSkillCore(
+  db: admin.firestore.Firestore,
+  caller: SupportCallerContext,
+  req: SaveSupportAiSkillRequest,
+): Promise<SaveSupportAiSkillResponse> {
+  if (!caller.isAdmin) {
+    throw new HttpsError('permission-denied', 'Admin privileges required.');
+  }
+  const additionalInstructions =
+    typeof req.additionalInstructions === 'string' ? req.additionalInstructions.trim() : '';
+  if (additionalInstructions.length > MAX_SKILL_ADDENDUM_LEN) {
+    throw new HttpsError(
+      'invalid-argument',
+      `Additional guidelines must be at most ${MAX_SKILL_ADDENDUM_LEN} characters.`,
+    );
+  }
+  const nowIso = new Date().toISOString();
+  const updatedByEmail = normalizeEmail(caller.email);
+  const updatedByName = caller.displayName || updatedByEmail;
+  const payload: SupportAiSkillDoc = {
+    additionalInstructions,
+    updatedAt: nowIso,
+    updatedByEmail,
+    updatedByName,
+  };
+  await db
+    .collection(FirestoreCollection.System)
+    .doc(SUPPORT_AI_SKILL_DOC_ID)
+    .set(payload, { merge: true });
+  return {
+    success: true,
+    additionalInstructions,
+    updatedAt: nowIso,
+    updatedByEmail,
+    updatedByName,
+  };
+}
+
+// ---------------------------------------------------------------------------
 // Exported Callable Cloud Functions
 // ---------------------------------------------------------------------------
 
@@ -968,5 +1117,27 @@ export const suggestSupportThreadSplit = onCall<
     db,
     adminCaller,
     request.data || ({} as SuggestSupportSplitRequest),
+  );
+});
+
+export const getSupportAiSkill = onCall<void, Promise<GetSupportAiSkillResponse>>(
+  { cors: allowedOrigins },
+  async (request) => {
+    const db = admin.firestore();
+    const adminCaller = await buildAdminCaller(db, request);
+    return getSupportAiSkillCore(db, adminCaller);
+  },
+);
+
+export const saveSupportAiSkill = onCall<
+  SaveSupportAiSkillRequest,
+  Promise<SaveSupportAiSkillResponse>
+>({ cors: allowedOrigins }, async (request) => {
+  const db = admin.firestore();
+  const adminCaller = await buildAdminCaller(db, request);
+  return saveSupportAiSkillCore(
+    db,
+    adminCaller,
+    request.data || ({} as SaveSupportAiSkillRequest),
   );
 });

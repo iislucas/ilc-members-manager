@@ -764,4 +764,51 @@ describe('ingestInboundEmailMessage', () => {
     expect(mem.list('support_threads').length).toBe(0);
     expect(mem.list('members/admin_other/notifications').length).toBe(0);
   });
+
+  it('captures external CC participants on creation and adds second-sender emails on reply', async () => {
+    const first = await ingestInboundEmailMessage(
+      db,
+      mockWriter,
+      baseEmail({
+        gmailMessageId: 'gm_cc_1',
+        gmailThreadId: 'gt_cc_1',
+        messageIdHeader: '<cc-msg-1@example.com>',
+        fromRaw: 'Alice <alice@example.com>',
+        toRaw: 'web-helper-team@iliqchuan.com',
+        ccRaw: 'Bob Partner <bob@example.com>, Lucas Dixon <lucas.dixon@iliqchuan.com>',
+        subject: 'Question for both of us',
+        bodyText: 'Looping in Bob too.',
+      }),
+    );
+    expect(first.action).toBe('created');
+    const createdThread = mem.getDoc(`support_threads/${first.threadId}`)!;
+    expect(createdThread.participantEmails).toEqual(['alice@example.com', 'bob@example.com']);
+    expect(createdThread.emailCc).toEqual(['bob@example.com']);
+
+    // A third external person replies on the same email thread -> added automatically
+    const second = await ingestInboundEmailMessage(
+      db,
+      mockWriter,
+      baseEmail({
+        gmailMessageId: 'gm_cc_2',
+        gmailThreadId: 'gt_cc_1',
+        messageIdHeader: '<cc-msg-2@example.com>',
+        inReplyToHeader: '<cc-msg-1@example.com>',
+        fromRaw: 'Carol <carol@example.com>',
+        toRaw: 'web-helper-team@iliqchuan.com',
+        ccRaw: 'alice@example.com, bob@example.com',
+        subject: 'Re: Question for both of us',
+        bodyText: 'Adding my details here as well.',
+      }),
+    );
+    expect(second.action).toBe('appended');
+    expect(second.threadId).toBe(first.threadId);
+    const updatedThread = mem.getDoc(`support_threads/${first.threadId}`)!;
+    expect(updatedThread.participantEmails).toEqual([
+      'alice@example.com',
+      'bob@example.com',
+      'carol@example.com',
+    ]);
+    expect(updatedThread.emailCc).toEqual(['bob@example.com', 'carol@example.com']);
+  });
 });

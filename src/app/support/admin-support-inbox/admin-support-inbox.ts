@@ -18,6 +18,7 @@ import { IconComponent } from '../../icons/icon.component';
 import { SpinnerComponent } from '../../spinner/spinner.component';
 import { ActivityBarComponent } from '../../activity-bar/activity-bar.component';
 import { SupportMergeModalComponent } from '../support-merge-modal/support-merge-modal';
+import { SupportAiSkillModalComponent } from '../support-ai-skill-modal/support-ai-skill-modal';
 import {
   FEATURE_ROLLOUT_STAGE_LABELS,
   FeatureRolloutStage,
@@ -29,6 +30,7 @@ import {
   SupportStatusAction,
   SupportThread,
   SupportThreadStatus,
+  getAdditionalParticipantEmails,
   getAdminDisplaySubject,
   getAdminReferenceSubject,
   supportDaysUntilPurge,
@@ -46,6 +48,7 @@ export type SupportInboxTab = 'unassigned' | 'mine' | 'all' | 'completed' | 'del
     SpinnerComponent,
     ActivityBarComponent,
     SupportMergeModalComponent,
+    SupportAiSkillModalComponent,
   ],
   templateUrl: './admin-support-inbox.html',
   styleUrl: './admin-support-inbox.scss',
@@ -69,6 +72,7 @@ export class AdminSupportInboxComponent implements OnInit {
   readonly rolloutStageLabels = FEATURE_ROLLOUT_STAGE_LABELS;
   readonly adminDisplaySubject = getAdminDisplaySubject;
   readonly adminReferenceSubject = getAdminReferenceSubject;
+  readonly additionalParticipantEmails = getAdditionalParticipantEmails;
   readonly daysUntilPurge = supportDaysUntilPurge;
 
   readonly featureSettingsHref = computed(() =>
@@ -83,6 +87,7 @@ export class AdminSupportInboxComponent implements OnInit {
   readonly busyThreadId = signal<string | null>(null);
   readonly busyActionLabel = signal('Updating conversation...');
   readonly mergeModalThread = signal<SupportThread | null>(null);
+  readonly showAiSkillModal = signal(false);
 
   readonly activeTab = signal<SupportInboxTab>('unassigned');
   readonly searchQuery = signal('');
@@ -172,6 +177,7 @@ export class AdminSupportInboxComponent implements OnInit {
           t.requesterSpecifiedSubject,
           t.requesterName,
           t.requesterEmail,
+          ...(t.participantEmails || []),
           t.memberId || '',
           t.assigneeName || '',
           t.lastMessagePreview,
