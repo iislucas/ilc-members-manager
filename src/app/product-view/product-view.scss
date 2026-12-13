@@ -127,6 +127,12 @@
     }
   }
 
+  .description-card {
+    ::ng-deep .markdown-viewer > :first-child {
+      margin-top: 0 !important;
+    }
+  }
+
   .terms-card {
     background: v.$separator-color;
     font-size: 0.9em;
