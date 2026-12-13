@@ -45,6 +45,7 @@ import {
   ClassBalanceStatus,
   ClassCalendarOwnerType,
   ClassCalendarSettings,
+  ClassCalendarSyncStatus,
   ClassCheckIn,
   ClassCheckInMethod,
   ClassCheckInStatus,
@@ -130,6 +131,7 @@ export class ClassAttendanceAdminComponent {
   protected readonly QrCodeSubTab = QrCodeSubTab;
   protected readonly StudentBalanceFilter = StudentBalanceFilter;
   protected readonly ClassCalendarOwnerType = ClassCalendarOwnerType;
+  protected readonly ClassCalendarSyncStatus = ClassCalendarSyncStatus;
   protected readonly ClassTimeProximity = ClassTimeProximity;
   protected readonly ClassCheckInStatus = ClassCheckInStatus;
   protected readonly ClassBalanceStatus = ClassBalanceStatus;

@@ -33,6 +33,10 @@ class MockMarkdownEditorComponent {
   changed = output<string>();
 }
 
+import { SchoolChatService } from '../school-chat/school-chat.service';
+import { ClassAttendanceService } from '../class-attendance/class-attendance.service';
+import { ClassCalendarVerificationStatus } from '../../../functions/src/data-model/class-attendance';
+
 describe('SchoolEditComponent', () => {
   let component: SchoolEditComponent;
   let fixture: ComponentFixture<SchoolEditComponent>;
@@ -86,6 +90,20 @@ describe('SchoolEditComponent', () => {
         provideNavigationTreeStub(),
         { provide: DataManagerService, useValue: dataManagerServiceMock },
         { provide: FirebaseStateService, useValue: firebaseStateServiceMock },
+        { provide: SchoolChatService, useValue: { setSchoolChatEnabled: vi.fn() } },
+        {
+          provide: ClassAttendanceService,
+          useValue: {
+            verifyCalendar: vi.fn(async (rawCalendarId: string) => ({
+              status: ClassCalendarVerificationStatus.PublicOk,
+              normalizedCalendarId: rawCalendarId,
+              calendarTitle: 'School Classes',
+              timeZone: 'UTC',
+              upcomingEventCount: 3,
+              message: 'Public calendar verified: School Classes (UTC).',
+            })),
+          },
+        },
         { provide: FIREBASE_APP, useValue: {} },
         {
           provide: SchoolChatService,

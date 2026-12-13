@@ -687,6 +687,56 @@ export const DEFAULT_CLASS_PACK_SIZE = 10;
 export const DEFAULT_LOW_BALANCE_WARNING_THRESHOLD = 2;
 export const DEFAULT_MONTHLY_EXPIRY_WARNING_DAYS = 7;
 
+export enum ClassCalendarVerificationStatus {
+  PublicOk = 'public_ok',
+  FreeBusyOnly = 'free_busy_only',
+  PrivateOrNotFound = 'private_or_not_found',
+  InvalidFormat = 'invalid_format',
+  Error = 'error',
+}
+
+export interface VerifyClassCalendarRequest {
+  rawCalendarId: string;
+}
+
+export interface VerifyClassCalendarResponse {
+  status: ClassCalendarVerificationStatus;
+  normalizedCalendarId: string;
+  calendarTitle: string;
+  timeZone: string;
+  upcomingEventCount: number;
+  message: string;
+}
+
+export enum ClassCalendarSyncStatus {
+  Ok = 'ok',
+  PrivateOrNotFound = 'private_or_not_found',
+  FreeBusyOnly = 'free_busy_only',
+  Error = 'error',
+}
+
+export interface ClassCalendarWatchOwnerRef {
+  ownerType: ClassCalendarOwnerType;
+  ownerId: string;
+}
+
+export interface ClassCalendarWatch {
+  docId: string;
+  calendarId: string;
+  channelId: string;
+  resourceId: string;
+  expirationMs: number;
+  ownerRefs: ClassCalendarWatchOwnerRef[];
+  lastPushAt: string;
+  lastPushSyncedAtMs: number;
+  lastError: string;
+  lastUpdated: string;
+}
+
+export type ClassCalendarWatchFsDoc = Omit<ClassCalendarWatch, 'docId' | 'lastUpdated'> & {
+  lastUpdated: FsTimestamp;
+};
+
 // Calendar-level attendance & class balance defaults stored in /class_calendar_settings/{docId}.
 export interface ClassCalendarSettings {
   docId: string;
@@ -699,6 +749,9 @@ export interface ClassCalendarSettings {
   lowBalanceWarningThreshold: number;
   monthlyExpiryWarningDays: number;
   allowCheckInWhenBalanceEmpty: boolean;
+  calendarSyncStatus?: ClassCalendarSyncStatus;
+  calendarSyncError?: string;
+  calendarLastSyncedAt?: string;
   lastUpdated: string;
 }
 

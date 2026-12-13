@@ -118,6 +118,10 @@
         "function": "checkInManifest"
       },
       {
+        "source": "/api/google-calendar-webhook",
+        "function": "googleCalendarWebhook"
+      },
+      {
         "source": "!/*.@(js|css|map|mjs)",
         "destination": "/index.html"
       }

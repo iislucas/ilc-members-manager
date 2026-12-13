@@ -8,7 +8,7 @@
  *   - Loading attendance rosters for school owners, instructors, and admins
  */
 
-import { computed, effect, inject, Injectable, OnDestroy, signal } from '@angular/core';
+import { computed, effect, inject, Injectable, Injector, OnDestroy, signal } from '@angular/core';
 import {
   collection,
   doc,
@@ -76,6 +76,8 @@ import {
   SyncClassCalendarIndexResponse,
   UpdateClassCalendarSettingsRequest,
   UpdateClassCalendarSettingsResponse,
+  VerifyClassCalendarRequest,
+  VerifyClassCalendarResponse,
 } from '../../../functions/src/data-model/class-attendance';
 
 export enum GeolocationStatus {
@@ -117,7 +119,21 @@ const LOCAL_PREFS_STORAGE_KEY = 'ilc_class_checkin_prefs_v1';
 export class ClassAttendanceService implements OnDestroy {
   private firebaseState = inject(FirebaseStateService);
   private classCalendarService = inject(ClassCalendarService);
-  private syncService = inject(IncrementalSyncService, { optional: true });
+  private injector = inject(Injector);
+  private syncServiceResolved = false;
+  private syncServiceRef: IncrementalSyncService | null = null;
+
+  private get syncService(): IncrementalSyncService | null {
+    if (!this.syncServiceResolved) {
+      this.syncServiceResolved = true;
+      try {
+        this.syncServiceRef = this.injector.get(IncrementalSyncService, null);
+      } catch {
+        this.syncServiceRef = null;
+      }
+    }
+    return this.syncServiceRef;
+  }
 
   readonly preferences = signal<CheckInPreferences>(this.readLocalPreferences());
   readonly preferencesLoaded = signal(false);
@@ -747,6 +763,16 @@ export class ClassAttendanceService implements OnDestroy {
       'syncClassCalendarIndex',
     );
     const result = await fn(request);
+    return result.data;
+  }
+
+  // Calls `verifyClassCalendar` Cloud Function to check whether an entered calendar ID is public.
+  async verifyCalendar(rawCalendarId: string): Promise<VerifyClassCalendarResponse> {
+    const fn = httpsCallable<VerifyClassCalendarRequest, VerifyClassCalendarResponse>(
+      this.functions,
+      'verifyClassCalendar',
+    );
+    const result = await fn({ rawCalendarId });
     return result.data;
   }
 
