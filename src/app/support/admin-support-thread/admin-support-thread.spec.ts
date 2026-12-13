@@ -74,9 +74,97 @@ describe('AdminSupportThreadComponent', () => {
   let emitMessages: ((msgs: SupportMessage[]) => void) | undefined;
   let emitNotes: ((notes: SupportInternalNote[]) => void) | undefined;
   let claimThreadSpy: ReturnType<typeof vi.fn>;
+  let analyzeThreadWithAiSpy: ReturnType<typeof vi.fn>;
+  let suggestMergeCandidatesSpy: ReturnType<typeof vi.fn>;
+  let mergeThreadsSpy: ReturnType<typeof vi.fn>;
+  let suggestSplitSpy: ReturnType<typeof vi.fn>;
+  let splitThreadSpy: ReturnType<typeof vi.fn>;
+  let updateParticipantsSpy: ReturnType<typeof vi.fn>;
+  let getAiSkillSpy: ReturnType<typeof vi.fn>;
+  let saveAiSkillSpy: ReturnType<typeof vi.fn>;
+  let navigateToSpy: ReturnType<typeof vi.fn>;
 
   beforeEach(async () => {
     claimThreadSpy = vi.fn().mockResolvedValue({ success: true });
+    analyzeThreadWithAiSpy = vi.fn().mockResolvedValue({
+      success: true,
+      threadId: 'thr_1',
+      model: 'gemini-4-hydrogen',
+      summary: 'Requester needs help accessing purchased Vimeo videos.',
+      analysisPoints: ['Member US402 has an active Annual membership.'],
+      suggestedActions: ['Verify video grants in Manage VOD.'],
+      draftReply: 'Hi Lucas,\n\nThanks for reaching out! I have checked your account.',
+      memberContextUsed: true,
+    });
+    suggestMergeCandidatesSpy = vi.fn().mockResolvedValue({
+      success: true,
+      sourceThreadId: 'thr_1',
+      candidates: [
+        {
+          threadId: 'thr_target',
+          subject: 'Earlier Vimeo video access request',
+          requesterName: 'Lucas Dixon',
+          requesterEmail: 'lucas.dixon@iliqchuan.com',
+          status: SupportThreadStatus.Assigned,
+          channel: SupportChannel.Email,
+          lastMessageAt: '2026-12-07T10:00:00.000Z',
+          lastMessagePreview: 'Previous message about Vimeo',
+          messageCount: 2,
+          matchReasons: ['Same requester email'],
+          matchScore: 60,
+        },
+      ],
+      usedAi: false,
+      activeCount: 1,
+      completedCount: 0,
+    });
+    mergeThreadsSpy = vi.fn().mockResolvedValue({
+      success: true,
+      sourceThreadId: 'thr_1',
+      targetThreadId: 'thr_target',
+      movedMessageCount: 1,
+      movedNoteCount: 0,
+      targetStatus: SupportThreadStatus.Assigned,
+    });
+    suggestSplitSpy = vi.fn().mockResolvedValue({
+      success: true,
+      threadId: 'thr_1',
+      model: 'gemini-4-hydrogen',
+      suggestedSubject: 'Separate Membership Question',
+      suggestedCategory: SupportCategory.Membership,
+      suggestedMode: 'extract_followup',
+      suggestedMessageIds: [],
+      suggestedOpeningText: 'Follow-up regarding annual membership renewal.',
+      rationale: 'Contains a separate membership inquiry.',
+    });
+    splitThreadSpy = vi.fn().mockResolvedValue({
+      success: true,
+      sourceThreadId: 'thr_1',
+      newThreadId: 'thr_split_2',
+      movedMessageCount: 1,
+      mode: 'extract_followup',
+    });
+    updateParticipantsSpy = vi.fn().mockResolvedValue({
+      success: true,
+      threadId: 'thr_1',
+      requesterEmail: 'lucas.dixon@iliqchuan.com',
+      participantEmails: ['lucas.dixon@iliqchuan.com', 'helper@iliqchuan.com', 'partner@example.com'],
+    });
+    getAiSkillSpy = vi.fn().mockResolvedValue({
+      success: true,
+      baseSkillMarkdown: '# Built-in ILC Support Skill',
+      additionalInstructions: 'Mention Paris workshop dates.',
+      updatedAt: '2026-12-10T10:00:00.000Z',
+      updatedByName: 'Admin One',
+    });
+    saveAiSkillSpy = vi.fn().mockResolvedValue({
+      success: true,
+      additionalInstructions: 'Updated guidance.',
+      updatedAt: '2026-12-12T10:00:00.000Z',
+      updatedByEmail: 'admin@iliqchuan.com',
+      updatedByName: 'Admin One',
+    });
+    navigateToSpy = vi.fn();
 
     const supportServiceMock = {
       watchAdminsDirectory: vi.fn((cb: (list: unknown[]) => void) => {
@@ -105,6 +193,14 @@ describe('AdminSupportThreadComponent', () => {
       updateSubject: vi.fn().mockResolvedValue(undefined),
       replyToThread: vi.fn().mockResolvedValue(undefined),
       addInternalNote: vi.fn().mockResolvedValue(undefined),
+      analyzeThreadWithAi: analyzeThreadWithAiSpy,
+      suggestMergeCandidates: suggestMergeCandidatesSpy,
+      mergeThreads: mergeThreadsSpy,
+      suggestSplit: suggestSplitSpy,
+      splitThread: splitThreadSpy,
+      updateParticipants: updateParticipantsSpy,
+      getAiSkill: getAiSkillSpy,
+      saveAiSkill: saveAiSkillSpy,
     };
 
     const firebaseStateMock = {
@@ -129,7 +225,10 @@ describe('AdminSupportThreadComponent', () => {
     };
 
     const routingServiceMock = {
-      hrefForView: vi.fn(() => '#'),
+      hrefForView: vi.fn((_view: unknown, params?: { threadId?: string }) =>
+        params?.threadId ? `/admin/support/${params.threadId}` : '#',
+      ),
+      navigateTo: navigateToSpy,
     };
 
     await TestBed.configureTestingModule({
@@ -240,5 +339,154 @@ describe('AdminSupportThreadComponent', () => {
     fixture.detectChanges();
     expect(component.composerOpen()).toBe(false);
     expect(el.querySelector('app-chat-composer')).toBeNull();
+  });
+
+  it('analyzes thread with Gemini 4 Hydrogen AI and pre-fills the reply composer draft', async () => {
+    const el = fixture.nativeElement as HTMLElement;
+    const aiBtn = Array.from(el.querySelectorAll('.thread-bottom-actions button')).find((b) =>
+      b.textContent?.includes('AI Draft'),
+    ) as HTMLButtonElement;
+    expect(aiBtn).toBeTruthy();
+
+    aiBtn.click();
+    await Promise.resolve();
+    await Promise.resolve();
+    fixture.detectChanges();
+
+    expect(analyzeThreadWithAiSpy).toHaveBeenCalledWith({ threadId: 'thr_1' });
+    const panel = el.querySelector('.ai-analysis-panel') as HTMLElement;
+    expect(panel).toBeTruthy();
+    expect(panel.textContent).toContain('gemini-4-hydrogen');
+    expect(panel.textContent).toContain('Requester needs help accessing purchased Vimeo videos.');
+    expect(panel.textContent).toContain('Verify video grants in Manage VOD.');
+    // Composer automatically opened and pre-filled with the AI draft
+    expect(component.composerOpen()).toBe(true);
+    expect(component.draftText()).toContain('Hi Lucas');
+  });
+
+  it('opens the Merge modal, queries active candidates, supports including recent 20 completed + AI suggestions, and merges into target', async () => {
+    const el = fixture.nativeElement as HTMLElement;
+    const mergeBtn = Array.from(el.querySelectorAll('.thread-bottom-actions button')).find((b) =>
+      b.textContent?.includes('Merge'),
+    ) as HTMLButtonElement;
+    expect(mergeBtn).toBeTruthy();
+
+    mergeBtn.click();
+    fixture.detectChanges();
+    await Promise.resolve();
+    await Promise.resolve();
+    fixture.detectChanges();
+
+    expect(suggestMergeCandidatesSpy).toHaveBeenCalledWith({
+      sourceThreadId: 'thr_1',
+      includeCompleted: false,
+      completedLimit: 20,
+      useAi: false,
+    });
+
+    const candidateBtn = el.querySelector('.merge-candidate-item') as HTMLButtonElement;
+    expect(candidateBtn).toBeTruthy();
+    expect(candidateBtn.textContent).toContain('Earlier Vimeo video access request');
+    candidateBtn.click();
+    fixture.detectChanges();
+
+    const confirmBtn = Array.from(el.querySelectorAll('.support-modal-footer button')).find((b) =>
+      b.textContent?.includes('Merge Into Selected'),
+    ) as HTMLButtonElement;
+    expect(confirmBtn.disabled).toBe(false);
+    confirmBtn.click();
+    await Promise.resolve();
+    await Promise.resolve();
+    fixture.detectChanges();
+
+    expect(mergeThreadsSpy).toHaveBeenCalledWith({
+      sourceThreadId: 'thr_1',
+      targetThreadId: 'thr_target',
+      reopenTargetIfCompleted: true,
+    });
+    expect(navigateToSpy).toHaveBeenCalledWith('admin/support/thr_target');
+  });
+
+  it('opens the Split modal, supports AI split suggestion, and creates a split follow-up thread', async () => {
+    const el = fixture.nativeElement as HTMLElement;
+    const splitBtn = Array.from(el.querySelectorAll('.thread-bottom-actions button')).find((b) =>
+      b.textContent?.includes('Split'),
+    ) as HTMLButtonElement;
+    expect(splitBtn).toBeTruthy();
+
+    splitBtn.click();
+    fixture.detectChanges();
+
+    const aiSplitBtn = Array.from(el.querySelectorAll('.split-toolbar button')).find((b) =>
+      b.textContent?.includes('Suggest with AI'),
+    ) as HTMLButtonElement;
+    expect(aiSplitBtn).toBeTruthy();
+    aiSplitBtn.click();
+    await Promise.resolve();
+    await Promise.resolve();
+    fixture.detectChanges();
+
+    expect(suggestSplitSpy).toHaveBeenCalledWith({ threadId: 'thr_1' });
+    expect(el.textContent).toContain('Contains a separate membership inquiry.');
+
+    const submitBtn = Array.from(el.querySelectorAll('.support-modal-footer button')).find((b) =>
+      b.textContent?.includes('Create Split Conversation'),
+    ) as HTMLButtonElement;
+    expect(submitBtn.disabled).toBe(false);
+    submitBtn.click();
+    await Promise.resolve();
+    await Promise.resolve();
+    fixture.detectChanges();
+
+    expect(splitThreadSpy).toHaveBeenCalledWith({
+      sourceThreadId: 'thr_1',
+      mode: 'extract_followup',
+      newSubject: 'Separate Membership Question',
+      category: SupportCategory.Membership,
+      openingText: 'Follow-up regarding annual membership renewal.',
+      assignToSelf: true,
+    });
+    expect(el.textContent).toContain('Open Split Conversation');
+  });
+
+  it('displays additional participant emails, adds/removes them, and reflects CC recipients in the reply toggle', async () => {
+    const el = fixture.nativeElement as HTMLElement;
+
+    // Initial thread has emailCc: ['helper@iliqchuan.com'] -> rendered as removable chip
+    expect(el.querySelectorAll('.participant-email-chip')).toHaveLength(1);
+    expect(el.querySelector('.participant-email-chip')?.textContent).toContain('helper@iliqchuan.com');
+
+    // Open composer -> email toggle shows CC recipient
+    component.openComposer('reply');
+    fixture.detectChanges();
+    expect(el.querySelector('.email-toggle')?.textContent).toContain(
+      'Also email lucas.dixon@iliqchuan.com (CC: helper@iliqchuan.com)',
+    );
+
+    // Click "+ Add email" and submit partner@example.com
+    const addBtn = el.querySelector('.add-participant-btn') as HTMLButtonElement;
+    addBtn.click();
+    fixture.detectChanges();
+    component.newParticipantEmail.set('partner@example.com');
+    await component.addParticipantEmail();
+    fixture.detectChanges();
+
+    expect(updateParticipantsSpy).toHaveBeenCalledWith({
+      threadId: 'thr_1',
+      participantEmails: [
+        'lucas.dixon@iliqchuan.com',
+        'helper@iliqchuan.com',
+        'partner@example.com',
+      ],
+    });
+
+    // Click remove on helper@iliqchuan.com
+    const removeBtn = el.querySelector('.participant-remove-btn') as HTMLButtonElement;
+    removeBtn.click();
+    await Promise.resolve();
+    expect(updateParticipantsSpy).toHaveBeenLastCalledWith({
+      threadId: 'thr_1',
+      participantEmails: ['lucas.dixon@iliqchuan.com'],
+    });
   });
 });

@@ -91,6 +91,15 @@
       <option [value]="SupportChannel.Email">Email (web-helper-team)</option>
       <option [value]="SupportChannel.InApp">In-App Chat</option>
     </select>
+    <button
+      type="button"
+      class="subtle-button inbox-ai-guidelines-btn"
+      title="View or edit AI reply drafting guidelines"
+      (click)="showAiSkillModal.set(true)"
+    >
+      <app-icon name="auto_awesome" width="16px" height="16px"></app-icon>
+      <span>AI Guidelines</span>
+    </button>
   </div>
 
   @if (activeTab() === 'deleted') {
@@ -182,6 +191,15 @@
               <div class="level-info">
                 <span class="requester-name">{{ thread.requesterName }}</span>
                 <span class="email-chip">{{ thread.requesterEmail }}</span>
+                @let extraEmails = additionalParticipantEmails(thread);
+                @if (extraEmails.length > 0) {
+                  <span
+                    class="identifier-chip"
+                    [title]="'Also on thread: ' + extraEmails.join(', ')"
+                  >
+                    +{{ extraEmails.length }} {{ extraEmails.length === 1 ? 'email' : 'emails' }}
+                  </span>
+                }
                 @if (thread.memberId) {
                   <span class="identifier-chip">{{ thread.memberId }}</span>
                 }
@@ -279,6 +297,18 @@
                     </button>
                   }
 
+                  @if (!isDeleted && !thread.mergedIntoThreadId) {
+                    <button
+                      type="button"
+                      class="menu-item"
+                      role="menuitem"
+                      (click)="openMergeFromMenu($event, thread)"
+                    >
+                      <app-icon name="merge" width="16px" height="16px"></app-icon>
+                      <span>Merge into…</span>
+                    </button>
+                  }
+
                   @if (!(isDeleted && thread.isSpam)) {
                     <button
                       type="button"
@@ -316,6 +346,9 @@
               >
                 {{ statusLabel(thread) }}
               </span>
+              @if (thread.mergedIntoThreadId) {
+                <span class="tag-chip">Merged</span>
+              }
               <span class="thread-meta">
                 {{ thread.messageCount }} {{ thread.messageCount === 1 ? 'message' : 'messages' }}
               </span>
@@ -344,4 +377,15 @@
       }
     </div>
   }
+
+  <app-support-merge-modal
+    [sourceThread]="mergeModalThread()"
+    (closed)="mergeModalThread.set(null)"
+    (merged)="onMergedFromInbox($event)"
+  ></app-support-merge-modal>
+
+  <app-support-ai-skill-modal
+    [open]="showAiSkillModal()"
+    (closed)="showAiSkillModal.set(false)"
+  ></app-support-ai-skill-modal>
 </div>

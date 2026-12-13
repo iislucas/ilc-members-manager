@@ -10,9 +10,12 @@ import {
   linkSupportThreadMemberCore,
   markSupportMessagesViewedCore,
   markSupportThreadReadCore,
+  mergeSupportThreadsCore,
   purgeExpiredDeletedSupportThreadsCore,
   replyToSupportThreadCore,
+  splitSupportThreadCore,
   SupportCallerContext,
+  updateSupportThreadParticipantsCore,
   updateSupportThreadStatusCore,
   updateSupportThreadSubjectCore,
 } from './support-actions';
@@ -40,7 +43,13 @@ type DocData = Record<string, unknown>;
 function applyFieldUpdates(target: DocData, patch: DocData): DocData {
   const next: DocData = { ...target };
   for (const [key, val] of Object.entries(patch)) {
-    const sentinel = val as { constructor?: { name?: string }; _operand?: number; operand?: number } | null;
+    const sentinel = val as {
+      constructor?: { name?: string };
+      _operand?: number;
+      operand?: number;
+      elements?: unknown[];
+      _elements?: unknown[];
+    } | null;
     const ctor = sentinel?.constructor?.name || '';
     if (val === admin.firestore.FieldValue.delete() || ctor === 'DeleteTransform') {
       delete next[key];
@@ -48,6 +57,13 @@ function applyFieldUpdates(target: DocData, patch: DocData): DocData {
       const inc = sentinel?.operand ?? sentinel?._operand ?? 1;
       const cur = typeof next[key] === 'number' ? (next[key] as number) : 0;
       next[key] = cur + inc;
+    } else if (ctor === 'ArrayUnionTransform') {
+      const added = sentinel?.elements ?? sentinel?._elements ?? [];
+      const cur = Array.isArray(next[key]) ? [...(next[key] as unknown[])] : [];
+      for (const el of added) {
+        if (!cur.includes(el)) cur.push(el);
+      }
+      next[key] = cur;
     } else if (ctor === 'ServerTimestampTransform') {
       next[key] = 'SERVER_TIMESTAMP';
     } else {
@@ -1154,5 +1170,285 @@ describe('support-actions', () => {
     expect(mem.getDoc(`support_threads/${created.threadId}`)).toBeUndefined();
     expect(mem.listCollection(`support_threads/${created.threadId}/messages`)).toEqual([]);
     expect(mem.listCollection(`support_threads/${created.threadId}/internal_notes`)).toEqual([]);
+  });
+
+  it('merges a source thread into a completed target thread, moves messages/notes/attachments, combines email threading, and reopens target', async () => {
+    const targetCreated = await createSupportThreadCore(db, memberNik, {
+      subject: 'Butterfly Form Vimeo migration',
+      bodyText: 'Original request about Butterfly Form.',
+      category: SupportCategory.Videos,
+    });
+    // Simulate email threading metadata on target and mark target Completed
+    await db
+      .collection('support_threads')
+      .doc(targetCreated.threadId)
+      .update({
+        emailThreadId: 'gmail_thr_target',
+        emailThreadIds: ['gmail_thr_target'],
+        emailReferences: ['<target-1@example.com>'],
+        emailCc: ['cc1@example.com'],
+      });
+    await claimSupportThreadCore(db, adminLucas, { threadId: targetCreated.threadId });
+    await updateSupportThreadStatusCore(db, adminLucas, {
+      threadId: targetCreated.threadId,
+      action: 'complete',
+    });
+
+    const sourceCreated = await createSupportThreadCore(db, memberNik, {
+      subject: 'Follow-up receipt for Butterfly Form',
+      bodyText: 'Here is my receipt screenshot.',
+      category: SupportCategory.Videos,
+      attachments: [
+        {
+          id: 'att_receipt',
+          fileName: 'receipt.png',
+          contentType: 'image/png',
+          sizeBytes: 4200,
+          storagePath: 'support/pending/me@nik-orlov.com/receipt.png',
+        },
+      ],
+    });
+    await db
+      .collection('support_threads')
+      .doc(sourceCreated.threadId)
+      .update({
+        emailThreadId: 'gmail_thr_source',
+        emailThreadIds: ['gmail_thr_source'],
+        emailReferences: ['<source-1@example.com>'],
+        emailCc: ['cc2@example.com'],
+      });
+    await addSupportInternalNoteCore(db, adminLucas, {
+      threadId: sourceCreated.threadId,
+      bodyText: 'Internal note on source thread.',
+    });
+
+    const copiedFiles: Array<{ from: string; to: string }> = [];
+    const mergeRes = await mergeSupportThreadsCore(
+      db,
+      adminLucas,
+      {
+        sourceThreadId: sourceCreated.threadId,
+        targetThreadId: targetCreated.threadId,
+        reopenTargetIfCompleted: true,
+      },
+      async (from, to) => {
+        copiedFiles.push({ from, to });
+      },
+    );
+
+    expect(mergeRes.success).toBe(true);
+    expect(mergeRes.movedMessageCount).toBe(1);
+    expect(mergeRes.movedNoteCount).toBe(1);
+    // Target had assignee adminLucas, so reopening restores Assigned
+    expect(mergeRes.targetStatus).toBe(SupportThreadStatus.Assigned);
+
+    const targetDoc = mem.getDoc(`support_threads/${targetCreated.threadId}`)!;
+    expect(targetDoc.status).toBe(SupportThreadStatus.Assigned);
+    expect(targetDoc.messageCount).toBe(2);
+    expect(targetDoc.hasAttachments).toBe(true);
+    expect(targetDoc.mergedFromThreadIds).toContain(sourceCreated.threadId);
+    expect(targetDoc.emailThreadIds).toEqual(['gmail_thr_target', 'gmail_thr_source']);
+    expect(targetDoc.emailReferences).toEqual(['<target-1@example.com>', '<source-1@example.com>']);
+    expect(targetDoc.emailCc).toEqual(['cc1@example.com', 'cc2@example.com']);
+
+    const targetMsgs = mem.listCollection(`support_threads/${targetCreated.threadId}/messages`);
+    expect(targetMsgs).toHaveLength(2);
+    const movedMsg = targetMsgs.find((m) => m.data.mergedFromThreadId === sourceCreated.threadId);
+    expect(movedMsg).toBeDefined();
+    expect(copiedFiles).toEqual([
+      {
+        from: 'support/pending/me@nik-orlov.com/receipt.png',
+        to: `support/${targetCreated.threadId}/attachments/receipt.png`,
+      },
+    ]);
+
+    const sourceDoc = mem.getDoc(`support_threads/${sourceCreated.threadId}`)!;
+    expect(sourceDoc.status).toBe(SupportThreadStatus.Deleted);
+    expect(sourceDoc.mergedIntoThreadId).toBe(targetCreated.threadId);
+    expect(sourceDoc.emailThreadId).toBeUndefined();
+    expect(sourceDoc.emailThreadIds).toBeUndefined();
+    expect(mem.listCollection(`support_threads/${sourceCreated.threadId}/messages`)).toEqual([]);
+  });
+
+  it('splits a support thread via both move_messages and extract_followup modes with cross-links and validation', async () => {
+    const created = await createSupportThreadCore(db, memberNik, {
+      subject: 'Video access + Instructor license renewal',
+      bodyText: '1) Please grant Butterfly Form video. 2) Also how do I renew my instructor license?',
+      category: SupportCategory.Videos,
+    });
+    const reply = await replyToSupportThreadCore(db, memberNik, {
+      threadId: created.threadId,
+      bodyText: 'Quick follow-up on the instructor license question: expires next month.',
+      asRole: 'member',
+    });
+
+    // Cannot move ALL messages out in move_messages mode
+    await expect(
+      splitSupportThreadCore(db, adminLucas, {
+        sourceThreadId: created.threadId,
+        mode: 'move_messages',
+        newSubject: 'All messages',
+        messageIds: [created.messageId, reply.messageId],
+      }),
+    ).rejects.toThrow(/At least one message must remain/);
+
+    // 1. Split via move_messages (moving just the second message)
+    const moveRes = await splitSupportThreadCore(db, adminLucas, {
+      sourceThreadId: created.threadId,
+      mode: 'move_messages',
+      newSubject: 'Instructor license renewal',
+      category: SupportCategory.Membership,
+      messageIds: [reply.messageId],
+      assignToSelf: true,
+    });
+    expect(moveRes.success).toBe(true);
+    expect(moveRes.mode).toBe('move_messages');
+    expect(moveRes.movedMessageCount).toBe(1);
+
+    const movedThreadDoc = mem.getDoc(`support_threads/${moveRes.newThreadId}`)!;
+    expect(movedThreadDoc.requesterSpecifiedSubject).toBe('Instructor license renewal');
+    expect(movedThreadDoc.splitFromThreadId).toBe(created.threadId);
+    expect(movedThreadDoc.status).toBe(SupportThreadStatus.Assigned);
+    expect(movedThreadDoc.assigneeEmail).toBe(adminLucas.email);
+    expect(movedThreadDoc.messageCount).toBe(1);
+    expect(mem.listCollection(`support_threads/${created.threadId}/messages`)).toHaveLength(1);
+    expect(mem.listCollection(`support_threads/${moveRes.newThreadId}/messages`)).toHaveLength(1);
+
+    // 2. Split the remaining single-message thread via extract_followup
+    const extractRes = await splitSupportThreadCore(db, adminLucas, {
+      sourceThreadId: created.threadId,
+      mode: 'extract_followup',
+      newSubject: 'Separate billing follow-up',
+      category: SupportCategory.Membership,
+      openingText: 'Extracted follow-up regarding billing receipt for membership.',
+      assignToSelf: false,
+    });
+    expect(extractRes.success).toBe(true);
+    expect(extractRes.mode).toBe('extract_followup');
+    expect(extractRes.movedMessageCount).toBe(1);
+
+    const extractedDoc = mem.getDoc(`support_threads/${extractRes.newThreadId}`)!;
+    expect(extractedDoc.status).toBe(SupportThreadStatus.Open);
+    expect(extractedDoc.splitFromThreadId).toBe(created.threadId);
+    expect(extractedDoc.messageCount).toBe(1);
+
+    const parentDoc = mem.getDoc(`support_threads/${created.threadId}`)!;
+    expect(parentDoc.splitChildThreadIds).toEqual([moveRes.newThreadId, extractRes.newThreadId]);
+  });
+
+  it('supports multiple email participants: admin updates, participant replies, outbound CC in /mail, and merge/split preservation', async () => {
+    const created = await createSupportThreadCore(db, memberNik, {
+      subject: 'Paris workshop group question',
+      bodyText: 'Signing up with my training partner.',
+      category: SupportCategory.Events,
+    });
+
+    // 1. Admin adds a second email participant (rejecting support@ internal address)
+    await expect(
+      updateSupportThreadParticipantsCore(db, adminLucas, {
+        threadId: created.threadId,
+        participantEmails: ['support@iliqchuan.com'],
+      }),
+    ).rejects.toThrow(/internal support address/i);
+
+    const updated = await updateSupportThreadParticipantsCore(db, adminLucas, {
+      threadId: created.threadId,
+      participantEmails: ['partner@example.com', 'Friend@Example.com'],
+    });
+    expect(updated.participantEmails).toEqual([
+      'me@nik-orlov.com',
+      'partner@example.com',
+      'friend@example.com',
+    ]);
+
+    // 2. Second participant can reply, mark read, and edit their own message
+    const partnerCaller: SupportCallerContext = {
+      email: 'partner@example.com',
+      isAdmin: false,
+      memberDocIds: ['member_partner'],
+      memberDocId: 'member_partner',
+      displayName: 'Partner Practitioner',
+    };
+    const partnerReply = await replyToSupportThreadCore(db, partnerCaller, {
+      threadId: created.threadId,
+      bodyText: 'Hi! Confirming I am joining as well.',
+      asRole: 'member',
+    });
+    expect(partnerReply.success).toBe(true);
+    const partnerMsg = mem.getDoc(
+      `support_threads/${created.threadId}/messages/${partnerReply.messageId}`,
+    )!;
+    expect(partnerMsg.authorEmail).toBe('partner@example.com');
+    expect(partnerMsg.authorName).toBe('Partner Practitioner');
+
+    await expect(
+      markSupportThreadReadCore(db, partnerCaller, {
+        threadId: created.threadId,
+        asRole: 'member',
+      }),
+    ).resolves.toEqual({ success: true });
+
+    // Partner can edit their own message, but NOT Nik's original message
+    await expect(
+      editSupportMessageCore(db, partnerCaller, {
+        threadId: created.threadId,
+        messageId: partnerReply.messageId,
+        bodyText: 'Hi! Confirming I am joining for both days.',
+        asRole: 'member',
+      }),
+    ).resolves.toMatchObject({ success: true });
+    await expect(
+      editSupportMessageCore(db, partnerCaller, {
+        threadId: created.threadId,
+        messageId: created.messageId,
+        bodyText: 'Trying to edit primary requester message',
+        asRole: 'member',
+      }),
+    ).rejects.toThrow(/only edit your own/i);
+
+    // 3. Admin reply queues outbound email to requesterEmail with additional participants in CC
+    const adminReply = await replyToSupportThreadCore(db, adminLucas, {
+      threadId: created.threadId,
+      bodyText: 'Great, you are both on the list!',
+      asRole: 'admin',
+      sendEmail: true,
+    });
+    const mailDoc = mem.getDoc(`mail/${adminReply.mailQueueDocId}`)!;
+    expect(mailDoc.to).toBe('me@nik-orlov.com');
+    expect(mailDoc.cc).toEqual(['partner@example.com', 'friend@example.com']);
+
+    // 4. Split carries participantEmails onto the new thread
+    const splitRes = await splitSupportThreadCore(db, adminLucas, {
+      sourceThreadId: created.threadId,
+      mode: 'extract_followup',
+      newSubject: 'Hotel recommendations for Paris workshop',
+      openingText: 'Following up separately on nearby hotels.',
+    });
+    const splitThreadDoc = mem.getDoc(`support_threads/${splitRes.newThreadId}`)!;
+    expect(splitThreadDoc.participantEmails).toEqual([
+      'me@nik-orlov.com',
+      'partner@example.com',
+      'friend@example.com',
+    ]);
+    expect(splitThreadDoc.emailCc).toEqual(['partner@example.com', 'friend@example.com']);
+
+    // 5. Merging a thread from another email preserves that requester email in target.participantEmails
+    const otherGuestThread = await createSupportThreadCore(db, null, {
+      subject: 'Same Paris workshop question from another email',
+      bodyText: 'Writing from my work email.',
+      guestName: 'Nik Work',
+      guestEmail: 'nik.work@example.com',
+    });
+    await mergeSupportThreadsCore(db, adminLucas, {
+      sourceThreadId: otherGuestThread.threadId,
+      targetThreadId: created.threadId,
+    });
+    const mergedTarget = mem.getDoc(`support_threads/${created.threadId}`)!;
+    expect(mergedTarget.participantEmails).toEqual([
+      'me@nik-orlov.com',
+      'partner@example.com',
+      'friend@example.com',
+      'nik.work@example.com',
+    ]);
   });
 });

@@ -26,6 +26,13 @@
   margin-bottom: 0;
 }
 
+.inbox-ai-guidelines-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  white-space: nowrap;
+}
+
 .inbox-thread-list {
   display: flex;
   flex-direction: column;

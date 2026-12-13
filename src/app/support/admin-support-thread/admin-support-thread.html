@@ -116,7 +116,50 @@
             {{ daysLeft === 0 ? 'Deletes soon' : 'Permanently deletes in ' + daysLeft + (daysLeft === 1 ? ' day' : ' days') }}
           </span>
         }
+        @if (t.splitFromThreadId) {
+          <a class="tag-chip lineage-link-chip" [href]="threadHref(t.splitFromThreadId)">
+            <app-icon name="call_split" width="13px" height="13px"></app-icon>
+            <span>Split from parent thread</span>
+          </a>
+        }
+        @for (childId of t.splitChildThreadIds || []; track childId; let idx = $index) {
+          <a class="tag-chip lineage-link-chip" [href]="threadHref(childId)">
+            <app-icon name="call_split" width="13px" height="13px"></app-icon>
+            <span>Split follow-up{{ (t.splitChildThreadIds?.length || 0) > 1 ? ' #' + (idx + 1) : '' }}</span>
+          </a>
+        }
       </div>
+
+      @if (t.mergedIntoThreadId) {
+        <div class="lineage-banner" role="status">
+          <app-icon name="merge" width="18px" height="18px"></app-icon>
+          <span>This conversation was merged into another support request.</span>
+          <a class="button primary-button" [href]="threadHref(t.mergedIntoThreadId)">
+            Open Merged Conversation
+          </a>
+        </div>
+      }
+
+      @if (recentSplitNotice(); as notice) {
+        <div class="lineage-banner" role="status">
+          <app-icon name="call_split" width="18px" height="18px"></app-icon>
+          <span>
+            Created split conversation ({{ notice.movedMessageCount }}
+            {{ notice.movedMessageCount === 1 ? 'message' : 'messages' }}).
+          </span>
+          <a class="button primary-button" [href]="threadHref(notice.newThreadId)">
+            Open Split Conversation
+          </a>
+          <button
+            type="button"
+            class="icon-only-button"
+            aria-label="Dismiss"
+            (click)="recentSplitNotice.set(null)"
+          >
+            <app-icon name="close" width="16px" height="16px"></app-icon>
+          </button>
+        </div>
+      }
 
       <div class="from-context-row">
         <span class="from-label">From:</span>
@@ -139,7 +182,69 @@
             [class.open]="showMemberContext()"
           ></app-icon>
         </button>
+
+        @for (email of additionalParticipantEmails(); track email) {
+          <span class="email-chip participant-email-chip" title="Included on thread (can view/reply in portal and CC'd on email replies)">
+            <span>{{ email }}</span>
+            <button
+              type="button"
+              class="participant-remove-btn"
+              [attr.aria-label]="'Remove ' + email + ' from conversation'"
+              title="Remove email from conversation"
+              [disabled]="isUpdatingParticipants()"
+              (click)="removeParticipantEmail(email)"
+            >
+              <app-icon name="close" width="12px" height="12px"></app-icon>
+            </button>
+          </span>
+        }
+
+        <button
+          type="button"
+          class="subtle-button add-participant-btn"
+          [disabled]="isUpdatingParticipants()"
+          title="Add another email address to participate in and receive replies on this thread"
+          (click)="toggleAddParticipant()"
+        >
+          <app-icon name="add" width="14px" height="14px"></app-icon>
+          <span>Add email</span>
+        </button>
       </div>
+
+      @if (showAddParticipant()) {
+        <div class="add-participant-row">
+          <input
+            type="email"
+            class="add-participant-input"
+            placeholder="Add participant email (e.g., partner@example.com)"
+            aria-label="Participant email address"
+            [disabled]="isUpdatingParticipants()"
+            [ngModel]="newParticipantEmail()"
+            (ngModelChange)="newParticipantEmail.set($event)"
+            (keydown.enter)="addParticipantEmail()"
+            (keydown.escape)="toggleAddParticipant()"
+          />
+          <button
+            type="button"
+            class="primary-button"
+            [disabled]="isUpdatingParticipants() || !newParticipantEmail().trim()"
+            (click)="addParticipantEmail()"
+          >
+            {{ isUpdatingParticipants() ? 'Adding...' : 'Add' }}
+          </button>
+          <button
+            type="button"
+            [disabled]="isUpdatingParticipants()"
+            (click)="toggleAddParticipant()"
+          >
+            Cancel
+          </button>
+        </div>
+      }
+      <app-activity-bar
+        [active]="isUpdatingParticipants()"
+        label="Updating thread email participants..."
+      ></app-activity-bar>
 
       @if (showMemberContext()) {
         <div
@@ -307,8 +412,104 @@
 
       <!-- Bottom response actions & collapsible dual-mode composer -->
       <div class="thread-bottom-section">
+        <app-activity-bar
+          [active]="isAiAnalyzing()"
+          label="Analyzing support conversation with Gemini 4 Hydrogen..."
+        ></app-activity-bar>
+
+        @if (aiAnalysis(); as ai) {
+          <div class="ai-analysis-panel" role="region" aria-label="AI Analysis and Draft">
+            <div class="ai-analysis-header">
+              <div class="ai-analysis-title">
+                <app-icon name="auto_awesome" width="18px" height="18px"></app-icon>
+                <strong>AI Analysis</strong>
+                <span class="identifier-chip">{{ ai.model }}</span>
+                @if (ai.memberContextUsed) {
+                  <span class="tag-chip">Account context checked</span>
+                }
+              </div>
+              <div class="ai-analysis-header-actions">
+                <button
+                  type="button"
+                  class="subtle-button ai-guidelines-btn"
+                  title="Edit AI reply drafting guidelines and view built-in support skill"
+                  (click)="openAiSkillModal()"
+                >
+                  <app-icon name="edit" width="14px" height="14px"></app-icon>
+                  <span>AI Guidelines</span>
+                </button>
+                <button
+                  type="button"
+                  class="icon-only-button"
+                  aria-label="Dismiss AI analysis"
+                  title="Dismiss AI analysis"
+                  (click)="dismissAiAnalysis()"
+                >
+                  <app-icon name="close" width="16px" height="16px"></app-icon>
+                </button>
+              </div>
+            </div>
+
+            <p class="ai-summary">{{ ai.summary }}</p>
+
+            @if (ai.analysisPoints.length > 0) {
+              <div class="ai-section">
+                <span class="ai-section-label">Key findings</span>
+                <ul class="ai-bullet-list">
+                  @for (point of ai.analysisPoints; track $index) {
+                    <li>{{ point }}</li>
+                  }
+                </ul>
+              </div>
+            }
+
+            @if (ai.suggestedActions.length > 0) {
+              <div class="ai-section">
+                <span class="ai-section-label">Suggested admin checks / actions</span>
+                <ul class="ai-bullet-list">
+                  @for (act of ai.suggestedActions; track $index) {
+                    <li>{{ act }}</li>
+                  }
+                </ul>
+              </div>
+            }
+
+            <div class="ai-refine-row">
+              <input
+                type="text"
+                class="ai-refine-input"
+                placeholder="Optional: steer the draft (e.g., 'Confirm we granted Butterfly Form video')"
+                [disabled]="isAiAnalyzing()"
+                [ngModel]="aiCustomInstructions()"
+                (ngModelChange)="aiCustomInstructions.set($event)"
+                (keydown.enter)="analyzeWithAi(true)"
+              />
+              <button
+                type="button"
+                [disabled]="isAiAnalyzing()"
+                (click)="analyzeWithAi(true)"
+              >
+                <app-icon name="refresh" width="15px" height="15px"></app-icon>
+                <span>{{ isAiAnalyzing() ? 'Drafting...' : 'Regenerate' }}</span>
+              </button>
+              @if (ai.draftReply) {
+                <button
+                  type="button"
+                  class="subtle-button"
+                  [disabled]="isAiAnalyzing()"
+                  (click)="applyAiDraftToComposer()"
+                >
+                  <app-icon name="reply" width="15px" height="15px"></app-icon>
+                  <span>{{ draftText().trim() ? 'Replace Reply Draft' : 'Use Draft in Reply' }}</span>
+                </button>
+              }
+            </div>
+          </div>
+        }
+
         @if (composerOpen()) {
           <app-chat-composer
+            [initialValue]="draftInitialValue()"
             [resetKey]="draftResetKey()"
             [enabledFeatures]="editorFeatures"
             [placeholder]="composerMode() === 'note' ? 'Write a private admin note...' : 'Reply to ' + t.requesterName + '...'"
@@ -353,7 +554,18 @@
                 </button>
               </div>
               <div class="composer-top-right">
-                @if (composerMode() === 'note') {
+                @if (composerMode() === 'reply') {
+                  <button
+                    type="button"
+                    class="subtle-button ai-inline-draft-btn"
+                    [disabled]="isAiAnalyzing()"
+                    title="Analyze conversation with Gemini 4 Hydrogen and draft a reply"
+                    (click)="analyzeWithAi(false)"
+                  >
+                    <app-icon name="auto_awesome" width="15px" height="15px"></app-icon>
+                    <span>{{ isAiAnalyzing() ? 'Analyzing...' : 'AI Draft' }}</span>
+                  </button>
+                } @else {
                   <p class="composer-note-hint">
                     <app-icon name="lock" width="14px" height="14px"></app-icon>
                     <span>Admins only — never emailed to the member.</span>
@@ -372,13 +584,17 @@
             </div>
 
             @if (composerMode() === 'reply') {
-              <label composer-extra-options class="email-toggle">
+              <label
+                composer-extra-options
+                class="email-toggle"
+                [title]="replyEmailRecipientsTitle()"
+              >
                 <input
                   type="checkbox"
                   [ngModel]="sendEmailCopy()"
                   (ngModelChange)="sendEmailCopy.set($event)"
                 />
-                <span>Also email {{ t.requesterEmail }}</span>
+                <span>{{ replyEmailRecipientsLabel() }}</span>
               </label>
             }
           </app-chat-composer>
@@ -409,6 +625,15 @@
               </button>
               <button
                 type="button"
+                [disabled]="isAiAnalyzing()"
+                title="Analyze with Gemini 4 Hydrogen and draft a reply"
+                (click)="analyzeWithAi(false)"
+              >
+                <app-icon name="auto_awesome" width="16px" height="16px"></app-icon>
+                <span>{{ isAiAnalyzing() ? 'Analyzing...' : 'AI Draft' }}</span>
+              </button>
+              <button
+                type="button"
                 (click)="openComposer('note')"
               >
                 <app-icon name="lock" width="16px" height="16px"></app-icon>
@@ -427,7 +652,7 @@
               </button>
             }
 
-            @if (!isDeleted) {
+            @if (!isDeleted && !t.mergedIntoThreadId) {
               <button
                 type="button"
                 [disabled]="isBusy() || otherAdmins().length === 0"
@@ -435,6 +660,24 @@
               >
                 <app-icon name="arrow_forward" width="16px" height="16px"></app-icon>
                 <span>Hand Off</span>
+              </button>
+              <button
+                type="button"
+                [disabled]="isBusy()"
+                title="Merge this conversation into an active or recent completed request"
+                (click)="openMergeModal()"
+              >
+                <app-icon name="merge" width="16px" height="16px"></app-icon>
+                <span>Merge</span>
+              </button>
+              <button
+                type="button"
+                [disabled]="isBusy()"
+                title="Split this conversation into two separate requests"
+                (click)="openSplitModal()"
+              >
+                <app-icon name="call_split" width="16px" height="16px"></app-icon>
+                <span>Split</span>
               </button>
             }
 
@@ -555,5 +798,23 @@
       (closed)="closeAttachmentPreview()"
       (deleteRequested)="onPreviewDeleteRequested($event)"
     ></app-support-attachment-preview>
+
+    <app-support-merge-modal
+      [sourceThread]="showMergeModal() ? t : null"
+      (closed)="showMergeModal.set(false)"
+      (merged)="onThreadMerged($event)"
+    ></app-support-merge-modal>
+
+    <app-support-split-modal
+      [sourceThread]="showSplitModal() ? t : null"
+      [messages]="messages()"
+      (closed)="showSplitModal.set(false)"
+      (splitCompleted)="onThreadSplit($event)"
+    ></app-support-split-modal>
+
+    <app-support-ai-skill-modal
+      [open]="showAiSkillModal()"
+      (closed)="showAiSkillModal.set(false)"
+    ></app-support-ai-skill-modal>
   }
 </div>

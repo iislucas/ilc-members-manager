@@ -1,0 +1,192 @@
+@if (sourceThread(); as src) {
+  <div class="support-modal-backdrop" (click)="onBackdropClick()">
+    <div
+      class="support-modal"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="merge-modal-title"
+      (click)="$event.stopPropagation()"
+    >
+      <div class="support-modal-header">
+        <div class="support-modal-title-wrap">
+          <h3 id="merge-modal-title">
+            <app-icon name="merge" width="20px" height="20px"></app-icon>
+            <span>Merge Support Request</span>
+          </h3>
+          <p class="support-modal-subtitle">
+            Merging <strong>{{ adminDisplaySubject(src) }}</strong> ({{ src.requesterName }} ·
+            {{ src.requesterEmail }}) into another conversation.
+          </p>
+        </div>
+        <button
+          type="button"
+          class="icon-only-button"
+          aria-label="Close"
+          [disabled]="isMerging()"
+          (click)="closed.emit()"
+        >
+          <app-icon name="close"></app-icon>
+        </button>
+      </div>
+
+      <div class="support-modal-controls">
+        <div class="merge-controls-top">
+          <div class="search-box merge-search-box">
+            <app-icon name="search" class="search-icon"></app-icon>
+            <input
+              type="text"
+              placeholder="Filter candidate conversations..."
+              [ngModel]="searchQuery()"
+              (ngModelChange)="searchQuery.set($event)"
+            />
+          </div>
+
+          <button
+            type="button"
+            class="ai-action-btn"
+            [disabled]="isLoading() || isAiLoading() || isMerging() || candidates().length === 0"
+            (click)="runAiSuggest()"
+          >
+            <app-icon name="auto_awesome" width="16px" height="16px"></app-icon>
+            <span>{{ isAiLoading() ? 'Analyzing...' : 'Suggest with AI' }}</span>
+          </button>
+        </div>
+
+        <div class="merge-controls-meta">
+          <label class="merge-checkbox-label">
+            <input
+              type="checkbox"
+              [ngModel]="includeCompleted()"
+              [disabled]="isLoading() || isAiLoading() || isMerging()"
+              (ngModelChange)="onIncludeCompletedChange($event)"
+            />
+            <span>Also check recent 20 completed/archived requests</span>
+          </label>
+          <span class="merge-scope-summary">
+            Showing {{ activeCount() }} active
+            @if (includeCompleted()) {
+              + {{ completedCount() }} recent completed
+            }
+            @if (usedAi()) {
+              · {{ aiMatchCount() }} AI match{{ aiMatchCount() === 1 ? '' : 'es' }}
+            }
+          </span>
+        </div>
+
+        <app-activity-bar
+          [active]="isAiLoading()"
+          label="Asking Gemini 4 Hydrogen to check candidate matches..."
+        ></app-activity-bar>
+      </div>
+
+      @if (errorMessage()) {
+        <div class="error-container" role="alert">
+          <span class="error-message">{{ errorMessage() }}</span>
+        </div>
+      }
+
+      <div class="support-modal-body">
+        @if (isLoading()) {
+          <app-spinner>Looking for candidate conversations...</app-spinner>
+        } @else if (filteredCandidates().length === 0) {
+          <div class="merge-empty-state">
+            <p>
+              No matching target conversations found
+              @if (!includeCompleted()) {
+                among active requests. Try enabling
+                <strong>Also check recent 20 completed/archived requests</strong> above.
+              } @else {
+                for your current filter.
+              }
+            </p>
+          </div>
+        } @else {
+          <div class="merge-candidate-list" role="radiogroup" aria-label="Target conversation">
+            @for (cand of filteredCandidates(); track cand.threadId) {
+              @let isSelected = selectedTargetId() === cand.threadId;
+              <button
+                type="button"
+                class="merge-candidate-item"
+                role="radio"
+                [attr.aria-checked]="isSelected"
+                [class.selected]="isSelected"
+                [class.ai-recommended]="cand.aiRecommended"
+                (click)="selectCandidate(cand.threadId)"
+              >
+                <div class="candidate-top-row">
+                  <div class="candidate-title-group">
+                    <span class="identifier-chip">{{ statusLabel(cand.status) }}</span>
+                    <span class="identifier-chip">
+                      {{ cand.channel === SupportChannel.Email ? 'Email' : 'In-App' }}
+                    </span>
+                    @if (cand.aiRecommended) {
+                      <span class="ai-match-chip">
+                        <app-icon name="auto_awesome" width="12px" height="12px"></app-icon>
+                        <span>AI Match ({{ cand.aiConfidence || 'medium' }})</span>
+                      </span>
+                    }
+                    <strong class="candidate-subject">{{ cand.subject }}</strong>
+                  </div>
+                  <span class="candidate-time">{{ cand.lastMessageAt | date: 'short' }}</span>
+                </div>
+
+                <div class="candidate-meta-row">
+                  <span>{{ cand.requesterName }}</span>
+                  <span class="email-chip">{{ cand.requesterEmail }}</span>
+                  <span class="candidate-count">
+                    {{ cand.messageCount }} msg{{ cand.messageCount === 1 ? '' : 's' }}
+                  </span>
+                  @for (reason of cand.matchReasons; track reason) {
+                    <span class="tag-chip">{{ reason }}</span>
+                  }
+                </div>
+
+                @if (cand.aiReason) {
+                  <p class="candidate-ai-reason">{{ cand.aiReason }}</p>
+                }
+
+                <p class="candidate-preview">{{ cand.lastMessagePreview }}</p>
+              </button>
+            }
+          </div>
+        }
+      </div>
+
+      <div class="support-modal-footer">
+        <div class="merge-footer-options">
+          @if (selectedTargetIsCompleted()) {
+            <label class="merge-checkbox-label">
+              <input
+                type="checkbox"
+                [ngModel]="reopenTargetIfCompleted()"
+                [disabled]="isMerging()"
+                (ngModelChange)="reopenTargetIfCompleted.set($event)"
+              />
+              <span>Reopen completed target conversation after merging</span>
+            </label>
+          } @else {
+            <span class="merge-hint">
+              All messages and notes will move into the selected target; future email replies will
+              route there automatically.
+            </span>
+          }
+        </div>
+
+        <div class="support-modal-actions">
+          <button type="button" [disabled]="isMerging()" (click)="closed.emit()">Cancel</button>
+          <button
+            type="button"
+            class="primary-button"
+            [disabled]="!selectedTargetId() || isMerging()"
+            (click)="confirmMerge()"
+          >
+            <app-icon name="merge" width="16px" height="16px"></app-icon>
+            <span>{{ isMerging() ? 'Merging...' : 'Merge Into Selected' }}</span>
+          </button>
+        </div>
+
+        <app-activity-bar [active]="isMerging()" label="Merging conversations..."></app-activity-bar>
+      </div>
+    </div>
+  </div>
+}

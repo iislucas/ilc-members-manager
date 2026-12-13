@@ -845,4 +845,18 @@ export const ICONS = {
     width: defaultSize,
     height: defaultSize,
   },
+  auto_awesome: {
+    viewbox: '0 -960 960 960',
+    fill: 'currentColor',
+    html: `<path d="m760-600-62-138-138-62 138-62 62-138 62 138 138 62-138 62-62 138Zm0 480-62-138-138-62 138-62 62-138 62 138 138 62-138 62-62 138ZM360-200l-100-220L40-520l220-100 100-220 100 220 220 100-220 100-100 220Zm0-194 46-100 100-46-100-46-46-100-46 100-100 46 100 46 46 100Z"/>`,
+    width: defaultSize,
+    height: defaultSize,
+  },
+  call_split: {
+    viewbox: '0 -960 960 960',
+    fill: 'currentColor',
+    html: `<path d="M440-160v-303L240-663v103h-80v-240h240v80H297l223 224v336h-80Zm142-370-57-57 138-133H560v-80h240v240h-80v-103L582-530Z"/>`,
+    width: defaultSize,
+    height: defaultSize,
+  },
 };
