@@ -31,6 +31,7 @@ import { ProductService } from '../../product.service';
 import { MarkdownViewer } from '../../markdown-editor/markdown-viewer';
 import { InlineAuthComponent } from '../../inline-auth/inline-auth.component';
 import { InlineLinkedTextComponent } from '../../inline-links/inline-linked-text.component';
+import { EventQrModalComponent } from '../event-qr-modal/event-qr-modal';
 
 @Component({
   selector: 'app-event-view',
@@ -41,6 +42,7 @@ import { InlineLinkedTextComponent } from '../../inline-links/inline-linked-text
     MarkdownViewer,
     InlineAuthComponent,
     InlineLinkedTextComponent,
+    EventQrModalComponent,
   ],
   templateUrl: './event-view.html',
   styleUrl: './event-view.scss',
@@ -61,6 +63,7 @@ export class EventViewComponent implements OnInit {
   showOnlineLogin = signal(false);
   showVideoLogin = signal(false);
   manageMenuOpen = signal(false);
+  qrModalOpen = signal(false);
 
   toggleManageMenu(): void {
     this.manageMenuOpen.update((v) => !v);
@@ -68,6 +71,15 @@ export class EventViewComponent implements OnInit {
 
   closeManageMenu(): void {
     this.manageMenuOpen.set(false);
+  }
+
+  openQrModal(): void {
+    this.manageMenuOpen.set(false);
+    this.qrModalOpen.set(true);
+  }
+
+  closeQrModal(): void {
+    this.qrModalOpen.set(false);
   }
 
   toggleDraftLogin(): void {
@@ -159,6 +171,12 @@ export class EventViewComponent implements OnInit {
 
   registrationsUrl = computed(() => {
     return this.routingService.hrefForView(Views.EventRegistrations, { eventId: this.eventId() });
+  });
+
+  publicEventUrl = computed(() => {
+    const eventId = this.eventId();
+    if (!eventId) return '';
+    return this.routingService.hrefForView(Views.EventView, { eventId });
   });
 
   registerUrl = computed(() => {

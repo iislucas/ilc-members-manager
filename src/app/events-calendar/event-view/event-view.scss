@@ -230,7 +230,14 @@
     bottom: calc(100% + 6px);
     right: 0;
     z-index: 100;
-    min-width: 14em;
+    min-width: 12.5em;
+    white-space: nowrap;
+
+    .menu-divider {
+      height: 1px;
+      background: v.$border-color-light;
+      margin: 0.25rem 0;
+    }
   }
 
   .action-button {

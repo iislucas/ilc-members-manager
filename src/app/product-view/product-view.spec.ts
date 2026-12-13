@@ -1038,5 +1038,57 @@ describe('ProductViewComponent', () => {
       expect(descCard.textContent).toContain('Intensive Training Retreat');
       expect(descCard.textContent).not.toContain('About This Class');
     });
+
+    it('opens Event QR Codes modal defaulted to Registration Page from the header ... menu', async () => {
+      const prod = buildWorkshopProduct();
+      mockProductService.getProduct.mockResolvedValue(prod);
+      mockProductService.getUserRegistrationForEvent.mockResolvedValue(null);
+      mockRoutingService.signals.eventRegister.pathVars.eventId.set('event-1');
+      mockRoutingService.hrefForView.mockImplementation((view: string, params?: any) => {
+        if (view === 'eventView') return `/events/${params?.eventId || ''}`;
+        if (view === 'eventRegister') return `/events/${params?.eventId || ''}/register`;
+        return '/mock-link';
+      });
+
+      await component.loadProduct();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      const el = fixture.nativeElement as HTMLElement;
+      const trigger = el.querySelector('.product-menu-trigger') as HTMLButtonElement;
+      expect(trigger).toBeTruthy();
+
+      trigger.click();
+      fixture.detectChanges();
+
+      const qrMenuBtn = Array.from(
+        el.querySelectorAll('.product-actions-menu button.menu-item'),
+      ).find((b) => b.textContent?.includes('QR Code')) as HTMLButtonElement;
+      expect(qrMenuBtn).toBeTruthy();
+
+      qrMenuBtn.click();
+      fixture.detectChanges();
+
+      const modal = el.querySelector('app-event-qr-modal') as HTMLElement;
+      expect(modal).toBeTruthy();
+      const activeTab = modal.querySelector('.pill-tab.active') as HTMLButtonElement;
+      expect(activeTab?.textContent?.trim()).toBe('Registration Page');
+      expect(modal.querySelector('.qr-url-text')?.textContent?.trim()).toBe(
+        `${window.location.origin}/events/event-1/register`,
+      );
+      expect(modal.querySelector('svg.qr-svg path')?.getAttribute('d')).toBeTruthy();
+
+      // Switch to Event Page tab inside modal
+      const eventTab = Array.from(
+        modal.querySelectorAll('.pill-tab'),
+      ).find((b) => b.textContent?.trim() === 'Event Page') as HTMLButtonElement;
+      eventTab.click();
+      fixture.detectChanges();
+
+      expect(modal.querySelector('.qr-url-text')?.textContent?.trim()).toBe(
+        `${window.location.origin}/events/event-1`,
+      );
+    });
   });
 });

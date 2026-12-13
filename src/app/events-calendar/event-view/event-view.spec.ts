@@ -69,6 +69,7 @@ describe('EventViewComponent', () => {
   const mockRoutingService = {
     matchedPatternId: signal(Views.EventView),
     hrefForView: vi.fn().mockImplementation((view, params) => {
+      if (view === Views.EventView) return `/events/${params?.eventId || ''}`;
       if (view === Views.EventRegister) return `/events/${params?.eventId || ''}/register`;
       if (view === Views.ManageEventRegistration) return `/manage-events/${params?.eventId || ''}/registration`;
       if (view === Views.EventRegistrations) return `/events/${params?.eventId || ''}/registrations`;
@@ -316,6 +317,51 @@ describe('EventViewComponent', () => {
     expect(menuText).toContain('Registrations (1)');
     expect(menuText).toContain('Edit Registration Setup');
     expect(menuText).toContain('Registration Page');
+
+    const qrBtn = Array.from(
+      fixture.nativeElement.querySelectorAll('.event-manage-menu button.menu-item'),
+    ).find((b: any) => b.textContent?.includes('QR Code')) as HTMLButtonElement;
+    expect(qrBtn).toBeTruthy();
+
+    qrBtn.click();
+    fixture.detectChanges();
+
+    const modal = fixture.nativeElement.querySelector('app-event-qr-modal') as HTMLElement;
+    expect(modal).toBeTruthy();
+    expect(modal.querySelector('.pill-tab.active')?.textContent?.trim()).toBe('Event Page');
+    expect(modal.querySelector('.qr-url-text')?.textContent?.trim()).toBe(
+      `${window.location.origin}/events/event-1`,
+    );
+  });
+
+  it('allows non-managers to open the Event QR Code modal from the ... menu', async () => {
+    mockFirebaseState.user.set({
+      email: 'member@example.com',
+      isAdmin: false,
+      isFullMember: true,
+      isInstructor: false,
+      member: { docId: 'regular-member-id' },
+    });
+    await component.loadEvent();
+    fixture.detectChanges();
+
+    const menuTrigger = fixture.nativeElement.querySelector(
+      '.event-manage-menu-trigger',
+    ) as HTMLButtonElement;
+    expect(menuTrigger).toBeTruthy();
+    menuTrigger.click();
+    fixture.detectChanges();
+
+    // Non-managers see QR Code but not admin/organizer management links
+    expect(fixture.nativeElement.querySelectorAll('.event-manage-menu a.menu-item').length).toBe(0);
+    const qrBtn = fixture.nativeElement.querySelector(
+      '.event-manage-menu button.menu-item',
+    ) as HTMLButtonElement;
+    expect(qrBtn?.textContent?.trim()).toBe('QR Code');
+
+    qrBtn.click();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('app-event-qr-modal')).toBeTruthy();
   });
 });
 

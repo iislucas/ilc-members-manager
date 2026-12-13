@@ -82,6 +82,7 @@ import {
 import { environment } from '../../environments/environment';
 import { InlineAuthComponent } from '../inline-auth/inline-auth.component';
 import { InlineLinkedTextComponent } from '../inline-links/inline-linked-text.component';
+import { EventQrModalComponent } from '../events-calendar/event-qr-modal/event-qr-modal';
 
 @Component({
   selector: 'app-product-view',
@@ -93,6 +94,7 @@ import { InlineLinkedTextComponent } from '../inline-links/inline-linked-text.co
     MarkdownViewer,
     InlineAuthComponent,
     InlineLinkedTextComponent,
+    EventQrModalComponent,
   ],
   templateUrl: './product-view.html',
   styleUrl: './product-view.scss',
@@ -126,6 +128,8 @@ export class ProductViewComponent implements OnInit {
   productId = input<string>('');
 
   showInlineLogin = signal(false);
+  moreMenuOpen = signal(false);
+  qrModalOpen = signal(false);
 
   private watchedEventId = '';
   private watchedProductId = '';
@@ -138,6 +142,23 @@ export class ProductViewComponent implements OnInit {
 
   toggleInlineLogin(): void {
     this.showInlineLogin.update((v) => !v);
+  }
+
+  toggleMoreMenu(): void {
+    this.moreMenuOpen.update((v) => !v);
+  }
+
+  closeMoreMenu(): void {
+    this.moreMenuOpen.set(false);
+  }
+
+  openQrModal(): void {
+    this.moreMenuOpen.set(false);
+    this.qrModalOpen.set(true);
+  }
+
+  closeQrModal(): void {
+    this.qrModalOpen.set(false);
   }
 
   private routeEventId = computed(() => {
@@ -158,6 +179,22 @@ export class ProductViewComponent implements OnInit {
       return this.routingService.hrefForView(Views.ManageEventRegistration, { eventId: evId });
     }
     return null;
+  });
+
+  eventViewUrl = computed(() => {
+    const evId = this.linkedEvent()?.docId || this.effectiveEventId();
+    if (evId) {
+      return this.routingService.hrefForView(Views.EventView, { eventId: evId });
+    }
+    return '';
+  });
+
+  registrationPageUrl = computed(() => {
+    const evId = this.linkedEvent()?.docId || this.effectiveEventId();
+    if (evId) {
+      return this.routingService.hrefForView(Views.EventRegister, { eventId: evId });
+    }
+    return typeof window !== 'undefined' ? window.location.pathname : '';
   });
 
   isLoading = signal(true);

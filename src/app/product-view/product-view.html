@@ -12,12 +12,41 @@
         <h1>{{ linkedEvent()?.title || prod.title }}</h1>
         <p class="subtitle">Event Registration &amp; Payment</p>
       </div>
-      @if (isAdmin() && editRegistrationUrl(); as editUrl) {
-        <a class="subtle-button" [href]="editUrl">
-          <app-icon name="edit"></app-icon>
-          <span>Edit Registration Setup</span>
-        </a>
-      }
+      <div class="header-actions">
+        @if (isAdmin() && editRegistrationUrl(); as editUrl) {
+          <a class="subtle-button" [href]="editUrl">
+            <app-icon name="edit"></app-icon>
+            <span>Edit Registration Setup</span>
+          </a>
+        }
+        <div class="product-menu-container">
+          <button
+            type="button"
+            class="icon-only-button product-menu-trigger"
+            (click)="toggleMoreMenu()"
+            [attr.aria-expanded]="moreMenuOpen()"
+            aria-label="Registration page options"
+            title="More options"
+          >
+            <app-icon name="more_vert" />
+          </button>
+          @if (moreMenuOpen()) {
+            <div class="menu-overlay transparent" (click)="closeMoreMenu()"></div>
+            <div class="product-actions-menu menu-style">
+              <button type="button" class="menu-item" (click)="openQrModal()">
+                <app-icon name="qr_code_2" />
+                <span>QR Code</span>
+              </button>
+              @if (eventViewUrl(); as evUrl) {
+                <a class="menu-item" [href]="evUrl" (click)="closeMoreMenu()">
+                  <app-icon name="event" />
+                  <span>Event Page</span>
+                </a>
+              }
+            </div>
+          }
+        </div>
+      </div>
     </div>
 
     @if (linkedEvent(); as ev) {
@@ -1042,5 +1071,15 @@
         </div>
       </div>
     </div>
+
+    @if (qrModalOpen()) {
+      <app-event-qr-modal
+        [eventTitle]="linkedEvent()?.title || prod.title"
+        [eventUrl]="eventViewUrl()"
+        [registrationUrl]="registrationPageUrl()"
+        initialTab="register"
+        (closed)="closeQrModal()"
+      />
+    }
   }
 </div>

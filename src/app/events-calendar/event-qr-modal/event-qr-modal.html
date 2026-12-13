@@ -1,0 +1,84 @@
+<div
+  class="modal-backdrop"
+  role="dialog"
+  aria-modal="true"
+  [attr.aria-label]="hasBothTabs() ? 'Event QR Codes' : 'Event QR Code'"
+  (click)="onBackdropClick()"
+>
+  <div class="modal-dialog event-qr-modal" (click)="onDialogClick($event)">
+    <div class="modal-header">
+      <div class="modal-title-group">
+        <app-icon name="qr_code_2" width="22px" height="22px" />
+        <h3>{{ hasBothTabs() ? 'Event QR Codes' : 'Event QR Code' }}</h3>
+      </div>
+      <button
+        type="button"
+        class="icon-only-button"
+        (click)="close()"
+        aria-label="Close QR code dialog"
+        title="Close"
+      >
+        <app-icon name="close" />
+      </button>
+    </div>
+
+    <div class="modal-body event-qr-modal-body">
+      @if (eventTitle()) {
+        <p class="qr-event-title">{{ eventTitle() }}</p>
+      }
+
+      @if (hasBothTabs()) {
+        <div class="pill-tabs qr-page-tabs" role="tablist" aria-label="QR Code Page">
+          <button
+            type="button"
+            role="tab"
+            class="pill-tab"
+            data-label="Event Page"
+            [class.active]="activeTab() === 'event'"
+            [attr.aria-selected]="activeTab() === 'event'"
+            (click)="selectTab('event')"
+          >
+            Event Page
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="pill-tab"
+            data-label="Registration Page"
+            [class.active]="activeTab() === 'register'"
+            [attr.aria-selected]="activeTab() === 'register'"
+            (click)="selectTab('register')"
+          >
+            Registration Page
+          </button>
+        </div>
+      }
+
+      <p class="qr-tab-description">{{ activeDescription() }}</p>
+
+      @if (activeTab() === 'event') {
+        <app-qr-code
+          [value]="resolvedEventUrl()"
+          [label]="eventQrLabel()"
+          subtitle="Event Page"
+          [filename]="eventQrFilename()"
+          [displaySize]="240"
+          [showUrl]="true"
+          [showActions]="true"
+          [showPrint]="false"
+        />
+      } @else {
+        <app-qr-code
+          [value]="resolvedRegistrationUrl()"
+          [label]="registrationQrLabel()"
+          subtitle="Registration Page"
+          [filename]="registrationQrFilename()"
+          [displaySize]="240"
+          [showUrl]="true"
+          [showActions]="true"
+          [showPrint]="false"
+        />
+      }
+    </div>
+  </div>
+</div>
