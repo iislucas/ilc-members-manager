@@ -784,6 +784,7 @@ describe('ingestInboundEmailMessage', () => {
     const createdThread = mem.getDoc(`support_threads/${first.threadId}`)!;
     expect(createdThread.participantEmails).toEqual(['alice@example.com', 'bob@example.com']);
     expect(createdThread.emailCc).toEqual(['bob@example.com']);
+    expect(createdThread.replyByEmail).toBe(true);
 
     // A third external person replies on the same email thread -> added automatically
     const second = await ingestInboundEmailMessage(

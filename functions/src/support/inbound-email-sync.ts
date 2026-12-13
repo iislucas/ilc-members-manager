@@ -677,6 +677,7 @@ export async function ingestInboundEmailMessage(
       requesterEmail,
       requesterName,
       participantEmails,
+      replyByEmail: true,
       ...(requesterMember?.memberDocId ? { memberDocId: requesterMember.memberDocId } : {}),
       ...(requesterMember?.memberId ? { memberId: requesterMember.memberId } : {}),
       ...(adminLoopedExternalRecipient
@@ -793,6 +794,7 @@ export async function ingestInboundEmailMessage(
     emailReferences: allRefs,
     ...(mergedParticipantEmails.length > 0 ? { participantEmails: mergedParticipantEmails } : {}),
     ...(mergedAdditionalCc.length > 0 ? { emailCc: mergedAdditionalCc } : {}),
+    ...(typeof existingThread.replyByEmail !== 'boolean' ? { replyByEmail: true } : {}),
     lastUpdated: admin.firestore.FieldValue.serverTimestamp(),
   };
   if (parsed.gmailThreadId && !existingThread.emailThreadId) {

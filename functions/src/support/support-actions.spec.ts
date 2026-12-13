@@ -16,6 +16,7 @@ import {
   splitSupportThreadCore,
   SupportCallerContext,
   updateSupportThreadParticipantsCore,
+  updateSupportThreadReplyByEmailCore,
   updateSupportThreadStatusCore,
   updateSupportThreadSubjectCore,
 } from './support-actions';
@@ -1450,5 +1451,67 @@ describe('support-actions', () => {
       'friend@example.com',
       'nik.work@example.com',
     ]);
+  });
+
+  it('persists per-thread replyByEmail, skips email when switched to portal-only, and blocks enabling email when no email is linked', async () => {
+    const created = await createSupportThreadCore(db, memberNik, {
+      subject: 'Email reply toggle test',
+      bodyText: 'Initial message.',
+    });
+    expect(mem.getDoc(`support_threads/${created.threadId}`)?.replyByEmail).toBe(true);
+
+    // 1. Admin switches thread to portal-only
+    const disabled = await updateSupportThreadReplyByEmailCore(db, adminLucas, {
+      threadId: created.threadId,
+      replyByEmail: false,
+    });
+    expect(disabled).toEqual({
+      success: true,
+      threadId: created.threadId,
+      replyByEmail: false,
+    });
+    expect(mem.getDoc(`support_threads/${created.threadId}`)?.replyByEmail).toBe(false);
+
+    // Reply without explicit sendEmail respects thread.replyByEmail === false -> no /mail doc
+    const portalOnlyReply = await replyToSupportThreadCore(db, adminLucas, {
+      threadId: created.threadId,
+      bodyText: 'Portal-only admin response.',
+      asRole: 'admin',
+    });
+    expect(portalOnlyReply.mailQueueDocId).toBeUndefined();
+
+    // 2. Admin toggles back to email + portal -> reply queues /mail
+    await updateSupportThreadReplyByEmailCore(db, adminLucas, {
+      threadId: created.threadId,
+      replyByEmail: true,
+    });
+    const emailedReply = await replyToSupportThreadCore(db, adminLucas, {
+      threadId: created.threadId,
+      bodyText: 'Now emailed as well!',
+      asRole: 'admin',
+    });
+    expect(emailedReply.mailQueueDocId).toBeTruthy();
+
+    // 3. Thread with no linked email address cannot enable replyByEmail
+    await db.collection('support_threads').doc(created.threadId).update({
+      requesterEmail: '',
+      participantEmails: [],
+      emailCc: [],
+      replyByEmail: false,
+    });
+    await expect(
+      updateSupportThreadReplyByEmailCore(db, adminLucas, {
+        threadId: created.threadId,
+        replyByEmail: true,
+      }),
+    ).rejects.toThrow(/no associated email address/i);
+
+    const noEmailReply = await replyToSupportThreadCore(db, adminLucas, {
+      threadId: created.threadId,
+      bodyText: 'Cannot email without recipient.',
+      asRole: 'admin',
+      sendEmail: true,
+    });
+    expect(noEmailReply.mailQueueDocId).toBeUndefined();
   });
 });

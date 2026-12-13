@@ -44,6 +44,11 @@ import {
 } from '../support-message-utils';
 import { Member } from '../../../../functions/src/data-model/members';
 import {
+  MailSendingStatus,
+  TransactionalEmailKey,
+  resolveNotificationStatus,
+} from '../../../../functions/src/data-model/mail';
+import {
   AnalyzeSupportThreadResponse,
   MergeSupportThreadsResponse,
   MessageDeliveryState,
@@ -62,6 +67,10 @@ import {
   getAdditionalParticipantEmails,
   getAdminDisplaySubject,
   getAdminReferenceSubject,
+  getThreadParticipantEmails,
+  hasThreadEmailMessages,
+  hasThreadReplyableEmail,
+  resolveThreadReplyByEmail,
   supportDaysUntilPurge,
 } from '../../../../functions/src/data-model/support';
 
@@ -112,6 +121,7 @@ export class AdminSupportThreadComponent {
   readonly SupportChannel = SupportChannel;
   readonly SupportMessageAuthorRole = SupportMessageAuthorRole;
   readonly SupportInternalNoteKind = SupportInternalNoteKind;
+  readonly MailSendingStatus = MailSendingStatus;
   readonly categoryLabels = SUPPORT_CATEGORY_LABELS;
   readonly adminDisplaySubject = getAdminDisplaySubject;
   readonly adminReferenceSubject = getAdminReferenceSubject;
@@ -174,7 +184,6 @@ export class AdminSupportThreadComponent {
   readonly draftInitialValue = signal('');
   readonly draftText = signal('');
   readonly draftResetKey = signal(0);
-  readonly sendEmailCopy = signal(true);
   readonly pendingAttachments = signal<SupportAttachment[]>([]);
   readonly isUploading = signal(false);
   readonly chatComposerRef = viewChild(ChatComposerComponent);
@@ -192,31 +201,67 @@ export class AdminSupportThreadComponent {
     null,
   );
 
-  // Additional participant emails state
+  // Additional participant emails & per-thread reply-by-email setting
   readonly showAddParticipant = signal(false);
   readonly newParticipantEmail = signal('');
   readonly isUpdatingParticipants = signal(false);
+  readonly isUpdatingReplyByEmail = signal(false);
 
   readonly additionalParticipantEmails = computed<string[]>(() => {
     const t = this.thread();
     return t ? getAdditionalParticipantEmails(t) : [];
   });
 
+  readonly hasReplyableEmail = computed<boolean>(() => {
+    const t = this.thread();
+    return t ? hasThreadReplyableEmail(t) : false;
+  });
+
+  readonly hasEmailMessages = computed<boolean>(() => {
+    const t = this.thread();
+    return t ? hasThreadEmailMessages(t, this.messages()) : false;
+  });
+
+  readonly effectiveReplyByEmail = computed<boolean>(() => {
+    const t = this.thread();
+    return t ? resolveThreadReplyByEmail(t) : false;
+  });
+
+  readonly showEmailReceivedPortalOnlyWarning = computed<boolean>(
+    () => this.hasEmailMessages() && !this.effectiveReplyByEmail(),
+  );
+
+  readonly supportReplyMailStatus = computed<MailSendingStatus>(() => {
+    const settingsSignal = this.dataManager.mailSettings;
+    if (!settingsSignal) return MailSendingStatus.Active;
+    return resolveNotificationStatus(settingsSignal(), TransactionalEmailKey.SupportAdminReply);
+  });
+
+  readonly mailSettingsHref = computed<string>(() =>
+    this.routingService.hrefForView(Views.AppNotificationSettings),
+  );
+
   readonly replyEmailRecipientsLabel = computed<string>(() => {
     const t = this.thread();
     if (!t) return '';
-    const extra = this.additionalParticipantEmails();
-    if (extra.length === 0) return `Also email ${t.requesterEmail}`;
-    if (extra.length === 1) return `Also email ${t.requesterEmail} (CC: ${extra[0]})`;
-    return `Also email ${t.requesterEmail} (+${extra.length} CC)`;
+    const recipients = getThreadParticipantEmails(t);
+    if (recipients.length === 0) return 'No email linked — replies stay in portal';
+    const primary = recipients[0];
+    const extra = recipients.slice(1);
+    if (extra.length === 0) return `Also email ${primary}`;
+    if (extra.length === 1) return `Also email ${primary} (CC: ${extra[0]})`;
+    return `Also email ${primary} (+${extra.length} CC)`;
   });
 
   readonly replyEmailRecipientsTitle = computed<string>(() => {
     const t = this.thread();
     if (!t) return '';
-    const extra = this.additionalParticipantEmails();
-    if (extra.length === 0) return `To: ${t.requesterEmail}`;
-    return `To: ${t.requesterEmail}\nCC: ${extra.join(', ')}`;
+    const recipients = getThreadParticipantEmails(t);
+    if (recipients.length === 0) return 'Add an email address to this thread to reply by email';
+    const primary = recipients[0];
+    const extra = recipients.slice(1);
+    if (extra.length === 0) return `To: ${primary}`;
+    return `To: ${primary}\nCC: ${extra.join(', ')}`;
   });
 
   readonly composerAttachmentChips = computed<ChatComposerAttachmentChip[]>(() => {
@@ -387,6 +432,35 @@ export class AdminSupportThreadComponent {
       );
     } finally {
       this.isUpdatingParticipants.set(false);
+    }
+  }
+
+  async toggleReplyByEmail(): Promise<void> {
+    await this.setReplyByEmail(!this.effectiveReplyByEmail());
+  }
+
+  async setReplyByEmail(enabled: boolean): Promise<void> {
+    const t = this.thread();
+    if (!t || this.isUpdatingReplyByEmail()) return;
+    if (enabled && !this.hasReplyableEmail()) {
+      this.errorMessage.set(
+        'Cannot enable email replies because this conversation has no associated email address.',
+      );
+      return;
+    }
+    this.isUpdatingReplyByEmail.set(true);
+    this.errorMessage.set('');
+    try {
+      await this.supportService.updateReplyByEmail({
+        threadId: t.docId,
+        replyByEmail: enabled,
+      });
+    } catch (err: unknown) {
+      this.errorMessage.set(
+        err instanceof Error ? err.message : 'Failed to update email reply setting.',
+      );
+    } finally {
+      this.isUpdatingReplyByEmail.set(false);
     }
   }
 
@@ -823,7 +897,7 @@ export class AdminSupportThreadComponent {
 
     const u = this.firebaseState.user();
     const attachments = [...this.pendingAttachments()];
-    const sendEmail = this.sendEmailCopy();
+    const sendEmail = this.effectiveReplyByEmail();
     const clientMessageId = createClientMessageId();
     const authorEmail = this.currentAdminEmail();
     const authorName =
