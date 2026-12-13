@@ -9,7 +9,11 @@
 import { describe, it, expect, vi } from 'vitest';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { AttendanceAdminTab, ClassAttendanceAdminComponent } from './class-attendance-admin';
+import {
+  AttendanceAdminPageMode,
+  AttendanceAdminTab,
+  ClassAttendanceAdminComponent,
+} from './class-attendance-admin';
 import { Views } from '../../app.config';
 import { RoutingService } from '../../routing.service';
 import { FirebaseStateService } from '../../firebase-state.service';
@@ -45,6 +49,7 @@ import {
 describe('ClassAttendanceAdminComponent', () => {
   function setup(options: {
     canManage: boolean;
+    pageMode?: AttendanceAdminPageMode;
     tab?: string;
     ownerType?: ClassCalendarOwnerType;
     ownerId?: string;
@@ -52,8 +57,9 @@ describe('ClassAttendanceAdminComponent', () => {
     allMembers?: Member[];
     myStudents?: Member[];
   }) {
-    const tabSignal = signal(options.tab || AttendanceAdminTab.QrCodes);
+    const tabSignal = signal(options.tab || '');
     const eventIdSignal = signal('');
+    const navigateTo = vi.fn();
 
     const parisSchool = {
       ...initSchool(),
@@ -180,7 +186,14 @@ describe('ClassAttendanceAdminComponent', () => {
         [Views.InstructorAttendance]: {
           urlParams: { tab: tabSignal, eventId: eventIdSignal },
         },
+        [Views.SchoolQrCodes]: {
+          urlParams: { tab: tabSignal },
+        },
+        [Views.InstructorQrCodes]: {
+          urlParams: { tab: tabSignal },
+        },
       },
+      navigateTo,
     } as never as RoutingService<never>;
 
     const mockUser = {
@@ -222,6 +235,10 @@ describe('ClassAttendanceAdminComponent', () => {
       calendarCheckInPath: (t: ClassCalendarOwnerType, id: string) => `/check-in/${t}/${id}`,
       classCheckInPath: (t: ClassCalendarOwnerType, id: string, e: string) =>
         `/check-in/${t}/${id}/class/${e}`,
+      attendanceAdminPath: (t: ClassCalendarOwnerType, id: string) =>
+        `/${t === ClassCalendarOwnerType.School ? 'schools' : 'instructors'}/${id}/attendance`,
+      qrCodesPath: (t: ClassCalendarOwnerType, id: string) =>
+        `/${t === ClassCalendarOwnerType.School ? 'schools' : 'instructors'}/${id}/qr-codes`,
       studentAttendancePath: (t: ClassCalendarOwnerType, id: string, m: string) =>
         `/${t === ClassCalendarOwnerType.School ? 'schools' : 'instructors'}/${id}/attendance/student/${m}`,
       balanceStatusLabel: (s: StudentCalendarAttendanceSummary) =>
@@ -283,7 +300,10 @@ describe('ClassAttendanceAdminComponent', () => {
       options.ownerType ?? ClassCalendarOwnerType.School,
     );
     fixture.componentRef.setInput('ownerId', options.ownerId ?? 'SCH-PARIS');
-    return { fixture };
+    if (options.pageMode) {
+      fixture.componentRef.setInput('pageMode', options.pageMode);
+    }
+    return { fixture, navigateTo, mockAttendance };
   }
 
   it('blocks users who do not manage the school', async () => {
@@ -293,8 +313,11 @@ describe('ClassAttendanceAdminComponent', () => {
     expect(fixture.nativeElement.textContent).toContain('do not have permission');
   });
 
-  it('renders flush top pill-tabs and splits QR codes into School QR, Today\'s Classes (inline QR under each class), and Forthcoming Classes', async () => {
-    const { fixture } = setup({ canManage: true, tab: AttendanceAdminTab.QrCodes });
+  it('renders dedicated QR Codes page with flush top pill-tabs (School QR, Today, Forthcoming) and header ... menu', async () => {
+    const { fixture } = setup({
+      canManage: true,
+      pageMode: AttendanceAdminPageMode.QrCodes,
+    });
     fixture.detectChanges();
     await fixture.whenStable();
     fixture.detectChanges();
@@ -303,22 +326,44 @@ describe('ClassAttendanceAdminComponent', () => {
     const page = host.querySelector('.attendance-admin-page') as HTMLElement;
     expect(page.classList.contains('has-header-tabs')).toBe(true);
     expect(page.firstElementChild?.classList.contains('header-extension-tabs')).toBe(true);
+    expect(host.querySelector('.qr-subtabs-bar')).toBeNull();
 
-    // Default QR sub-tab shows the permanent School QR Code.
-    const qrSubTabs = Array.from(
-      host.querySelectorAll('.qr-subtabs-bar .pill-tab'),
+    // Top flush pill-tabs are School QR, Today, Forthcoming (without "Code" or "Classes").
+    const qrTabs = Array.from(
+      host.querySelectorAll('.header-extension-tabs .pill-tab'),
     ) as HTMLButtonElement[];
-    expect(qrSubTabs.length).toBe(3);
-    expect(qrSubTabs[0].textContent).toContain('School QR Code');
-    expect(qrSubTabs[1].textContent).toContain("Today's Classes");
-    expect(qrSubTabs[2].textContent).toContain('Forthcoming Classes');
+    expect(qrTabs.length).toBe(3);
+    expect(qrTabs[0].textContent?.trim()).toBe('School QR');
+    expect(qrTabs[1].textContent?.replace(/\s+/g, ' ').trim()).toBe('Today (1)');
+    expect(qrTabs[2].textContent?.replace(/\s+/g, ' ').trim()).toBe('Forthcoming (1)');
+
+    // Sync Google Calendar and Preview Student Check-In are moved into the header ... menu.
+    const headerText = host.querySelector('.admin-owner-header')?.textContent || '';
+    expect(headerText).not.toContain('Sync Google Calendar');
+    expect(headerText).not.toContain('Preview Student Check-In');
+
+    const menuTrigger = host.querySelector('.admin-menu-trigger') as HTMLButtonElement;
+    expect(menuTrigger).toBeTruthy();
+    menuTrigger.click();
+    fixture.detectChanges();
+
+    const menuText = host.querySelector('.admin-actions-menu')?.textContent || '';
+    expect(menuText).toContain('Sync Google Calendar');
+    expect(menuText).toContain('Preview Student Check-In');
+    expect(menuText).toContain('Class Calendar');
+    expect(menuText).toContain('Attendance & Balances');
+    expect(menuText).toContain('Check-In Settings');
+
+    // Close menu and verify School QR poster.
+    menuTrigger.click();
+    fixture.detectChanges();
 
     expect(host.textContent).toContain('Calendar Check-In QR Code');
     expect(host.textContent).toContain('https://app.iliqchuan.com/check-in/school/SCH-PARIS');
     expect(host.querySelector('.today-class-qr-card')).toBeNull();
 
-    // Switch to Today's Classes: today's class renders with its QR directly inside the same card.
-    qrSubTabs[1].click();
+    // Switch to Today: today's class renders with its QR directly inside the same card.
+    qrTabs[1].click();
     fixture.detectChanges();
     await fixture.whenStable();
     fixture.detectChanges();
@@ -331,8 +376,8 @@ describe('ClassAttendanceAdminComponent', () => {
     expect(todayCards[0].querySelector('.inline-class-qr-panel app-qr-code')).toBeTruthy();
     expect(host.textContent).not.toContain('Wednesday Spinning Hands');
 
-    // Switch to Forthcoming Classes: tomorrow's class renders and expands its QR directly underneath.
-    qrSubTabs[2].click();
+    // Switch to Forthcoming: tomorrow's class renders and expands its QR directly underneath.
+    qrTabs[2].click();
     fixture.detectChanges();
     await fixture.whenStable();
     fixture.detectChanges();
@@ -357,20 +402,51 @@ describe('ClassAttendanceAdminComponent', () => {
     );
   });
 
-  it('renders roster check-ins and summary counts on Roster tab', async () => {
+  it('renders Attendance & Balances page with Attendance, Balances, and Settings pill-tabs and redirects legacy ?tab=qr', async () => {
     const { fixture } = setup({ canManage: true, tab: AttendanceAdminTab.Roster });
     fixture.detectChanges();
     await fixture.whenStable();
     fixture.detectChanges();
 
-    const text = fixture.nativeElement.textContent as string;
+    const host = fixture.nativeElement as HTMLElement;
+    const tabs = Array.from(
+      host.querySelectorAll('.header-extension-tabs .pill-tab'),
+    ) as HTMLButtonElement[];
+    expect(tabs.length).toBe(3);
+    expect(tabs[0].textContent?.trim()).toBe('Attendance');
+    expect(tabs[1].textContent).toContain('Balances');
+    expect(tabs[2].textContent?.trim()).toBe('Settings');
+
+    const text = host.textContent as string;
     expect(text).toContain('Alice Martin');
     expect(text).toContain('FR101');
     expect(text).toContain('Calendar QR');
     expect(text).toContain('1 class left (low)');
+
+    // Header ... menu links to dedicated QR Codes page.
+    const menuTrigger = host.querySelector('.admin-menu-trigger') as HTMLButtonElement;
+    menuTrigger.click();
+    fixture.detectChanges();
+    const qrLink = Array.from(
+      host.querySelectorAll('.admin-actions-menu a.menu-item'),
+    ).find((a) => a.textContent?.includes('QR Codes'));
+    expect(qrLink?.getAttribute('href')).toBe('/schools/SCH-PARIS/qr-codes');
   });
 
-  it('renders student balance summaries and low-balance counts on Students & Balances tab', async () => {
+  it('redirects legacy /attendance?tab=qr links to the dedicated QR Codes page', async () => {
+    const { fixture, navigateTo } = setup({
+      canManage: true,
+      pageMode: AttendanceAdminPageMode.Attendance,
+      tab: AttendanceAdminTab.QrCodes,
+    });
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(navigateTo).toHaveBeenCalledWith('/schools/SCH-PARIS/qr-codes', {
+      replaceState: true,
+    });
+  });
+
+  it('renders student balance summaries and low-balance counts on Balances tab', async () => {
     const { fixture } = setup({ canManage: true, tab: AttendanceAdminTab.Students });
     fixture.detectChanges();
     await fixture.whenStable();
@@ -383,7 +459,7 @@ describe('ClassAttendanceAdminComponent', () => {
     expect(text).toContain('Grant Classes / Pass');
   });
 
-  it('renders balance defaults form on Balance Settings tab and shows all fields for Both', async () => {
+  it('renders balance defaults form on Settings tab and shows all fields for Both', async () => {
     const { fixture } = setup({
       canManage: true,
       tab: AttendanceAdminTab.Settings,

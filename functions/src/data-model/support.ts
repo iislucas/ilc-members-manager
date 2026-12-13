@@ -18,9 +18,16 @@ export enum SupportThreadStatus {
   WaitingOnMember = 'waiting_on_member',
   // Marked resolved / complete by an admin.
   Completed = 'completed',
-  // Spam, bounce, newsletter, or non-actionable noise archived by an admin.
+  // Legacy archived status (treated alongside Deleted in the admin inbox).
   Archived = 'archived',
+  // Soft-deleted or marked as spam; retained for 30 days before permanent purge.
+  Deleted = 'deleted',
 }
+
+/** Number of days soft-deleted / spam support threads remain in Deleted before permanent purge. */
+export const DELETED_SUPPORT_THREAD_RETENTION_DAYS = 30;
+export const DELETED_SUPPORT_THREAD_RETENTION_MS =
+  DELETED_SUPPORT_THREAD_RETENTION_DAYS * 24 * 60 * 60 * 1000;
 
 export enum SupportChannel {
   InApp = 'in_app',
@@ -70,6 +77,8 @@ export interface SupportThread {
   // Requester identity (always trimmed lowercase email)
   requesterEmail: string;
   requesterName: string;
+  /** All normalized lowercase participant emails allowed to view, reply, and receive emails on this thread (includes requesterEmail). */
+  participantEmails?: string[];
   memberDocId?: string;
   memberId?: string;
 
@@ -83,6 +92,13 @@ export interface SupportThread {
   completedAt?: string;
   completedByEmail?: string;
   completedByName?: string;
+
+  // Soft-deletion & spam metadata (retained 30 days before permanent purge)
+  deletedAt?: string;
+  deletedByEmail?: string;
+  deletedByName?: string;
+  purgeAfterAt?: string;
+  isSpam?: boolean;
 
   // Summary metadata for fast inbox list rendering
   lastMessagePreview: string;
@@ -99,13 +115,31 @@ export interface SupportThread {
   emailThreadIds?: string[];
   lastEmailMessageId?: string;
   emailReferences?: string[];
+  emailTo?: string;
   emailCc?: string[];
+
+  // Merge & split lineage metadata
+  mergedIntoThreadId?: string;
+  mergedAt?: string;
+  mergedByEmail?: string;
+  mergedByName?: string;
+  mergedFromThreadIds?: string[];
+  splitFromThreadId?: string;
+  splitChildThreadIds?: string[];
 
   createdAt: string; // ISO string
   lastUpdated?: unknown; // Firestore serverTimestamp
 }
 
 export const SUPPORT_MESSAGE_SCHEMA_VERSION = 2;
+
+export interface SupportEmailMetadata {
+  from?: string;
+  to?: string;
+  cc?: string;
+  replyTo?: string;
+  subject?: string;
+}
 
 export interface SupportMessageRevision {
   /** Message body before it was replaced by a newer edit. */
@@ -137,6 +171,8 @@ export interface SupportMessage {
   schemaVersion: number;
   /** Optional client-generated idempotency ID for optimistic local-to-server reconciliation. */
   clientMessageId?: string;
+  /** Original threadId when this message was moved in from a merged thread. */
+  mergedFromThreadId?: string;
   authorRole: SupportMessageAuthorRole;
   authorEmail: string;
   authorName: string;
@@ -144,6 +180,8 @@ export interface SupportMessage {
   channel: SupportChannel;
   bodyText: string;
   bodyHtmlSanitized?: string;
+  /** Basic RFC 5322 email header metadata captured for inbound email messages. */
+  emailMetadata?: SupportEmailMetadata;
   attachments: SupportAttachment[];
   externalMessageId?: string; // RFC 5322 Message-ID for dedupe / loop prevention
   mailQueueDocId?: string;
@@ -287,7 +325,13 @@ export interface HandoffSupportThreadResponse {
   status: SupportThreadStatus;
 }
 
-export type SupportStatusAction = 'complete' | 'reopen' | 'release' | 'archive';
+export type SupportStatusAction =
+  | 'complete'
+  | 'reopen'
+  | 'release'
+  | 'archive'
+  | 'delete'
+  | 'mark_spam';
 
 export interface UpdateSupportThreadStatusRequest {
   threadId: string;
@@ -377,6 +421,159 @@ export interface DeleteSupportAttachmentResponse {
   hasAttachments: boolean;
 }
 
+export interface AnalyzeSupportThreadRequest {
+  threadId: string;
+  /** Optional admin instructions to steer or refine the drafted reply. */
+  customInstructions?: string;
+}
+
+export interface AnalyzeSupportThreadResponse {
+  success: boolean;
+  threadId: string;
+  model: string;
+  summary: string;
+  analysisPoints: string[];
+  suggestedActions: string[];
+  draftReply: string;
+  memberContextUsed: boolean;
+}
+
+export interface SupportMergeCandidate {
+  threadId: string;
+  subject: string;
+  requesterName: string;
+  requesterEmail: string;
+  status: SupportThreadStatus;
+  channel: SupportChannel;
+  lastMessageAt: string;
+  lastMessagePreview: string;
+  messageCount: number;
+  assigneeName?: string;
+  /** Deterministic match signals (e.g., "Same requester email", "Same linked member"). */
+  matchReasons: string[];
+  /** Deterministic relevance score used to order candidates before optional AI ranking. */
+  matchScore: number;
+  aiRecommended?: boolean;
+  aiConfidence?: 'high' | 'medium' | 'low';
+  aiReason?: string;
+}
+
+export interface SuggestSupportMergeRequest {
+  sourceThreadId: string;
+  /** When true, also inspects the most recent completed/archived threads (default false = active only). */
+  includeCompleted?: boolean;
+  /** Number of recent completed/archived threads to inspect when `includeCompleted` is true (default 20, max 30). */
+  completedLimit?: number;
+  /** When true, asks Gemini 4 Hydrogen to evaluate candidates and explain likely merge targets. */
+  useAi?: boolean;
+}
+
+export interface SuggestSupportMergeResponse {
+  success: boolean;
+  sourceThreadId: string;
+  candidates: SupportMergeCandidate[];
+  usedAi: boolean;
+  model?: string;
+  activeCount: number;
+  completedCount: number;
+}
+
+export interface MergeSupportThreadsRequest {
+  sourceThreadId: string;
+  targetThreadId: string;
+  /** Reopen target thread if it was Completed/Archived (default true). */
+  reopenTargetIfCompleted?: boolean;
+}
+
+export interface MergeSupportThreadsResponse {
+  success: boolean;
+  sourceThreadId: string;
+  targetThreadId: string;
+  movedMessageCount: number;
+  movedNoteCount: number;
+  targetStatus: SupportThreadStatus;
+}
+
+export type SupportSplitMode = 'move_messages' | 'extract_followup';
+
+export interface SuggestSupportSplitRequest {
+  threadId: string;
+}
+
+export interface SuggestSupportSplitResponse {
+  success: boolean;
+  threadId: string;
+  model: string;
+  suggestedSubject: string;
+  suggestedCategory: SupportCategory;
+  suggestedMode: SupportSplitMode;
+  suggestedMessageIds: string[];
+  suggestedOpeningText: string;
+  rationale: string;
+}
+
+export interface SplitSupportThreadRequest {
+  sourceThreadId: string;
+  mode: SupportSplitMode;
+  newSubject: string;
+  category?: SupportCategory;
+  /** Required when `mode === 'move_messages'`; must leave at least 1 message in the original thread. */
+  messageIds?: string[];
+  /** Required when `mode === 'extract_followup'`; text for the opening message of the new split thread. */
+  openingText?: string;
+  /** When true, assigns the newly created thread to the admin performing the split. */
+  assignToSelf?: boolean;
+}
+
+export interface SplitSupportThreadResponse {
+  success: boolean;
+  sourceThreadId: string;
+  newThreadId: string;
+  movedMessageCount: number;
+  mode: SupportSplitMode;
+}
+
+export interface UpdateSupportThreadParticipantsRequest {
+  threadId: string;
+  /** Desired full list of participant emails (requesterEmail is always preserved). */
+  participantEmails: string[];
+}
+
+export interface UpdateSupportThreadParticipantsResponse {
+  success: boolean;
+  threadId: string;
+  requesterEmail: string;
+  participantEmails: string[];
+}
+
+export interface SupportAiSkillDoc {
+  additionalInstructions: string;
+  updatedAt?: string;
+  updatedByEmail?: string;
+  updatedByName?: string;
+}
+
+export interface GetSupportAiSkillResponse {
+  success: boolean;
+  baseSkillMarkdown: string;
+  additionalInstructions: string;
+  updatedAt?: string;
+  updatedByEmail?: string;
+  updatedByName?: string;
+}
+
+export interface SaveSupportAiSkillRequest {
+  additionalInstructions: string;
+}
+
+export interface SaveSupportAiSkillResponse {
+  success: boolean;
+  additionalInstructions: string;
+  updatedAt: string;
+  updatedByEmail: string;
+  updatedByName: string;
+}
+
 // ---------------------------------------------------------------------------
 // Pure Helpers & Parsers
 // ---------------------------------------------------------------------------
@@ -417,6 +614,66 @@ export function getMemberReferenceSubject(thread: ThreadSubjectFields): string |
   return adminSubj;
 }
 
+/** Extracts a normalized lowercase email from either `user@example.com` or `"Name" <user@example.com>`. */
+export function extractNormalizedEmail(raw?: string): string {
+  const input = (raw || '').trim();
+  if (!input) return '';
+  const angleMatch = input.match(/<([^<>@\s]+@[^<>@\s]+)>/);
+  if (angleMatch) {
+    return angleMatch[1].trim().toLowerCase();
+  }
+  const emailMatch = input.match(/([^\s<>,"']+@[^\s<>,"']+)/);
+  return emailMatch ? emailMatch[1].trim().toLowerCase() : '';
+}
+
+const DEFAULT_SUPPORT_INTERNAL_EMAILS = new Set([
+  'support@iliqchuan.com',
+  'web-helper-team@iliqchuan.com',
+]);
+
+/**
+ * Returns all deduplicated, normalized lowercase participant email addresses on a thread
+ * (primary `requesterEmail` first, followed by `participantEmails`, then `emailCc`),
+ * excluding internal support mailbox/group addresses and any caller-supplied exclusions.
+ */
+export function getThreadParticipantEmails(
+  thread: Partial<Pick<SupportThread, 'requesterEmail' | 'participantEmails' | 'emailCc'>>,
+  excludedEmails: string[] = [],
+): string[] {
+  const excluded = new Set<string>(DEFAULT_SUPPORT_INTERNAL_EMAILS);
+  for (const e of excludedEmails) {
+    const norm = extractNormalizedEmail(e);
+    if (norm) excluded.add(norm);
+  }
+
+  const seen = new Set<string>();
+  const ordered: string[] = [];
+  const pushEmail = (raw?: string) => {
+    const norm = extractNormalizedEmail(raw);
+    if (!norm || excluded.has(norm) || seen.has(norm)) return;
+    seen.add(norm);
+    ordered.push(norm);
+  };
+
+  pushEmail(thread.requesterEmail);
+  for (const e of thread.participantEmails || []) pushEmail(e);
+  for (const e of thread.emailCc || []) pushEmail(e);
+
+  return ordered;
+}
+
+/**
+ * Returns normalized additional participant email addresses beyond `requesterEmail`
+ * (used for CCing everyone on outbound replies and rendering chips next to `From:`).
+ */
+export function getAdditionalParticipantEmails(
+  thread: Partial<Pick<SupportThread, 'requesterEmail' | 'participantEmails' | 'emailCc'>>,
+  excludedEmails: string[] = [],
+): string[] {
+  const primary = extractNormalizedEmail(thread.requesterEmail);
+  return getThreadParticipantEmails(thread, excludedEmails).filter((e) => e !== primary);
+}
+
 export function initSupportThread(): SupportThread {
   const now = new Date().toISOString();
   return {
@@ -447,12 +704,20 @@ export function firestoreDocToSupportThread(doc: GenericFsDoc): SupportThread {
     ''
   ).trim();
   const adminThreadSubject = (data.adminThreadSubject || '').trim() || undefined;
+  const normalizedParticipants = Array.isArray(data.participantEmails)
+    ? Array.from(
+        new Set(data.participantEmails.map((e) => extractNormalizedEmail(e)).filter(Boolean)),
+      )
+    : undefined;
   const thread: SupportThread = {
     ...initSupportThread(),
     ...data,
     docId: doc.id,
     requesterSpecifiedSubject,
     ...(adminThreadSubject ? { adminThreadSubject } : {}),
+    ...(normalizedParticipants && normalizedParticipants.length > 0
+      ? { participantEmails: normalizedParticipants }
+      : {}),
   };
   if (!adminThreadSubject) {
     delete thread.adminThreadSubject;
@@ -467,6 +732,7 @@ export function firestoreDocToSupportMessage(doc: GenericFsDoc): SupportMessage 
     threadId: data.threadId || '',
     schemaVersion: typeof data.schemaVersion === 'number' ? data.schemaVersion : 1,
     clientMessageId: data.clientMessageId,
+    mergedFromThreadId: data.mergedFromThreadId,
     authorRole: data.authorRole || SupportMessageAuthorRole.Member,
     authorEmail: data.authorEmail || '',
     authorName: data.authorName || '',
@@ -474,6 +740,7 @@ export function firestoreDocToSupportMessage(doc: GenericFsDoc): SupportMessage 
     channel: data.channel || SupportChannel.InApp,
     bodyText: data.bodyText || '',
     bodyHtmlSanitized: data.bodyHtmlSanitized,
+    emailMetadata: data.emailMetadata,
     attachments: Array.isArray(data.attachments) ? data.attachments : [],
     externalMessageId: data.externalMessageId,
     mailQueueDocId: data.mailQueueDocId,
@@ -708,3 +975,20 @@ export const SUPPORT_CATEGORY_LABELS: Record<SupportCategory, string> = {
   [SupportCategory.Login]: 'Login & Account',
   [SupportCategory.Other]: 'General Question',
 };
+
+/** Computes the ISO timestamp 30 days after `deletedAtIso` when a deleted thread should be permanently purged. */
+export function computeSupportPurgeAfterIso(deletedAtIso: string): string {
+  const baseMs = Date.parse(deletedAtIso);
+  const effectiveMs = Number.isFinite(baseMs) ? baseMs : Date.now();
+  return new Date(effectiveMs + DELETED_SUPPORT_THREAD_RETENTION_MS).toISOString();
+}
+
+/** Returns whole days remaining (rounded up, minimum 0) before a deleted support thread is permanently purged. */
+export function supportDaysUntilPurge(purgeAfterAt?: string, nowMs = Date.now()): number {
+  if (!purgeAfterAt) return DELETED_SUPPORT_THREAD_RETENTION_DAYS;
+  const targetMs = Date.parse(purgeAfterAt);
+  if (!Number.isFinite(targetMs)) return DELETED_SUPPORT_THREAD_RETENTION_DAYS;
+  const remainingMs = targetMs - nowMs;
+  if (remainingMs <= 0) return 0;
+  return Math.ceil(remainingMs / (24 * 60 * 60 * 1000));
+}

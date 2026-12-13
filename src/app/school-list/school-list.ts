@@ -12,7 +12,8 @@ import { AppPathPatterns, Views } from '../app.config';
 import { RoutingService } from '../routing.service';
 import { SearchableSet } from '../searchable-set';
 import { ExpiryStatus } from '../../../functions/src/data-model/members';
-import { School, initSchool } from '../../../functions/src/data-model/schools';
+import { School } from '../../../functions/src/data-model/schools';
+import { extractGoogleCalendarId } from '../../../functions/src/calendar.types';
 import { IconComponent } from '../icons/icon.component';
 import { SpinnerComponent } from '../spinner/spinner.component';
 import { FirebaseStateService } from '../firebase-state.service';
@@ -34,6 +35,8 @@ export class SchoolListComponent {
 
   // Constants
   ExpiryStatus = ExpiryStatus;
+
+  openMenuSchoolKey = signal<string | null>(null);
 
   isMySchools = computed(() => this.routingService.matchedPatternId() === Views.MySchools);
 
@@ -143,6 +146,20 @@ export class SchoolListComponent {
     this.limit.set(50);
   }
 
+  schoolKey(school: School): string {
+    return school.docId || school.schoolId;
+  }
+
+  toggleSchoolMenu(event: MouseEvent, key: string): void {
+    event.stopPropagation();
+    event.preventDefault();
+    this.openMenuSchoolKey.update((current) => (current === key ? null : key));
+  }
+
+  closeSchoolMenu(): void {
+    this.openMenuSchoolKey.set(null);
+  }
+
   // Build the edit link for a school, using the correct base path.
   editLink(school: School): string {
     const id = school.docId || school.schoolId;
@@ -152,6 +169,114 @@ export class SchoolListComponent {
     return `/schools/${encodeURIComponent(id)}/edit`;
   }
 
+  userIsSchoolManager(school: School): boolean {
+    const u = this.stateService.user();
+    if (!u) return false;
+    const managed = u.schoolsManaged || [];
+    if (
+      (school.schoolId && managed.includes(school.schoolId)) ||
+      (school.docId && managed.includes(school.docId))
+    ) {
+      return true;
+    }
+    const memberDocId = u.member?.docId;
+    if (memberDocId && school.ownerMemberDocId === memberDocId) return true;
+    const insId = u.member?.instructorId;
+    if (
+      insId &&
+      (school.ownerInstructorId === insId ||
+        (school.managerInstructorIds || []).includes(insId))
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  canManageSchool(school: School): boolean {
+    const u = this.stateService.user();
+    return Boolean(u && (u.isAdmin || this.userIsSchoolManager(school)));
+  }
+
+  hasClassCalendar(school: School): boolean {
+    return Boolean(extractGoogleCalendarId(school.schoolClassGoogleCalendarId || ''));
+  }
+
+  hasCheckInEnabled(school: School): boolean {
+    return (
+      this.hasClassCalendar(school) &&
+      school.classCheckInEnabled === true &&
+      this.featureFlags.classCheckInAvailable() &&
+      Boolean(this.calendarRouteSchoolId(school))
+    );
+  }
+
+  private calendarRouteSchoolId(school: School): string {
+    return (school.schoolId || school.docId || '').trim();
+  }
+
+  classCalendarHref(school: School): string {
+    const schoolId = this.calendarRouteSchoolId(school);
+    if (!schoolId || !this.hasClassCalendar(school)) return '';
+    return `/calendar/school/${encodeURIComponent(schoolId)}`;
+  }
+
+  classCheckInHref(school: School): string {
+    const schoolId = this.calendarRouteSchoolId(school);
+    if (!schoolId || !this.hasCheckInEnabled(school)) return '';
+    return `/check-in/school/${encodeURIComponent(schoolId)}`;
+  }
+
+  studentsHref(school: School): string {
+    if (!school.schoolId || !this.canManageSchool(school)) return '';
+    return `/school/${encodeURIComponent(school.schoolId)}/members`;
+  }
+
+  schoolChatHref(school: School): string {
+    if (!school.docId || !school.chatEnabled || !this.canManageSchool(school)) return '';
+    return (
+      this.routingService.hrefForView(Views.SchoolChatChannel, {
+        schoolDocId: school.docId,
+        channelId: 'class-updates',
+      }) || `/chat/${encodeURIComponent(school.docId)}/class-updates`
+    );
+  }
+
+  qrCodesHref(school: School): string {
+    const schoolId = this.calendarRouteSchoolId(school);
+    if (!schoolId || !this.hasCheckInEnabled(school) || !this.canManageSchool(school)) return '';
+    return `/schools/${encodeURIComponent(schoolId)}/qr-codes`;
+  }
+
+  attendanceHref(school: School): string {
+    const schoolId = this.calendarRouteSchoolId(school);
+    if (!schoolId || !this.hasCheckInEnabled(school) || !this.canManageSchool(school)) return '';
+    return `/schools/${encodeURIComponent(schoolId)}/attendance`;
+  }
+
+  checkInSettingsHref(school: School): string {
+    const base = this.attendanceHref(school);
+    return base ? `${base}?tab=settings` : '';
+  }
+
+  licenseRenewalHref(school: School): string {
+    if (!school.schoolId || !school.schoolLicenseExpires || !this.userIsSchoolManager(school)) {
+      return '';
+    }
+    return (
+      this.routingService.hrefForView(Views.SchoolLicensePurchase, {
+        schoolId: school.schoolId,
+      }) || `/school-license/${encodeURIComponent(school.schoolId)}`
+    );
+  }
+
+  publicListingHref(school: School): string {
+    if (!school.schoolId) return '';
+    return (
+      this.routingService.hrefForView(Views.SchoolView, {
+        schoolId: school.schoolId,
+      }) || `/school/${encodeURIComponent(school.schoolId)}`
+    );
+  }
 
   // Ensure a URL has a protocol prefix.
   ensureHttps(url: string): string {

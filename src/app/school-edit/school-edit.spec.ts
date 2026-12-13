@@ -21,6 +21,7 @@ import { User } from 'firebase/auth';
 import { CountryCode } from '../country-codes';
 import { provideNavigationTreeStub } from '../navigation-tree.testing';
 import { MarkdownEditor } from '../markdown-editor/markdown-editor';
+import { SchoolChatService } from '../school-chat/school-chat.service';
 
 @Component({
   selector: 'app-markdown-editor',
@@ -104,6 +105,12 @@ describe('SchoolEditComponent', () => {
           },
         },
         { provide: FIREBASE_APP, useValue: {} },
+        {
+          provide: SchoolChatService,
+          useValue: {
+            toggleSchoolChat: vi.fn().mockResolvedValue(undefined),
+          },
+        },
         {
           provide: ROUTING_CONFIG,
           useValue: {
@@ -504,7 +511,7 @@ describe('SchoolEditComponent', () => {
       expect(hrefByText('Class Calendar')).toBe('/calendar/school/S001');
       expect(hrefByText('Class Check-In')).toBe('/check-in/school/S001');
       expect(hrefByText('Check-In Settings')).toBe('/schools/S001/attendance?tab=settings');
-      expect(hrefByText('Check-In QR Codes')).toBe('/schools/S001/attendance?tab=qr');
+      expect(hrefByText('Check-In QR Codes')).toBe('/schools/S001/qr-codes');
       expect(hrefByText('Attendance Roster')).toBe('/schools/S001/attendance?tab=roster');
       expect(hrefByText('Student Balances')).toBe('/schools/S001/attendance?tab=students');
     });

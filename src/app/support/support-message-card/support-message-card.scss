@@ -155,6 +155,39 @@
   color: v.$text-muted;
 }
 
+.email-metadata-list {
+  margin: 0;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid v.$border-color-light;
+  border-radius: 5px;
+  background-color: v.$theme-bg-color;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  font-size: 0.8rem;
+  line-height: 1.35;
+}
+
+.email-metadata-row {
+  display: flex;
+  align-items: baseline;
+  gap: 0.35rem;
+  min-width: 0;
+
+  dt {
+    color: v.$text-muted;
+    font-weight: 600;
+    flex-shrink: 0;
+  }
+
+  dd {
+    margin: 0;
+    color: v.$text-secondary;
+    word-break: break-word;
+    min-width: 0;
+  }
+}
+
 .message-body {
   color: v.$text-primary;
   line-height: 1.5;

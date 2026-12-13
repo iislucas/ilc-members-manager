@@ -60,6 +60,9 @@ export class SupportMessageCardComponent implements AfterViewInit {
   readonly canEdit = input<boolean>(false);
   readonly showChannel = input<boolean>(false);
   readonly requesterEmail = input<string>('');
+  readonly threadSubject = input<string>('');
+  readonly threadEmailTo = input<string>('');
+  readonly threadEmailCc = input<readonly string[]>([]);
   readonly attachmentUrls = input<Record<string, string>>({});
   readonly attachmentLoadErrors = input<Record<string, boolean>>({});
   readonly canDeleteAttachments = input<boolean>(false);
@@ -98,6 +101,39 @@ export class SupportMessageCardComponent implements AfterViewInit {
   readonly plainEmailTokens = computed<PlainTextToken[]>(() =>
     this.isEmailMessage() ? tokenizePlainTextWithLinks(this.message().bodyText) : [],
   );
+
+  readonly emailHeaders = computed<Array<{ label: string; value: string }>>(() => {
+    if (this.viewerRole() !== 'admin' || !this.isEmailMessage()) {
+      return [];
+    }
+    const msg = this.message();
+    const meta = msg.emailMetadata;
+    const fallbackFrom =
+      msg.authorName &&
+      msg.authorEmail &&
+      msg.authorName.toLowerCase() !== msg.authorEmail.toLowerCase()
+        ? `${msg.authorName} <${msg.authorEmail}>`
+        : msg.authorEmail || msg.authorName || '';
+    const from = (meta?.from || fallbackFrom).trim();
+    const defaultTo =
+      msg.authorRole === SupportMessageAuthorRole.Admin
+        ? this.requesterEmail()
+        : this.threadEmailTo() || 'web-helper-team@iliqchuan.com';
+    const to = (meta?.to || defaultTo || '').trim();
+    const cc = (meta?.cc || this.threadEmailCc().join(', ') || '').trim();
+    const replyTo = (meta?.replyTo || '').trim();
+    const subject = (meta?.subject || this.threadSubject() || '').trim();
+
+    const rows: Array<{ label: string; value: string }> = [];
+    if (from) rows.push({ label: 'From', value: from });
+    if (to) rows.push({ label: 'To', value: to });
+    if (cc) rows.push({ label: 'Cc', value: cc });
+    if (replyTo && replyTo.toLowerCase() !== from.toLowerCase()) {
+      rows.push({ label: 'Reply-To', value: replyTo });
+    }
+    if (subject) rows.push({ label: 'Subject', value: subject });
+    return rows;
+  });
 
   readonly hasEditHistory = computed(() => (this.message().editHistory?.length ?? 0) > 0);
   readonly canShowMenu = computed(

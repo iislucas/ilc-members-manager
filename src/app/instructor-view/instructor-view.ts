@@ -134,7 +134,45 @@ export class InstructorViewComponent implements OnInit {
     return `/calendar/instructor/${encodeURIComponent(i.instructorId)}`;
   });
 
-  // Attendance & QR management route for this instructor (or linked school) when check-in is opted in.
+  // Dedicated QR Codes route for this instructor (or linked school) when check-in is opted in.
+  instructorQrCodesHref = computed<string | null>(() => {
+    const user = this.firebaseState.user();
+    const i = this.instructor();
+    if (!user || !i || !this.featureFlags.classCheckInAvailable()) return null;
+
+    const linked = this.linkedSchoolForCalendar();
+    if (linked?.schoolId && linked.classCheckInEnabled === true) {
+      const managesSchool =
+        user.isAdmin ||
+        user.schoolsManaged.includes(linked.docId) ||
+        user.schoolsManaged.includes(linked.schoolId) ||
+        (!!linked.ownerMemberDocId && user.member.docId === linked.ownerMemberDocId) ||
+        (!!user.member.instructorId &&
+          (linked.ownerInstructorId === user.member.instructorId ||
+            (linked.managerInstructorIds || []).includes(user.member.instructorId)));
+      if (!managesSchool) return null;
+      return this.routingService.hrefForView(Views.SchoolQrCodes, {
+        schoolId: linked.schoolId,
+      });
+    }
+
+    if (
+      !i.instructorId ||
+      i.classCheckInEnabled !== true ||
+      !extractGoogleCalendarId(i.publicClassGoogleCalendarId || '')
+    ) {
+      return null;
+    }
+    const isOwnInstructorProfile =
+      (!!i.docId && user.member.docId === i.docId) ||
+      (!!i.instructorId && user.member.instructorId === i.instructorId);
+    if (!isOwnInstructorProfile && !user.isAdmin) return null;
+    return this.routingService.hrefForView(Views.InstructorQrCodes, {
+      instructorId: i.instructorId,
+    });
+  });
+
+  // Attendance & Balances management route for this instructor (or linked school) when check-in is opted in.
   instructorAttendanceHref = computed<string | null>(() => {
     const user = this.firebaseState.user();
     const i = this.instructor();

@@ -184,4 +184,54 @@ describe('SchoolListComponent', () => {
     expect(component.schools().map((s) => s.schoolId)).toEqual(['SCH-3']);
     expect(component.managerFilterLabel()).toBe('Managed by (US200) Buyer Owner');
   });
+
+  it('shows only Class Calendar and Check In inline and places school sub-links in the ... menu', () => {
+    const s = initSchool();
+    s.docId = 'school-checkin';
+    s.schoolId = 'SCH-PARIS';
+    s.schoolName = 'ILC Paris';
+    s.schoolClassGoogleCalendarId = 'paris@group.calendar.google.com';
+    s.classCheckInEnabled = true;
+    s.chatEnabled = true;
+    s.schoolLicenseExpires = '2027-01-01';
+    mockDataManagerService.schools.setEntries([s]);
+    (mockFirebaseStateService.user as unknown as WritableSignal<unknown>).set({
+      isAdmin: true,
+      schoolsManaged: ['school-checkin'],
+      member: { ...initMember(), docId: 'admin-doc' },
+    });
+    fixture.detectChanges();
+
+    const quickLinks = Array.from(
+      fixture.nativeElement.querySelectorAll('.school-quick-links a.subtle-button'),
+    ) as HTMLAnchorElement[];
+    expect(quickLinks.map((a) => a.textContent?.trim())).toEqual([
+      'Class Calendar',
+      'Check In',
+    ]);
+    expect(quickLinks[0].getAttribute('href')).toBe('/calendar/school/SCH-PARIS');
+    expect(quickLinks[1].getAttribute('href')).toBe('/check-in/school/SCH-PARIS');
+
+    const trigger = fixture.nativeElement.querySelector(
+      '.school-menu-trigger',
+    ) as HTMLButtonElement;
+    expect(trigger).toBeTruthy();
+    trigger.click();
+    fixture.detectChanges();
+
+    const menuLinks = Array.from(
+      fixture.nativeElement.querySelectorAll('.school-actions-menu a.menu-item'),
+    ) as HTMLAnchorElement[];
+    const hrefByLabel = (label: string) =>
+      menuLinks.find((a) => a.textContent?.includes(label))?.getAttribute('href');
+
+    expect(hrefByLabel('Edit School')).toBe('/schools/school-checkin/edit');
+    expect(hrefByLabel('Students')).toBe('/school/SCH-PARIS/members');
+    expect(hrefByLabel('School Chat')).toBe('/chat/school-checkin/class-updates');
+    expect(hrefByLabel('QR Codes')).toBe('/schools/SCH-PARIS/qr-codes');
+    expect(hrefByLabel('Attendance & Balances')).toBe('/schools/SCH-PARIS/attendance');
+    expect(hrefByLabel('Check-In Settings')).toBe('/schools/SCH-PARIS/attendance?tab=settings');
+    expect(hrefByLabel('Renew License')).toBe('/school-license/SCH-PARIS');
+    expect(hrefByLabel('View Public Listing')).toBe('/school/SCH-PARIS');
+  });
 });

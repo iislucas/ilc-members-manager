@@ -90,6 +90,7 @@ lazyAll(() => require('./instructor-students') as typeof import('./instructor-st
 ]);
 
 lazy(() => require('./send-push') as typeof import('./send-push'), 'sendPushOnNotification');
+lazy(() => require('./send-push') as typeof import('./send-push'), 'sendPushOnSupportNotificationUpdated');
 
 lazyAll(() => require('./backup') as typeof import('./backup'), [
   'scheduledBackup',
@@ -236,6 +237,18 @@ lazyAll(() => require('./support/support-actions') as typeof import('./support/s
   'linkSupportThreadMember',
   'markSupportThreadRead',
   'deleteSupportAttachment',
+  'purgeExpiredDeletedSupportThreads',
+  'mergeSupportThreads',
+  'splitSupportThread',
+  'updateSupportThreadParticipants',
+]);
+
+lazyAll(() => require('./support/support-ai') as typeof import('./support/support-ai'), [
+  'analyzeSupportThreadWithAi',
+  'suggestSupportMergeCandidates',
+  'suggestSupportThreadSplit',
+  'getSupportAiSkill',
+  'saveSupportAiSkill',
 ]);
 
 lazyAll(

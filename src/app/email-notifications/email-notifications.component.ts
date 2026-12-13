@@ -1810,10 +1810,57 @@ export class EmailNotificationsComponent {
     }
   }
 
-  // --- MULTI-SELECT & BATCH DELETION ---
+  // --- MULTI-SELECT, LAYOUT MODE & DELETION ---
+  logsLayoutMode = signal<'auto' | 'dense' | 'table'>('auto');
   selectedMailIds = signal<Set<string>>(new Set());
   isDeleting = signal<boolean>(false);
   deleteActionFeedback = signal<{ success: boolean; message: string } | null>(null);
+
+  setLogsLayoutMode(mode: 'auto' | 'dense' | 'table') {
+    this.logsLayoutMode.set(mode);
+  }
+
+  private findMailDoc(mailId: string): MailQueueDoc | undefined {
+    const selected = this.selectedLog();
+    if (selected?.docId === mailId) return selected;
+    return this.mailLogs().find((l) => l.docId === mailId);
+  }
+
+  formatMailRecipient(mail: MailQueueDoc): string {
+    return Array.isArray(mail.to) ? mail.to.join(', ') : (mail.to || '').trim();
+  }
+
+  private formatMailShortSummary(mail: MailQueueDoc | undefined, fallbackId: string): string {
+    if (!mail) return `"${fallbackId}"`;
+    const to = this.formatMailRecipient(mail);
+    const subject = (mail.message?.subject || mail.subject || '').trim();
+    const date = this.formatLogTimestamp(mail.createdAt || mail.delivery?.startTime);
+    const parts: string[] = [];
+    if (to) parts.push(`to ${to}`);
+    if (subject) parts.push(`"${subject}"`);
+    if (date && date !== '—') parts.push(`(${date})`);
+    return parts.length > 0 ? parts.join(' — ') : `"${fallbackId}"`;
+  }
+
+  buildSingleDeleteConfirmMessage(mail: MailQueueDoc | undefined, fallbackId: string): string {
+    if (!mail) {
+      return `Are you sure you want to delete email "${fallbackId}" from the queue?`;
+    }
+    const to = this.formatMailRecipient(mail) || '(No recipient)';
+    const subject = (mail.message?.subject || mail.subject || '').trim() || '(No Subject)';
+    const date = this.formatLogTimestamp(mail.createdAt || mail.delivery?.startTime);
+    const lines = [
+      'Are you sure you want to delete this email from the queue?',
+      '',
+      `To: ${to}`,
+      `Subject: ${subject}`,
+    ];
+    if (date && date !== '—') {
+      lines.push(`Date: ${date}`);
+    }
+    lines.push('', 'This action cannot be undone.');
+    return lines.join('\n');
+  }
 
   isAllSelected = computed(() => {
     const logs = this.filteredMailLogs().map((l) => l.docId).filter((id): id is string => Boolean(id));
@@ -1878,7 +1925,22 @@ export class EmailNotificationsComponent {
     const ids = Array.from(this.selectedMailIds());
     if (ids.length === 0) return;
 
-    const confirmMsg = `Are you sure you want to delete ${ids.length} selected email queue item(s)? This action cannot be undone.`;
+    let confirmMsg: string;
+    if (ids.length === 1) {
+      confirmMsg = this.buildSingleDeleteConfirmMessage(this.findMailDoc(ids[0]), ids[0]);
+    } else {
+      const previewLines = ids.slice(0, 3).map((id) => `• ${this.formatMailShortSummary(this.findMailDoc(id), id)}`);
+      if (ids.length > 3) {
+        previewLines.push(`• ...and ${ids.length - 3} more`);
+      }
+      confirmMsg = [
+        `Are you sure you want to delete ${ids.length} selected email queue item(s)?`,
+        '',
+        ...previewLines,
+        '',
+        'This action cannot be undone.',
+      ].join('\n');
+    }
     if (!window.confirm(confirmMsg)) return;
 
     this.isDeleting.set(true);
@@ -1912,9 +1974,11 @@ export class EmailNotificationsComponent {
     }
     if (!mailId) return;
 
-    const confirmMsg = `Are you sure you want to delete email "${mailId}" from the queue?`;
+    const mailDoc = this.findMailDoc(mailId);
+    const confirmMsg = this.buildSingleDeleteConfirmMessage(mailDoc, mailId);
     if (!window.confirm(confirmMsg)) return;
 
+    const label = this.formatMailShortSummary(mailDoc, mailId);
     this.isDeleting.set(true);
     this.deleteActionFeedback.set(null);
 
@@ -1923,12 +1987,14 @@ export class EmailNotificationsComponent {
       if (res.skippedCount > 0) {
         this.deleteActionFeedback.set({
           success: false,
-          message: `Cannot delete mail "${mailId}": currently being processed by the delivery courier.`,
+          message: `Cannot delete email (${label}): currently being processed by the delivery courier.`,
         });
       } else {
         this.deleteActionFeedback.set({
           success: true,
-          message: `Email "${mailId}" deleted successfully.`,
+          message: mailDoc
+            ? `Email (${label}) deleted successfully.`
+            : `Email "${mailId}" deleted successfully.`,
         });
         if (this.selectedLog()?.docId === mailId) {
           this.selectedLog.set(null);
@@ -2067,18 +2133,34 @@ export class EmailNotificationsComponent {
   }
 
   formatLogTimestamp(val: unknown): string {
-    if (!val) return '—';
+    const date = this.parseLogDate(val);
+    if (date) return date.toLocaleString();
+    if (typeof val === 'string' || typeof val === 'number') return String(val);
+    return '—';
+  }
+
+  formatCompactLogTimestamp(val: unknown): string {
+    const date = this.parseLogDate(val);
+    if (!date) return '—';
+    return date.toLocaleString(undefined, {
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  }
+
+  private parseLogDate(val: unknown): Date | null {
+    if (!val) return null;
     if (typeof (val as { toDate?: () => Date }).toDate === 'function') {
-      return (val as { toDate: () => Date }).toDate().toLocaleString();
+      const d = (val as { toDate: () => Date }).toDate();
+      return isNaN(d.getTime()) ? null : d;
     }
     if (typeof val === 'string' || typeof val === 'number') {
-      try {
-        return new Date(val).toLocaleString();
-      } catch {
-        return String(val);
-      }
+      const d = new Date(val);
+      return isNaN(d.getTime()) ? null : d;
     }
-    return '—';
+    return null;
   }
 }
 

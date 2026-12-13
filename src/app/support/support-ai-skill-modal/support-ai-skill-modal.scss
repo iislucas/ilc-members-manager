@@ -1,0 +1,166 @@
+@use "../../../scss_variables" as v;
+
+.support-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  background-color: rgba(0, 0, 0, 0.48);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  box-sizing: border-box;
+}
+
+.support-modal {
+  width: 100%;
+  max-width: 720px;
+  max-height: 90dvh;
+  display: flex;
+  flex-direction: column;
+  border-radius: 10px;
+  border: 1px solid v.$border-color-light;
+  background-color: v.$theme-bg-color;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.25);
+  overflow: hidden;
+}
+
+.support-modal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.9rem 1rem 0.75rem;
+  border-bottom: 1px solid v.$border-color-light;
+}
+
+.support-modal-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 0;
+
+  h3 {
+    margin: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-size: 1.05rem;
+    color: v.$text-primary;
+  }
+}
+
+.support-modal-subtitle {
+  margin: 0;
+  font-size: 0.85rem;
+  color: v.$text-secondary;
+}
+
+.support-modal-body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 0.85rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.skill-saved-notice {
+  margin: 0;
+  padding: 0.55rem 0.75rem;
+}
+
+.skill-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.skill-label {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: v.$text-primary;
+}
+
+.skill-hint {
+  margin: 0;
+  font-size: 0.82rem;
+  color: v.$text-muted;
+  line-height: 1.4;
+}
+
+.skill-textarea {
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  font-family: inherit;
+  font-size: 0.9rem;
+  line-height: 1.45;
+  padding: 0.6rem 0.7rem;
+  border-radius: 6px;
+  border: 1px solid v.$theme-border-color;
+  resize: vertical;
+  min-height: 150px;
+}
+
+.skill-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  font-size: 0.78rem;
+  color: v.$text-muted;
+}
+
+.skill-base-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid v.$border-color-light;
+}
+
+.skill-base-toggle {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.3rem 0.5rem;
+  font-size: 0.85rem;
+}
+
+.skill-chevron {
+  transition: transform 0.15s ease;
+
+  &.open {
+    transform: rotate(90deg);
+  }
+}
+
+.skill-base-viewer {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.75rem 0.85rem;
+  border-radius: 6px;
+  border: 1px solid v.$border-color-light;
+  background-color: v.$separator-color;
+  font-size: 0.86rem;
+}
+
+.support-modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  padding: 0.75rem 1rem;
+  border-top: 1px solid v.$border-color-light;
+  background-color: v.$separator-color;
+}
+
+@media (max-width: 600px) {
+  .support-modal-backdrop {
+    padding: 0.5rem;
+  }
+}

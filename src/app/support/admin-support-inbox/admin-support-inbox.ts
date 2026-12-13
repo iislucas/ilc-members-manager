@@ -17,28 +17,45 @@ import { AppPathPatterns, Views } from '../../app.config';
 import { IconComponent } from '../../icons/icon.component';
 import { SpinnerComponent } from '../../spinner/spinner.component';
 import { ActivityBarComponent } from '../../activity-bar/activity-bar.component';
+import { SupportMergeModalComponent } from '../support-merge-modal/support-merge-modal';
+import { SupportAiSkillModalComponent } from '../support-ai-skill-modal/support-ai-skill-modal';
 import {
   FEATURE_ROLLOUT_STAGE_LABELS,
   FeatureRolloutStage,
 } from '../../../../functions/src/data-model/feature-flags';
 import {
+  MergeSupportThreadsResponse,
   SUPPORT_CATEGORY_LABELS,
   SupportChannel,
+  SupportStatusAction,
   SupportThread,
   SupportThreadStatus,
+  getAdditionalParticipantEmails,
   getAdminDisplaySubject,
   getAdminReferenceSubject,
+  supportDaysUntilPurge,
 } from '../../../../functions/src/data-model/support';
 
-export type SupportInboxTab = 'unassigned' | 'mine' | 'all' | 'completed' | 'archived';
+export type SupportInboxTab = 'unassigned' | 'mine' | 'all' | 'completed' | 'deleted';
 
 @Component({
   selector: 'app-admin-support-inbox',
   standalone: true,
-  imports: [CommonModule, FormsModule, IconComponent, SpinnerComponent, ActivityBarComponent],
+  imports: [
+    CommonModule,
+    FormsModule,
+    IconComponent,
+    SpinnerComponent,
+    ActivityBarComponent,
+    SupportMergeModalComponent,
+    SupportAiSkillModalComponent,
+  ],
   templateUrl: './admin-support-inbox.html',
   styleUrl: './admin-support-inbox.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: {
+    '(document:keydown.escape)': 'closeThreadMenu()',
+  },
 })
 export class AdminSupportInboxComponent implements OnInit {
   private supportService = inject(SupportService);
@@ -55,6 +72,8 @@ export class AdminSupportInboxComponent implements OnInit {
   readonly rolloutStageLabels = FEATURE_ROLLOUT_STAGE_LABELS;
   readonly adminDisplaySubject = getAdminDisplaySubject;
   readonly adminReferenceSubject = getAdminReferenceSubject;
+  readonly additionalParticipantEmails = getAdditionalParticipantEmails;
+  readonly daysUntilPurge = supportDaysUntilPurge;
 
   readonly featureSettingsHref = computed(() =>
     this.routingService.hrefForView(Views.Settings, { tab: 'features' }),
@@ -64,8 +83,11 @@ export class AdminSupportInboxComponent implements OnInit {
   readonly isLoading = signal(true);
   readonly errorMessage = signal('');
   readonly statusMessage = signal('');
-  readonly isSyncing = signal(false);
-  readonly claimingThreadId = signal<string | null>(null);
+  readonly openMenuThreadId = signal<string | null>(null);
+  readonly busyThreadId = signal<string | null>(null);
+  readonly busyActionLabel = signal('Updating conversation...');
+  readonly mergeModalThread = signal<SupportThread | null>(null);
+  readonly showAiSkillModal = signal(false);
 
   readonly activeTab = signal<SupportInboxTab>('unassigned');
   readonly searchQuery = signal('');
@@ -103,8 +125,13 @@ export class AdminSupportInboxComponent implements OnInit {
     () => this.threads().filter((t) => t.status === SupportThreadStatus.Completed).length,
   );
 
-  readonly archivedCount = computed(
-    () => this.threads().filter((t) => t.status === SupportThreadStatus.Archived).length,
+  readonly deletedCount = computed(
+    () =>
+      this.threads().filter(
+        (t) =>
+          t.status === SupportThreadStatus.Deleted ||
+          t.status === SupportThreadStatus.Archived,
+      ).length,
   );
 
   readonly filteredThreads = computed(() => {
@@ -134,7 +161,13 @@ export class AdminSupportInboxComponent implements OnInit {
         return false;
       }
       if (tab === 'completed' && t.status !== SupportThreadStatus.Completed) return false;
-      if (tab === 'archived' && t.status !== SupportThreadStatus.Archived) return false;
+      if (
+        tab === 'deleted' &&
+        t.status !== SupportThreadStatus.Deleted &&
+        t.status !== SupportThreadStatus.Archived
+      ) {
+        return false;
+      }
 
       if (ch !== 'all' && t.channel !== ch) return false;
 
@@ -144,9 +177,11 @@ export class AdminSupportInboxComponent implements OnInit {
           t.requesterSpecifiedSubject,
           t.requesterName,
           t.requesterEmail,
+          ...(t.participantEmails || []),
           t.memberId || '',
           t.assigneeName || '',
           t.lastMessagePreview,
+          t.isSpam ? 'spam' : '',
         ]
           .join(' ')
           .toLowerCase();
@@ -163,9 +198,12 @@ export class AdminSupportInboxComponent implements OnInit {
       urlTab === 'mine' ||
       urlTab === 'all' ||
       urlTab === 'completed' ||
-      urlTab === 'archived'
+      urlTab === 'deleted'
     ) {
       this.activeTab.set(urlTab);
+    } else if (urlTab === 'archived') {
+      // Legacy ?tab=archived links map cleanly to Completed
+      this.activeTab.set('completed');
     }
 
     const unsub = this.supportService.watchAdminThreads(
@@ -183,6 +221,7 @@ export class AdminSupportInboxComponent implements OnInit {
   }
 
   selectTab(tab: SupportInboxTab): void {
+    this.openMenuThreadId.set(null);
     this.activeTab.set(tab);
     this.routingService.signals[Views.AdminSupportInbox]?.urlParams?.tab?.set(tab);
   }
@@ -195,10 +234,24 @@ export class AdminSupportInboxComponent implements OnInit {
     this.routingService.navigateTo(`admin/support/${threadId}`);
   }
 
+  toggleThreadMenu(event: Event, threadId: string): void {
+    event.preventDefault();
+    event.stopPropagation();
+    this.openMenuThreadId.update((current) => (current === threadId ? null : threadId));
+  }
+
+  closeThreadMenu(): void {
+    if (this.openMenuThreadId() !== null) {
+      this.openMenuThreadId.set(null);
+    }
+  }
+
   async quickAccept(event: Event, thread: SupportThread): Promise<void> {
     event.preventDefault();
     event.stopPropagation();
-    this.claimingThreadId.set(thread.docId);
+    this.openMenuThreadId.set(null);
+    this.busyThreadId.set(thread.docId);
+    this.busyActionLabel.set('Assigning conversation...');
     this.errorMessage.set('');
     this.statusMessage.set('');
     try {
@@ -210,31 +263,100 @@ export class AdminSupportInboxComponent implements OnInit {
         err instanceof Error ? err.message : 'Failed to accept conversation.',
       );
     } finally {
-      this.claimingThreadId.set(null);
+      this.busyThreadId.set(null);
     }
   }
 
-  async syncEmailNow(): Promise<void> {
-    this.isSyncing.set(true);
+  async acceptThreadFromMenu(event: Event, thread: SupportThread, force = false): Promise<void> {
+    event.preventDefault();
+    event.stopPropagation();
+    this.openMenuThreadId.set(null);
+    this.busyThreadId.set(thread.docId);
+    this.busyActionLabel.set(force ? 'Taking over conversation...' : 'Assigning conversation...');
     this.errorMessage.set('');
     this.statusMessage.set('');
     try {
-      const res = await this.supportService.manualSyncEmails();
-      if (!res.configured) {
+      await this.supportService.claimThread({ threadId: thread.docId, force });
+      this.statusMessage.set(
+        force
+          ? `Took over "${this.adminDisplaySubject(thread)}".`
+          : `Accepted "${this.adminDisplaySubject(thread)}".`,
+      );
+    } catch (err: unknown) {
+      this.errorMessage.set(
+        err instanceof Error ? err.message : 'Failed to assign conversation.',
+      );
+    } finally {
+      this.busyThreadId.set(null);
+    }
+  }
+
+  async runThreadStatusAction(
+    event: Event,
+    thread: SupportThread,
+    action: SupportStatusAction,
+  ): Promise<void> {
+    event.preventDefault();
+    event.stopPropagation();
+    this.openMenuThreadId.set(null);
+    this.busyThreadId.set(thread.docId);
+    this.busyActionLabel.set(
+      action === 'complete'
+        ? 'Marking complete...'
+        : action === 'mark_spam'
+          ? 'Marking as spam...'
+          : action === 'delete' || action === 'archive'
+            ? 'Moving to Deleted...'
+            : action === 'reopen'
+              ? 'Reopening conversation...'
+              : 'Releasing to queue...',
+    );
+    this.errorMessage.set('');
+    this.statusMessage.set('');
+    try {
+      await this.supportService.updateStatus({ threadId: thread.docId, action });
+      const title = this.adminDisplaySubject(thread);
+      if (action === 'complete') {
+        this.statusMessage.set(`Marked "${title}" complete.`);
+      } else if (action === 'mark_spam') {
         this.statusMessage.set(
-          res.message ||
-            'Inbound email sync is ready once GMAIL_SUPPORT_CREDENTIALS secret is configured.',
+          `Marked "${title}" as spam and moved to Deleted (auto-deletes in 30 days).`,
         );
+      } else if (action === 'delete' || action === 'archive') {
+        this.statusMessage.set(`Moved "${title}" to Deleted (auto-deletes in 30 days).`);
+      } else if (action === 'reopen') {
+        this.statusMessage.set(`Reopened "${title}".`);
       } else {
-        this.statusMessage.set(
-          `Email sync complete: ${res.processedCount} new message(s), ${res.skippedCount} skipped.`,
-        );
+        this.statusMessage.set(`Released "${title}" back to the unassigned queue.`);
       }
     } catch (err: unknown) {
-      this.errorMessage.set(err instanceof Error ? err.message : 'Email sync failed.');
+      this.errorMessage.set(
+        err instanceof Error ? err.message : 'Failed to update conversation status.',
+      );
     } finally {
-      this.isSyncing.set(false);
+      this.busyThreadId.set(null);
     }
+  }
+
+  openMergeFromMenu(event: Event, thread: SupportThread): void {
+    event.preventDefault();
+    event.stopPropagation();
+    this.openMenuThreadId.set(null);
+    this.errorMessage.set('');
+    this.statusMessage.set('');
+    this.mergeModalThread.set(thread);
+  }
+
+  onMergedFromInbox(res: MergeSupportThreadsResponse): void {
+    this.mergeModalThread.set(null);
+    this.statusMessage.set(
+      `Merged ${res.movedMessageCount} message${res.movedMessageCount === 1 ? '' : 's'} into target conversation.`,
+    );
+    this.openThread(res.targetThreadId);
+  }
+
+  isDeletedStatus(status: SupportThreadStatus): boolean {
+    return status === SupportThreadStatus.Deleted || status === SupportThreadStatus.Archived;
   }
 
   statusLabel(thread: SupportThread): string {
@@ -249,8 +371,9 @@ export class AdminSupportInboxComponent implements OnInit {
           : 'Waiting on reply';
       case SupportThreadStatus.Completed:
         return 'Completed';
+      case SupportThreadStatus.Deleted:
       case SupportThreadStatus.Archived:
-        return 'Archived';
+        return 'Deleted';
       default:
         return thread.status;
     }

@@ -49,18 +49,17 @@
       type="button"
       role="tab"
       class="pill-tab"
-      data-label="Archived"
-      [class.active]="activeTab() === 'archived'"
-      [attr.aria-selected]="activeTab() === 'archived'"
-      (click)="selectTab('archived')"
+      data-label="Deleted"
+      [class.active]="activeTab() === 'deleted'"
+      [attr.aria-selected]="activeTab() === 'deleted'"
+      (click)="selectTab('deleted')"
     >
-      Archived ({{ archivedCount() }})
+      Deleted ({{ deletedCount() }})
     </button>
   </div>
 
-  <!-- Compact toolbar: rollout stage link (when not Public) + Sync Email -->
-  <div class="inbox-toolbar">
-    @if (featureFlags.supportChatStage() !== FeatureRolloutStage.Public) {
+  @if (featureFlags.supportChatStage() !== FeatureRolloutStage.Public) {
+    <div class="inbox-toolbar">
       <a
         class="button subtle-button"
         [href]="featureSettingsHref()"
@@ -69,14 +68,45 @@
         <span class="admin-chip">Rollout: {{ rolloutStageLabels[featureFlags.supportChatStage()] }}</span>
         <span>Manage</span>
       </a>
-    }
+    </div>
+  }
 
-    <button type="button" [disabled]="isSyncing()" (click)="syncEmailNow()">
-      <app-icon name="sync" width="18px" height="18px"></app-icon>
-      <span>{{ isSyncing() ? 'Syncing...' : 'Sync Email' }}</span>
+  <!-- Standard global search header -->
+  <div class="list-search-header inbox-search-header">
+    <div class="search-box">
+      <app-icon name="search" class="search-icon"></app-icon>
+      <input
+        type="text"
+        placeholder="Search by name, email, member ID, or subject..."
+        [ngModel]="searchQuery()"
+        (ngModelChange)="searchQuery.set($event)"
+      />
+    </div>
+    <select
+      aria-label="Filter by channel"
+      [ngModel]="channelFilter()"
+      (ngModelChange)="channelFilter.set($event)"
+    >
+      <option value="all">All Channels</option>
+      <option [value]="SupportChannel.Email">Email (web-helper-team)</option>
+      <option [value]="SupportChannel.InApp">In-App Chat</option>
+    </select>
+    <button
+      type="button"
+      class="subtle-button inbox-ai-guidelines-btn"
+      title="View or edit AI reply drafting guidelines"
+      (click)="showAiSkillModal.set(true)"
+    >
+      <app-icon name="auto_awesome" width="16px" height="16px"></app-icon>
+      <span>AI Guidelines</span>
     </button>
   </div>
-  <app-activity-bar [active]="isSyncing()" label="Syncing email..."></app-activity-bar>
+
+  @if (activeTab() === 'deleted') {
+    <p class="deleted-retention-note">
+      Deleted and spam conversations stay here for 30 days before being permanently deleted.
+    </p>
+  }
 
   @if (errorMessage()) {
     <div class="error-container" role="alert">
@@ -96,28 +126,6 @@
     </div>
   }
 
-  <!-- Standard global search header -->
-  <div class="list-search-header">
-    <div class="search-box">
-      <app-icon name="search" class="search-icon"></app-icon>
-      <input
-        type="search"
-        placeholder="Search by name, email, member ID, or subject..."
-        [ngModel]="searchQuery()"
-        (ngModelChange)="searchQuery.set($event)"
-      />
-    </div>
-    <select
-      aria-label="Filter by channel"
-      [ngModel]="channelFilter()"
-      (ngModelChange)="channelFilter.set($event)"
-    >
-      <option value="all">All Channels</option>
-      <option [value]="SupportChannel.Email">Email (web-helper-team)</option>
-      <option [value]="SupportChannel.InApp">In-App Chat</option>
-    </select>
-  </div>
-
   @if (isLoading()) {
     <app-spinner>Loading support conversations...</app-spinner>
   } @else if (filteredThreads().length === 0) {
@@ -134,6 +142,10 @@
               <h3>No conversations assigned to you</h3>
               <p>Click "I'll handle this" on an unassigned conversation or ask a teammate to hand one off to you.</p>
             }
+            @case ('deleted') {
+              <h3>No deleted conversations</h3>
+              <p>Deleted and spam conversations are kept here for 30 days before permanent removal.</p>
+            }
             @default {
               <h3>No conversations match your filters</h3>
               <p>Try switching tabs or clearing your search query.</p>
@@ -145,47 +157,188 @@
   } @else {
     <div class="inbox-thread-list">
       @for (thread of filteredThreads(); track thread.docId) {
-        <a
+        @let isBusy = busyThreadId() === thread.docId;
+        @let isMenuOpen = openMenuThreadId() === thread.docId;
+        @let isDeleted = isDeletedStatus(thread.status);
+        <div
           class="inbox-thread-row"
           [class.unread]="thread.unreadByAdmin"
-          [href]="threadHref(thread.docId)"
+          [class.menu-open]="isMenuOpen"
         >
-          <div class="thread-top">
-            <div class="thread-subject-group">
-              <span class="thread-subject">
-                @if (thread.unreadByAdmin) {
-                  <span class="unread-dot" aria-label="Unread"></span>
+          <div class="thread-row-main">
+            <a class="thread-row-link" [href]="threadHref(thread.docId)">
+              <div class="thread-top">
+                <div class="thread-subject-group">
+                  <span class="thread-subject">
+                    @if (thread.unreadByAdmin) {
+                      <span class="unread-dot" aria-label="Unread"></span>
+                    }
+                    <span class="identifier-chip">
+                      {{ thread.channel === SupportChannel.Email ? 'Email' : 'In-App' }}
+                    </span>
+                    @if (thread.isSpam) {
+                      <span class="spam-chip">Spam</span>
+                    }
+                    <span>{{ adminDisplaySubject(thread) }}</span>
+                  </span>
+                  @if (adminReferenceSubject(thread); as userSubject) {
+                    <span class="thread-alt-subject">User subject: {{ userSubject }}</span>
+                  }
+                </div>
+                <span class="thread-meta">{{ thread.lastMessageAt | date: 'short' }}</span>
+              </div>
+
+              <div class="level-info">
+                <span class="requester-name">{{ thread.requesterName }}</span>
+                <span class="email-chip">{{ thread.requesterEmail }}</span>
+                @let extraEmails = additionalParticipantEmails(thread);
+                @if (extraEmails.length > 0) {
+                  <span
+                    class="identifier-chip"
+                    [title]="'Also on thread: ' + extraEmails.join(', ')"
+                  >
+                    +{{ extraEmails.length }} {{ extraEmails.length === 1 ? 'email' : 'emails' }}
+                  </span>
                 }
-                <span class="identifier-chip">
-                  {{ thread.channel === SupportChannel.Email ? 'Email' : 'In-App' }}
-                </span>
-                <span>{{ adminDisplaySubject(thread) }}</span>
-              </span>
-              @if (adminReferenceSubject(thread); as userSubject) {
-                <span class="thread-alt-subject">User subject: {{ userSubject }}</span>
+                @if (thread.memberId) {
+                  <span class="identifier-chip">{{ thread.memberId }}</span>
+                }
+                @if (thread.hasAttachments) {
+                  <span class="identifier-chip">Attachments</span>
+                }
+                @if (thread.internalNoteCount > 0) {
+                  <span class="admin-chip">{{ thread.internalNoteCount }} internal</span>
+                }
+              </div>
+
+              <p class="thread-preview">{{ thread.lastMessagePreview }}</p>
+            </a>
+
+            <div class="thread-menu-wrap">
+              <button
+                type="button"
+                class="icon-only-button thread-menu-trigger"
+                aria-haspopup="menu"
+                [attr.aria-expanded]="isMenuOpen"
+                aria-label="Conversation actions"
+                title="Conversation actions"
+                [disabled]="isBusy"
+                (click)="toggleThreadMenu($event, thread.docId)"
+              >
+                <app-icon name="more_vert" width="18px" height="18px"></app-icon>
+              </button>
+
+              @if (isMenuOpen) {
+                <div class="menu-overlay transparent" (click)="closeThreadMenu()"></div>
+                <div class="thread-actions-menu" role="menu">
+                  @if (thread.status === SupportThreadStatus.Open) {
+                    <button
+                      type="button"
+                      class="menu-item"
+                      role="menuitem"
+                      (click)="acceptThreadFromMenu($event, thread, false)"
+                    >
+                      <app-icon name="check" width="16px" height="16px"></app-icon>
+                      <span>I'll handle this</span>
+                    </button>
+                  } @else if (
+                    thread.assigneeEmail &&
+                    thread.assigneeEmail !== currentAdminEmail() &&
+                    thread.status !== SupportThreadStatus.Completed &&
+                    !isDeleted
+                  ) {
+                    <button
+                      type="button"
+                      class="menu-item"
+                      role="menuitem"
+                      (click)="acceptThreadFromMenu($event, thread, true)"
+                    >
+                      <app-icon name="person" width="16px" height="16px"></app-icon>
+                      <span>Take Over</span>
+                    </button>
+                  }
+
+                  @if (thread.status !== SupportThreadStatus.Completed && !isDeleted) {
+                    <button
+                      type="button"
+                      class="menu-item"
+                      role="menuitem"
+                      (click)="runThreadStatusAction($event, thread, 'complete')"
+                    >
+                      <app-icon name="check_circle" width="16px" height="16px"></app-icon>
+                      <span>Mark Complete</span>
+                    </button>
+                  } @else {
+                    <button
+                      type="button"
+                      class="menu-item"
+                      role="menuitem"
+                      (click)="runThreadStatusAction($event, thread, 'reopen')"
+                    >
+                      <app-icon name="refresh" width="16px" height="16px"></app-icon>
+                      <span>Reopen</span>
+                    </button>
+                  }
+
+                  @if (
+                    thread.assigneeEmail &&
+                    thread.status !== SupportThreadStatus.Open &&
+                    thread.status !== SupportThreadStatus.Completed &&
+                    !isDeleted
+                  ) {
+                    <button
+                      type="button"
+                      class="menu-item"
+                      role="menuitem"
+                      (click)="runThreadStatusAction($event, thread, 'release')"
+                    >
+                      <app-icon name="undo" width="16px" height="16px"></app-icon>
+                      <span>Release to Queue</span>
+                    </button>
+                  }
+
+                  @if (!isDeleted && !thread.mergedIntoThreadId) {
+                    <button
+                      type="button"
+                      class="menu-item"
+                      role="menuitem"
+                      (click)="openMergeFromMenu($event, thread)"
+                    >
+                      <app-icon name="merge" width="16px" height="16px"></app-icon>
+                      <span>Merge into…</span>
+                    </button>
+                  }
+
+                  @if (!(isDeleted && thread.isSpam)) {
+                    <button
+                      type="button"
+                      class="menu-item danger-item"
+                      role="menuitem"
+                      (click)="runThreadStatusAction($event, thread, 'mark_spam')"
+                    >
+                      <app-icon name="warning" width="16px" height="16px"></app-icon>
+                      <span>Mark as Spam</span>
+                    </button>
+                  }
+
+                  @if (!isDeleted) {
+                    <button
+                      type="button"
+                      class="menu-item danger-item"
+                      role="menuitem"
+                      (click)="runThreadStatusAction($event, thread, 'delete')"
+                    >
+                      <app-icon name="delete" width="16px" height="16px"></app-icon>
+                      <span>Delete</span>
+                    </button>
+                  }
+                </div>
               }
             </div>
-            <span class="thread-meta">{{ thread.lastMessageAt | date: 'short' }}</span>
           </div>
-
-          <div class="level-info">
-            <span class="requester-name">{{ thread.requesterName }}</span>
-            <span class="email-chip">{{ thread.requesterEmail }}</span>
-            @if (thread.memberId) {
-              <span class="identifier-chip">{{ thread.memberId }}</span>
-            }
-            @if (thread.hasAttachments) {
-              <span class="identifier-chip">Attachments</span>
-            }
-            @if (thread.internalNoteCount > 0) {
-              <span class="admin-chip">{{ thread.internalNoteCount }} internal</span>
-            }
-          </div>
-
-          <p class="thread-preview">{{ thread.lastMessagePreview }}</p>
 
           <div class="thread-footer">
-            <div class="level-info">
+            <a class="thread-footer-link level-info" [href]="threadHref(thread.docId)">
               <span
                 class="identifier-chip"
                 [class.status-issue]="thread.status === SupportThreadStatus.Open"
@@ -193,30 +346,46 @@
               >
                 {{ statusLabel(thread) }}
               </span>
+              @if (thread.mergedIntoThreadId) {
+                <span class="tag-chip">Merged</span>
+              }
               <span class="thread-meta">
                 {{ thread.messageCount }} {{ thread.messageCount === 1 ? 'message' : 'messages' }}
               </span>
-            </div>
+              @if (thread.status === SupportThreadStatus.Deleted && thread.purgeAfterAt) {
+                @let daysLeft = daysUntilPurge(thread.purgeAfterAt);
+                <span class="thread-meta">
+                  · {{ daysLeft === 0 ? 'Deletes soon' : 'Deletes in ' + daysLeft + (daysLeft === 1 ? ' day' : ' days') }}
+                </span>
+              }
+            </a>
 
             @if (thread.status === SupportThreadStatus.Open) {
               <button
                 type="button"
-                class="primary-button"
-                [disabled]="claimingThreadId() === thread.docId"
+                class="primary-button quick-accept-btn"
+                [disabled]="isBusy"
                 (click)="quickAccept($event, thread)"
               >
-                {{ claimingThreadId() === thread.docId ? 'Assigning...' : "I'll handle this" }}
+                {{ isBusy ? 'Assigning...' : "I'll handle this" }}
               </button>
             }
           </div>
-          @if (thread.status === SupportThreadStatus.Open) {
-            <app-activity-bar
-              [active]="claimingThreadId() === thread.docId"
-              label="Assigning conversation..."
-            ></app-activity-bar>
-          }
-        </a>
+
+          <app-activity-bar [active]="isBusy" [label]="busyActionLabel()"></app-activity-bar>
+        </div>
       }
     </div>
   }
+
+  <app-support-merge-modal
+    [sourceThread]="mergeModalThread()"
+    (closed)="mergeModalThread.set(null)"
+    (merged)="onMergedFromInbox($event)"
+  ></app-support-merge-modal>
+
+  <app-support-ai-skill-modal
+    [open]="showAiSkillModal()"
+    (closed)="showAiSkillModal.set(false)"
+  ></app-support-ai-skill-modal>
 </div>

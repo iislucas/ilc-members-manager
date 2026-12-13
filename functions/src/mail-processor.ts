@@ -126,10 +126,13 @@ export async function sendSmtpEmail(
   const text = doc.message?.text || doc.text || '';
   const html = doc.message?.html || doc.html || '';
   const to = sanitizeHeaderValue(Array.isArray(doc.to) ? doc.to.join(', ') : doc.to);
+  const rawCc = Array.isArray(doc.cc) ? doc.cc.filter(Boolean).join(', ') : doc.cc || '';
+  const cc = sanitizeHeaderValue(rawCc);
 
   const mailOptions: SendMailOptions = {
     from: formatFromHeader(fromName, fromAddress),
     to,
+    ...(cc ? { cc } : {}),
     replyTo,
     subject,
     text,

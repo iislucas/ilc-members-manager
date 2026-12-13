@@ -285,5 +285,37 @@ describe('EventViewComponent', () => {
     expect(responsesBox.textContent).toContain('Spinning Hands, Chin Na');
     expect(responsesBox.textContent).not.toContain('Optional Blank Question');
   });
+
+  it('shows only Edit Event button inline and moves other management links into the ... menu', async () => {
+    mockFirebaseState.user.set({
+      email: 'owner@ilc.com',
+      isAdmin: true,
+      isFullMember: true,
+      isInstructor: true,
+      member: { docId: 'member-owner-id' },
+    });
+    await component.loadEvent();
+    fixture.detectChanges();
+
+    const actionButtons = Array.from(
+      fixture.nativeElement.querySelectorAll('.actions-section > a.action-button'),
+    ) as HTMLAnchorElement[];
+    expect(actionButtons.map((a) => a.textContent?.trim())).toEqual(['Edit Event']);
+
+    const menuTrigger = fixture.nativeElement.querySelector(
+      '.event-manage-menu-trigger',
+    ) as HTMLButtonElement;
+    expect(menuTrigger).toBeTruthy();
+    menuTrigger.click();
+    fixture.detectChanges();
+
+    const menuLinks = Array.from(
+      fixture.nativeElement.querySelectorAll('.event-manage-menu a.menu-item'),
+    ) as HTMLAnchorElement[];
+    const menuText = menuLinks.map((a) => a.textContent?.trim());
+    expect(menuText).toContain('Registrations (1)');
+    expect(menuText).toContain('Edit Registration Setup');
+    expect(menuText).toContain('Registration Page');
+  });
 });
 

@@ -70,11 +70,12 @@
   flex-direction: column;
   align-items: stretch;
   justify-content: start;
-  overflow-y: auto;
+  overflow: visible;
   padding-top: 0.5em;
 }
 
 .school-card {
+  position: relative;
   display: block;
   border-top: 1px solid #ebebeb;
   padding: v.$card-padding;
@@ -88,8 +89,41 @@
     @include v.row-highlight-active;
   }
 
+  &.menu-open {
+    z-index: 20;
+  }
+
   &.duplicate {
     border-color: #fecaca;
+  }
+
+  .school-card-row {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.5rem;
+  }
+
+  .school-card-main {
+    display: block;
+    flex: 1 1 auto;
+    min-width: 0;
+    text-decoration: none;
+    color: inherit;
+  }
+
+  .school-menu-container {
+    position: relative;
+    flex-shrink: 0;
+    margin-right: -0.35rem;
+  }
+
+  .school-actions-menu {
+    position: absolute;
+    top: calc(100% + 4px);
+    right: 0;
+    z-index: 100;
+    min-width: 13.5em;
   }
 
   .school-header {

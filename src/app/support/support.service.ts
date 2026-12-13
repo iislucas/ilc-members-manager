@@ -29,6 +29,8 @@ import { ACL } from '../../../functions/src/data-model/system';
 import {
   AddSupportInternalNoteRequest,
   AddSupportInternalNoteResponse,
+  AnalyzeSupportThreadRequest,
+  AnalyzeSupportThreadResponse,
   ClaimSupportThreadRequest,
   ClaimSupportThreadResponse,
   CreateSupportThreadRequest,
@@ -37,6 +39,7 @@ import {
   DeleteSupportAttachmentResponse,
   EditSupportMessageRequest,
   EditSupportMessageResponse,
+  GetSupportAiSkillResponse,
   HandoffSupportThreadRequest,
   HandoffSupportThreadResponse,
   LinkSupportThreadMemberRequest,
@@ -45,14 +48,26 @@ import {
   MarkSupportMessagesViewedResponse,
   MarkSupportThreadReadRequest,
   MarkSupportThreadReadResponse,
+  MergeSupportThreadsRequest,
+  MergeSupportThreadsResponse,
   ReplyToSupportThreadRequest,
   ReplyToSupportThreadResponse,
+  SaveSupportAiSkillRequest,
+  SaveSupportAiSkillResponse,
+  SplitSupportThreadRequest,
+  SplitSupportThreadResponse,
+  SuggestSupportMergeRequest,
+  SuggestSupportMergeResponse,
+  SuggestSupportSplitRequest,
+  SuggestSupportSplitResponse,
   SupportAttachment,
   SupportInternalNote,
   SupportMessage,
   SupportThread,
   SupportThreadStatus,
   SyncInboundSupportEmailsResponse,
+  UpdateSupportThreadParticipantsRequest,
+  UpdateSupportThreadParticipantsResponse,
   UpdateSupportThreadStatusRequest,
   UpdateSupportThreadStatusResponse,
   UpdateSupportThreadSubjectRequest,
@@ -219,6 +234,7 @@ export class SupportService {
     const normalizedEmail = (email || '').trim().toLowerCase();
     const cacheKey = `support_threads_${memberDocId || normalizedEmail || 'me'}`;
     const byEmail = new Map<string, SupportThread>();
+    const byParticipant = new Map<string, SupportThread>();
     const byMember = new Map<string, SupportThread>();
     let disposed = false;
     let hasAuthoritativeEmission = false;
@@ -236,6 +252,7 @@ export class SupportService {
       if (disposed) return;
       const merged = new Map<string, SupportThread>();
       for (const [id, t] of byEmail) merged.set(id, t);
+      for (const [id, t] of byParticipant) merged.set(id, t);
       for (const [id, t] of byMember) merged.set(id, t);
       const list = Array.from(merged.values()).sort((a, b) =>
         (b.lastMessageAt || '').localeCompare(a.lastMessageAt || ''),
@@ -267,6 +284,26 @@ export class SupportService {
             byEmail.clear();
             for (const d of snap.docs) {
               byEmail.set(d.id, firestoreDocToSupportThread(d));
+            }
+            emitMerged(Boolean(snap.metadata?.fromCache));
+          },
+          (err) => onError?.(err),
+        ),
+      );
+
+      // Single-field array-contains query requires no composite index; emitMerged sorts by lastMessageAt desc.
+      const qParticipant = query(
+        collection(db, FirestoreCollection.SupportThreads),
+        where('participantEmails', 'array-contains', normalizedEmail),
+        limit(100),
+      );
+      unsubs.push(
+        onSnapshot(
+          qParticipant,
+          (snap) => {
+            byParticipant.clear();
+            for (const d of snap.docs) {
+              byParticipant.set(d.id, firestoreDocToSupportThread(d));
             }
             emitMerged(Boolean(snap.metadata?.fromCache));
           },
@@ -542,6 +579,76 @@ export class SupportService {
     const fn = httpsCallable<DeleteSupportAttachmentRequest, DeleteSupportAttachmentResponse>(
       this.requireFunctions(),
       'deleteSupportAttachment',
+    );
+    return (await fn(req)).data;
+  }
+
+  async analyzeThreadWithAi(
+    req: AnalyzeSupportThreadRequest,
+  ): Promise<AnalyzeSupportThreadResponse> {
+    const fn = httpsCallable<AnalyzeSupportThreadRequest, AnalyzeSupportThreadResponse>(
+      this.requireFunctions(),
+      'analyzeSupportThreadWithAi',
+    );
+    return (await fn(req)).data;
+  }
+
+  async suggestMergeCandidates(
+    req: SuggestSupportMergeRequest,
+  ): Promise<SuggestSupportMergeResponse> {
+    const fn = httpsCallable<SuggestSupportMergeRequest, SuggestSupportMergeResponse>(
+      this.requireFunctions(),
+      'suggestSupportMergeCandidates',
+    );
+    return (await fn(req)).data;
+  }
+
+  async mergeThreads(req: MergeSupportThreadsRequest): Promise<MergeSupportThreadsResponse> {
+    const fn = httpsCallable<MergeSupportThreadsRequest, MergeSupportThreadsResponse>(
+      this.requireFunctions(),
+      'mergeSupportThreads',
+    );
+    return (await fn(req)).data;
+  }
+
+  async suggestSplit(req: SuggestSupportSplitRequest): Promise<SuggestSupportSplitResponse> {
+    const fn = httpsCallable<SuggestSupportSplitRequest, SuggestSupportSplitResponse>(
+      this.requireFunctions(),
+      'suggestSupportThreadSplit',
+    );
+    return (await fn(req)).data;
+  }
+
+  async splitThread(req: SplitSupportThreadRequest): Promise<SplitSupportThreadResponse> {
+    const fn = httpsCallable<SplitSupportThreadRequest, SplitSupportThreadResponse>(
+      this.requireFunctions(),
+      'splitSupportThread',
+    );
+    return (await fn(req)).data;
+  }
+
+  async updateParticipants(
+    req: UpdateSupportThreadParticipantsRequest,
+  ): Promise<UpdateSupportThreadParticipantsResponse> {
+    const fn = httpsCallable<
+      UpdateSupportThreadParticipantsRequest,
+      UpdateSupportThreadParticipantsResponse
+    >(this.requireFunctions(), 'updateSupportThreadParticipants');
+    return (await fn(req)).data;
+  }
+
+  async getAiSkill(): Promise<GetSupportAiSkillResponse> {
+    const fn = httpsCallable<void, GetSupportAiSkillResponse>(
+      this.requireFunctions(),
+      'getSupportAiSkill',
+    );
+    return (await fn()).data;
+  }
+
+  async saveAiSkill(req: SaveSupportAiSkillRequest): Promise<SaveSupportAiSkillResponse> {
+    const fn = httpsCallable<SaveSupportAiSkillRequest, SaveSupportAiSkillResponse>(
+      this.requireFunctions(),
+      'saveSupportAiSkill',
     );
     return (await fn(req)).data;
   }

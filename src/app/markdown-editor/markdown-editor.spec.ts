@@ -2048,4 +2048,45 @@ describe('MarkdownEditor', () => {
 
     expect(mousedown.defaultPrevented).toBe(true);
   });
+
+  it('starts empty compact-chat editor with a plain paragraph (no bullet) and hides placeholder immediately when typing', async () => {
+    fixture.componentRef.setInput('compactChat', true);
+    fixture.componentRef.setInput('placeholder', 'Reply to Lucas Dixon...');
+    fixture.componentRef.setInput('initialValue', '');
+    fixture.detectChanges();
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    fixture.detectChanges();
+
+    const proseMirror = fixture.nativeElement.querySelector('.ProseMirror') as HTMLElement;
+    expect(proseMirror).toBeTruthy();
+    // Must start with a clean paragraph — never a bullet list item!
+    expect(proseMirror.querySelector('ul')).toBeNull();
+    expect(proseMirror.querySelector('li')).toBeNull();
+    expect(proseMirror.querySelector('p')).toBeTruthy();
+
+    // Placeholder is visible while empty
+    expect(component.isEmpty()).toBe(true);
+    expect(fixture.nativeElement.querySelector('.editor-placeholder')?.textContent?.trim()).toBe(
+      'Reply to Lucas Dixon...',
+    );
+
+    // Entering text immediately hides placeholder
+    (component as any).editor.action((ctx: any) => {
+      const view = ctx.get(editorViewCtx);
+      view.dispatch(view.state.tr.insertText('Hi Lucas'));
+    });
+    fixture.detectChanges();
+
+    expect(component.isEmpty()).toBe(false);
+    expect(fixture.nativeElement.querySelector('.editor-placeholder')).toBeNull();
+    expect(proseMirror.querySelector('ul')).toBeNull();
+    expect(component.getMarkdown().trim()).toBe('Hi Lucas');
+
+    // Resetting back to empty restores placeholder without introducing a bullet
+    component.resetContent('');
+    fixture.detectChanges();
+    expect(component.isEmpty()).toBe(true);
+    expect(proseMirror.querySelector('ul')).toBeNull();
+    expect(fixture.nativeElement.querySelector('.editor-placeholder')).toBeTruthy();
+  });
 });

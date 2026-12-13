@@ -19,6 +19,7 @@ import {
   stripQuotedEmailReply,
   SupportCategory,
   SupportChannel,
+  SupportMessageAuthorRole,
   SupportThreadStatus,
 } from '../data-model/support';
 import { NotificationKind } from '../data-model/notifications';
@@ -478,5 +479,336 @@ describe('ingestInboundEmailMessage', () => {
     expect(res2.threadId).toBe('thr_long_chain');
     expect(uploaded.length).toBe(1);
     expect(uploaded[0].contentType).toBe('application/pdf');
+  });
+
+  it('skips admin-initiated emails without creating a support request, uploading attachments, or notifying admins', async () => {
+    mem.seed('acl/other.admin@iliqchuan.com', {
+      isAdmin: true,
+      memberDocIds: ['admin_other'],
+    });
+    mem.seed('members/admin_other', {
+      name: 'Other Admin',
+      emails: ['other.admin@iliqchuan.com'],
+    });
+
+    const res = await ingestInboundEmailMessage(
+      db,
+      mockWriter,
+      baseEmail({
+        gmailMessageId: 'gm_admin_new_1',
+        gmailThreadId: 'gt_admin_new_1',
+        messageIdHeader: '<admin-outreach-1@mail.gmail.com>',
+        fromRaw: 'Lucas Dixon <lucas.dixon@iliqchuan.com>',
+        subject: 'Refund for duplicate Offering Hands video purchase',
+        bodyText: 'Hi Mathias, I processed your refund.',
+        attachments: [
+          {
+            fileName: 'receipt.pdf',
+            contentType: 'application/pdf',
+            sizeBytes: 12,
+            data: Buffer.from('%PDF-1.4\n'),
+          },
+        ],
+      }),
+    );
+
+    expect(res).toEqual({ action: 'skipped', reason: 'admin_initiated_email' });
+    expect(mem.list('support_threads').length).toBe(0);
+    expect(uploaded.length).toBe(0);
+    expect(mem.list('members/admin_lucas/notifications').length).toBe(0);
+    expect(mem.list('members/admin_other/notifications').length).toBe(0);
+  });
+
+  it('skips admin-initiated emails sent from a linked sibling email on the admin member profile', async () => {
+    mem.seed('members/admin_lucas', {
+      name: 'Lucas Dixon',
+      emails: ['lucas.dixon@iliqchuan.com', 'lucas.alias@example.org'],
+    });
+
+    const res = await ingestInboundEmailMessage(
+      db,
+      mockWriter,
+      baseEmail({
+        gmailMessageId: 'gm_admin_alias_1',
+        gmailThreadId: 'gt_admin_alias_1',
+        messageIdHeader: '<admin-alias-1@example.org>',
+        fromRaw: 'Lucas Dixon <lucas.alias@example.org>',
+        subject: 'Internal admin check-in',
+        bodyText: 'Quick note to the team',
+      }),
+    );
+
+    expect(res).toEqual({ action: 'skipped', reason: 'admin_initiated_email' });
+    expect(mem.list('support_threads').length).toBe(0);
+    expect(mem.list('members/admin_lucas/notifications').length).toBe(0);
+  });
+
+  it('still appends an admin email reply to an existing member thread without notifying other admins', async () => {
+    mem.seed('acl/other.admin@iliqchuan.com', {
+      isAdmin: true,
+      memberDocIds: ['admin_other'],
+    });
+    mem.seed('support_threads/thr_member_1', {
+      requesterSpecifiedSubject: 'Need help with videos',
+      status: SupportThreadStatus.Open,
+      channel: SupportChannel.Email,
+      category: SupportCategory.Videos,
+      requesterEmail: 'alex@googlemail.com',
+      requesterName: 'Alexander S',
+      memberDocId: 'mem_alex',
+      emailThreadId: 'gt_member_1',
+      emailThreadIds: ['gt_member_1'],
+      emailReferences: ['<member-open-1@googlemail.com>'],
+      messageCount: 1,
+      internalNoteCount: 0,
+      hasAttachments: false,
+      unreadByAdmin: true,
+      unreadByMember: false,
+    });
+
+    const res = await ingestInboundEmailMessage(
+      db,
+      mockWriter,
+      baseEmail({
+        gmailMessageId: 'gm_admin_reply_1',
+        gmailThreadId: 'gt_member_1',
+        messageIdHeader: '<admin-reply-1@mail.gmail.com>',
+        inReplyToHeader: '<member-open-1@googlemail.com>',
+        fromRaw: 'Lucas Dixon <lucas.dixon@iliqchuan.com>',
+        subject: 'Re: Need help with videos',
+        bodyText: 'Unlocked your videos!',
+      }),
+    );
+
+    expect(res.action).toBe('appended');
+    expect(res.threadId).toBe('thr_member_1');
+    const updated = mem.getDoc('support_threads/thr_member_1');
+    expect(updated?.status).toBe(SupportThreadStatus.WaitingOnMember);
+    expect(updated?.unreadByAdmin).toBe(false);
+    expect(updated?.unreadByMember).toBe(true);
+
+    // Member gets notified, but NO admins are notified
+    expect(mem.list('members/mem_alex/notifications').length).toBe(1);
+    expect(mem.list('members/admin_lucas/notifications').length).toBe(0);
+    expect(mem.list('members/admin_other/notifications').length).toBe(0);
+  });
+
+  it('persists emailMetadata (from, to, cc, replyTo, subject) on messages and emailTo/emailCc on new threads', async () => {
+    const res = await ingestInboundEmailMessage(
+      db,
+      mockWriter,
+      baseEmail({
+        gmailMessageId: 'gm_meta_1',
+        gmailThreadId: 'gt_meta_1',
+        messageIdHeader: '<meta-1@example.com>',
+        fromRaw: 'Alexander S <alex@googlemail.com>',
+        replyToRaw: 'alex-reply@googlemail.com',
+        toRaw: 'web-helper-team@iliqchuan.com',
+        ccRaw: 'helper1@iliqchuan.com, helper2@iliqchuan.com',
+        subject: 'Question about videos',
+        bodyText: 'Hello team!',
+      }),
+    );
+
+    expect(res.action).toBe('created');
+    const thread = mem.getDoc(`support_threads/${res.threadId}`);
+    expect(thread?.emailTo).toBe('web-helper-team@iliqchuan.com');
+    expect(thread?.emailCc).toEqual(['helper1@iliqchuan.com', 'helper2@iliqchuan.com']);
+
+    const msg = mem.getDoc(`support_threads/${res.threadId}/messages/${res.messageId}`);
+    expect(msg?.emailMetadata).toEqual({
+      from: 'Alexander S <alex@googlemail.com>',
+      to: 'web-helper-team@iliqchuan.com',
+      cc: 'helper1@iliqchuan.com, helper2@iliqchuan.com',
+      replyTo: 'alex-reply@googlemail.com',
+      subject: 'Question about videos',
+    });
+  });
+
+  it('skips inbound replies to threads marked as spam without reopening or notifying admins', async () => {
+    mem.seed('support_threads/thr_spam_1', {
+      requesterSpecifiedSubject: 'Spam thread',
+      status: SupportThreadStatus.Deleted,
+      isSpam: true,
+      channel: SupportChannel.Email,
+      category: SupportCategory.Other,
+      requesterEmail: 'spammer@example.com',
+      requesterName: 'Spammer',
+      emailThreadId: 'gt_spam_1',
+      emailThreadIds: ['gt_spam_1'],
+      emailReferences: ['<spam-root@example.com>'],
+      messageCount: 1,
+      internalNoteCount: 1,
+      hasAttachments: false,
+      unreadByAdmin: false,
+      unreadByMember: false,
+    });
+
+    const res = await ingestInboundEmailMessage(
+      db,
+      mockWriter,
+      baseEmail({
+        gmailMessageId: 'gm_spam_reply',
+        gmailThreadId: 'gt_spam_1',
+        messageIdHeader: '<spam-reply@example.com>',
+        inReplyToHeader: '<spam-root@example.com>',
+        fromRaw: 'Spammer <spammer@example.com>',
+        subject: 'Re: Spam thread',
+        bodyText: 'Another spam follow-up',
+      }),
+    );
+
+    expect(res).toEqual({ action: 'skipped', reason: 'spam_thread_reply', threadId: 'thr_spam_1' });
+    expect(mem.getDoc('support_threads/thr_spam_1')?.status).toBe(SupportThreadStatus.Deleted);
+    expect(mem.list('members/admin_lucas/notifications').length).toBe(0);
+  });
+
+  it('creates a support thread (without notifying admins) when an admin adds web-helper-team@ or support@ to a thread with an external person', async () => {
+    mem.seed('acl/other.admin@iliqchuan.com', {
+      isAdmin: true,
+      memberDocIds: ['admin_other'],
+    });
+    mem.seed('members/admin_other', {
+      name: 'Other Admin',
+      emails: ['other.admin@iliqchuan.com'],
+    });
+
+    // Admin Lucas emails member Alexander and CCs web-helper-team@
+    const res = await ingestInboundEmailMessage(
+      db,
+      mockWriter,
+      baseEmail({
+        gmailMessageId: 'gm_admin_cc_ext_1',
+        gmailThreadId: 'gt_admin_cc_ext_1',
+        messageIdHeader: '<admin-loop-1@mail.gmail.com>',
+        fromRaw: 'Lucas Dixon <lucas.dixon@iliqchuan.com>',
+        toRaw: '"S, Alexander" <alex@googlemail.com>',
+        ccRaw: 'web-helper-team@iliqchuan.com',
+        subject: 'Re: Offering Hands video access',
+        bodyText: 'Hi Alexander, looping in our support team so we can track your video access.',
+      }),
+    );
+
+    expect(res.action).toBe('created');
+    expect(res.threadId).toBeTruthy();
+
+    const thread = mem.getDoc(`support_threads/${res.threadId}`)!;
+    expect(thread.requesterEmail).toBe('alex@googlemail.com');
+    expect(thread.requesterName).toBe('Alexander S');
+    expect(thread.memberDocId).toBe('mem_alex');
+    expect(thread.memberId).toBe('DE146');
+    expect(thread.assigneeEmail).toBe('lucas.dixon@iliqchuan.com');
+    expect(thread.status).toBe(SupportThreadStatus.WaitingOnMember);
+    expect(thread.unreadByAdmin).toBe(false);
+
+    const initialMsg = mem.getDoc(`support_threads/${res.threadId}/messages/${res.messageId}`)!;
+    expect(initialMsg.authorRole).toBe(SupportMessageAuthorRole.Admin);
+    expect(initialMsg.authorEmail).toBe('lucas.dixon@iliqchuan.com');
+
+    // No noisy notifications to admins when the admin initiated the thread
+    expect(mem.list('members/admin_lucas/notifications').length).toBe(0);
+    expect(mem.list('members/admin_other/notifications').length).toBe(0);
+
+    // When the external member replies later, it appends, flips to Assigned, and notifies Lucas
+    const replyRes = await ingestInboundEmailMessage(
+      db,
+      mockWriter,
+      baseEmail({
+        gmailMessageId: 'gm_admin_cc_ext_2',
+        gmailThreadId: 'gt_admin_cc_ext_1',
+        messageIdHeader: '<alex-reply-loop-1@googlemail.com>',
+        inReplyToHeader: '<admin-loop-1@mail.gmail.com>',
+        fromRaw: 'Alexander S <alex@googlemail.com>',
+        toRaw: 'Lucas Dixon <lucas.dixon@iliqchuan.com>',
+        ccRaw: 'web-helper-team@iliqchuan.com',
+        subject: 'Re: Offering Hands video access',
+        bodyText: 'Thanks Lucas! Here is my receipt.',
+      }),
+    );
+
+    expect(replyRes.action).toBe('appended');
+    expect(replyRes.threadId).toBe(res.threadId);
+    const updatedThread = mem.getDoc(`support_threads/${res.threadId}`)!;
+    expect(updatedThread.status).toBe(SupportThreadStatus.Assigned);
+    expect(updatedThread.unreadByAdmin).toBe(true);
+    expect(mem.list('members/admin_lucas/notifications').length).toBe(1);
+    expect(mem.list('members/admin_other/notifications').length).toBe(0);
+  });
+
+  it('still skips admin emails sent only to web-helper-team@ and other admins (no external recipient)', async () => {
+    mem.seed('acl/other.admin@iliqchuan.com', {
+      isAdmin: true,
+      memberDocIds: ['admin_other'],
+    });
+    mem.seed('members/admin_other', {
+      name: 'Other Admin',
+      emails: ['other.admin@iliqchuan.com'],
+    });
+
+    const res = await ingestInboundEmailMessage(
+      db,
+      mockWriter,
+      baseEmail({
+        gmailMessageId: 'gm_admin_only_2',
+        gmailThreadId: 'gt_admin_only_2',
+        messageIdHeader: '<admin-internal-2@mail.gmail.com>',
+        fromRaw: 'Lucas Dixon <lucas.dixon@iliqchuan.com>',
+        toRaw: 'Other Admin <other.admin@iliqchuan.com>',
+        ccRaw: 'web-helper-team@iliqchuan.com, support@iliqchuan.com',
+        subject: 'Internal admin coordination',
+        bodyText: 'Just between us admins.',
+      }),
+    );
+
+    expect(res).toEqual({ action: 'skipped', reason: 'admin_initiated_email' });
+    expect(mem.list('support_threads').length).toBe(0);
+    expect(mem.list('members/admin_other/notifications').length).toBe(0);
+  });
+
+  it('captures external CC participants on creation and adds second-sender emails on reply', async () => {
+    const first = await ingestInboundEmailMessage(
+      db,
+      mockWriter,
+      baseEmail({
+        gmailMessageId: 'gm_cc_1',
+        gmailThreadId: 'gt_cc_1',
+        messageIdHeader: '<cc-msg-1@example.com>',
+        fromRaw: 'Alice <alice@example.com>',
+        toRaw: 'web-helper-team@iliqchuan.com',
+        ccRaw: 'Bob Partner <bob@example.com>, Lucas Dixon <lucas.dixon@iliqchuan.com>',
+        subject: 'Question for both of us',
+        bodyText: 'Looping in Bob too.',
+      }),
+    );
+    expect(first.action).toBe('created');
+    const createdThread = mem.getDoc(`support_threads/${first.threadId}`)!;
+    expect(createdThread.participantEmails).toEqual(['alice@example.com', 'bob@example.com']);
+    expect(createdThread.emailCc).toEqual(['bob@example.com']);
+
+    // A third external person replies on the same email thread -> added automatically
+    const second = await ingestInboundEmailMessage(
+      db,
+      mockWriter,
+      baseEmail({
+        gmailMessageId: 'gm_cc_2',
+        gmailThreadId: 'gt_cc_1',
+        messageIdHeader: '<cc-msg-2@example.com>',
+        inReplyToHeader: '<cc-msg-1@example.com>',
+        fromRaw: 'Carol <carol@example.com>',
+        toRaw: 'web-helper-team@iliqchuan.com',
+        ccRaw: 'alice@example.com, bob@example.com',
+        subject: 'Re: Question for both of us',
+        bodyText: 'Adding my details here as well.',
+      }),
+    );
+    expect(second.action).toBe('appended');
+    expect(second.threadId).toBe(first.threadId);
+    const updatedThread = mem.getDoc(`support_threads/${first.threadId}`)!;
+    expect(updatedThread.participantEmails).toEqual([
+      'alice@example.com',
+      'bob@example.com',
+      'carol@example.com',
+    ]);
+    expect(updatedThread.emailCc).toEqual(['bob@example.com', 'carol@example.com']);
   });
 });

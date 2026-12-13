@@ -72,7 +72,7 @@
             <h2 class="thread-subject-title">{{ adminDisplaySubject(t) }}</h2>
             <button
               type="button"
-              class="icon-only-button"
+              class="icon-only-button subject-edit-btn"
               title="Edit admin subject"
               aria-label="Edit admin subject"
               (click)="startEditSubject()"
@@ -86,135 +86,164 @@
         }
       </div>
 
-      <div class="toolbar-meta-row">
-        <div class="level-info">
-          <span
-            class="identifier-chip"
-            [class.status-issue]="t.status === SupportThreadStatus.Open"
-            [class.tag-chip]="t.status === SupportThreadStatus.Assigned || t.status === SupportThreadStatus.WaitingOnMember"
-          >
-            @switch (t.status) {
-              @case (SupportThreadStatus.Open) { Unassigned }
-              @case (SupportThreadStatus.Assigned) { Accepted }
-              @case (SupportThreadStatus.WaitingOnMember) { Waiting on Member }
-              @case (SupportThreadStatus.Completed) { Completed }
-              @case (SupportThreadStatus.Archived) { Archived }
-            }
-          </span>
-          <strong>{{ t.requesterName }}</strong>
-          <span class="email-chip">{{ t.requesterEmail }}</span>
-          <span class="identifier-chip">
-            {{ t.channel === SupportChannel.Email ? 'Via Email' : 'Via Portal Chat' }}
-          </span>
-          @if (t.assigneeName) {
-            <span class="tag-chip">Being handled by: {{ t.assigneeName }}</span>
+      <div class="toolbar-status-row">
+        <span
+          class="identifier-chip"
+          [class.status-issue]="t.status === SupportThreadStatus.Open"
+          [class.tag-chip]="t.status === SupportThreadStatus.Assigned || t.status === SupportThreadStatus.WaitingOnMember"
+        >
+          @switch (t.status) {
+            @case (SupportThreadStatus.Open) { Unassigned }
+            @case (SupportThreadStatus.Assigned) { Accepted }
+            @case (SupportThreadStatus.WaitingOnMember) { Waiting on Member }
+            @case (SupportThreadStatus.Completed) { Completed }
+            @case (SupportThreadStatus.Deleted) { Deleted }
+            @case (SupportThreadStatus.Archived) { Deleted }
           }
-        </div>
+        </span>
+        @if (t.isSpam) {
+          <span class="spam-chip">Spam</span>
+        }
+        @if (t.assigneeName) {
+          <span class="tag-chip">Assigned to: {{ t.assigneeName }}</span>
+        }
+        <span class="identifier-chip">
+          {{ t.channel === SupportChannel.Email ? 'Via Email' : 'Via Portal Chat' }}
+        </span>
+        @if (t.status === SupportThreadStatus.Deleted && t.purgeAfterAt) {
+          @let daysLeft = daysUntilPurge(t.purgeAfterAt);
+          <span class="thread-meta">
+            {{ daysLeft === 0 ? 'Deletes soon' : 'Permanently deletes in ' + daysLeft + (daysLeft === 1 ? ' day' : ' days') }}
+          </span>
+        }
+        @if (t.splitFromThreadId) {
+          <a class="tag-chip lineage-link-chip" [href]="threadHref(t.splitFromThreadId)">
+            <app-icon name="call_split" width="13px" height="13px"></app-icon>
+            <span>Split from parent thread</span>
+          </a>
+        }
+        @for (childId of t.splitChildThreadIds || []; track childId; let idx = $index) {
+          <a class="tag-chip lineage-link-chip" [href]="threadHref(childId)">
+            <app-icon name="call_split" width="13px" height="13px"></app-icon>
+            <span>Split follow-up{{ (t.splitChildThreadIds?.length || 0) > 1 ? ' #' + (idx + 1) : '' }}</span>
+          </a>
+        }
+      </div>
 
-        <!-- Inline Member Context toggle button -->
+      @if (t.mergedIntoThreadId) {
+        <div class="lineage-banner" role="status">
+          <app-icon name="merge" width="18px" height="18px"></app-icon>
+          <span>This conversation was merged into another support request.</span>
+          <a class="button primary-button" [href]="threadHref(t.mergedIntoThreadId)">
+            Open Merged Conversation
+          </a>
+        </div>
+      }
+
+      @if (recentSplitNotice(); as notice) {
+        <div class="lineage-banner" role="status">
+          <app-icon name="call_split" width="18px" height="18px"></app-icon>
+          <span>
+            Created split conversation ({{ notice.movedMessageCount }}
+            {{ notice.movedMessageCount === 1 ? 'message' : 'messages' }}).
+          </span>
+          <a class="button primary-button" [href]="threadHref(notice.newThreadId)">
+            Open Split Conversation
+          </a>
+          <button
+            type="button"
+            class="icon-only-button"
+            aria-label="Dismiss"
+            (click)="recentSplitNotice.set(null)"
+          >
+            <app-icon name="close" width="16px" height="16px"></app-icon>
+          </button>
+        </div>
+      }
+
+      <div class="from-context-row">
+        <span class="from-label">From:</span>
+        <strong>{{ t.requesterName }}</strong>
+        <span class="email-chip">{{ t.requesterEmail }}</span>
         <button
           type="button"
-          class="subtle-button member-context-trigger"
+          class="icon-only-button member-context-fold-btn"
           [attr.aria-expanded]="showMemberContext()"
           aria-controls="member-context-panel"
+          [attr.aria-label]="showMemberContext() ? 'Hide member details' : (linkedMember() ? 'Show member details' : 'Link member')"
+          [title]="showMemberContext() ? 'Hide member details' : (linkedMember() ? 'Show member details' : 'Link member')"
           (click)="toggleMemberContext()"
         >
-          <app-icon name="person" width="18px" height="18px"></app-icon>
-          @if (linkedMember(); as m) {
-            <span>Member Context</span>
-            @if (m.memberId) {
-              <span class="identifier-chip">{{ m.memberId }}</span>
-            }
-          } @else {
-            <span>Link Member</span>
-          }
           <app-icon
             name="chevron_right"
-            width="16px"
-            height="16px"
+            width="18px"
+            height="18px"
             class="context-chevron"
             [class.open]="showMemberContext()"
           ></app-icon>
         </button>
+
+        @for (email of additionalParticipantEmails(); track email) {
+          <span class="email-chip participant-email-chip" title="Included on thread (can view/reply in portal and CC'd on email replies)">
+            <span>{{ email }}</span>
+            <button
+              type="button"
+              class="participant-remove-btn"
+              [attr.aria-label]="'Remove ' + email + ' from conversation'"
+              title="Remove email from conversation"
+              [disabled]="isUpdatingParticipants()"
+              (click)="removeParticipantEmail(email)"
+            >
+              <app-icon name="close" width="12px" height="12px"></app-icon>
+            </button>
+          </span>
+        }
+
+        <button
+          type="button"
+          class="subtle-button add-participant-btn"
+          [disabled]="isUpdatingParticipants()"
+          title="Add another email address to participate in and receive replies on this thread"
+          (click)="toggleAddParticipant()"
+        >
+          <app-icon name="add" width="14px" height="14px"></app-icon>
+          <span>Add email</span>
+        </button>
       </div>
 
-      <div class="thread-action-row">
-        @if (t.status === SupportThreadStatus.Open) {
+      @if (showAddParticipant()) {
+        <div class="add-participant-row">
+          <input
+            type="email"
+            class="add-participant-input"
+            placeholder="Add participant email (e.g., partner@example.com)"
+            aria-label="Participant email address"
+            [disabled]="isUpdatingParticipants()"
+            [ngModel]="newParticipantEmail()"
+            (ngModelChange)="newParticipantEmail.set($event)"
+            (keydown.enter)="addParticipantEmail()"
+            (keydown.escape)="toggleAddParticipant()"
+          />
           <button
             type="button"
             class="primary-button"
-            [disabled]="isBusy()"
-            (click)="acceptThread(false)"
+            [disabled]="isUpdatingParticipants() || !newParticipantEmail().trim()"
+            (click)="addParticipantEmail()"
           >
-            <app-icon name="check" width="16px" height="16px"></app-icon>
-            <span>I'll handle this</span>
+            {{ isUpdatingParticipants() ? 'Adding...' : 'Add' }}
           </button>
-        } @else if (t.assigneeEmail && t.assigneeEmail !== currentAdminEmail() && t.status !== SupportThreadStatus.Completed && t.status !== SupportThreadStatus.Archived) {
           <button
             type="button"
-            [disabled]="isBusy()"
-            (click)="acceptThread(true)"
+            [disabled]="isUpdatingParticipants()"
+            (click)="toggleAddParticipant()"
           >
-            Take Over
+            Cancel
           </button>
-        }
-
-        @if (t.status !== SupportThreadStatus.Archived) {
-          <button
-            type="button"
-            [disabled]="isBusy() || otherAdmins().length === 0"
-            (click)="toggleHandoffPanel()"
-          >
-            <app-icon name="arrow_forward" width="16px" height="16px"></app-icon>
-            <span>Hand Off</span>
-          </button>
-        }
-
-        @if (t.status !== SupportThreadStatus.Completed && t.status !== SupportThreadStatus.Archived) {
-          <button
-            type="button"
-            [disabled]="isBusy()"
-            (click)="runStatusAction('complete')"
-          >
-            <app-icon name="check" width="16px" height="16px"></app-icon>
-            <span>Mark Complete</span>
-          </button>
-        } @else {
-          <button
-            type="button"
-            class="primary-button"
-            [disabled]="isBusy()"
-            (click)="runStatusAction('reopen')"
-          >
-            Reopen
-          </button>
-        }
-
-        @if (t.assigneeEmail && t.status !== SupportThreadStatus.Open && t.status !== SupportThreadStatus.Completed) {
-          <button
-            type="button"
-            class="subtle-button"
-            [disabled]="isBusy()"
-            (click)="runStatusAction('release')"
-          >
-            Release to Queue
-          </button>
-        }
-
-        @if (t.status !== SupportThreadStatus.Archived) {
-          <button
-            type="button"
-            class="delete-button"
-            [disabled]="isBusy()"
-            (click)="runStatusAction('archive')"
-          >
-            Archive / Spam
-          </button>
-        }
-      </div>
+        </div>
+      }
       <app-activity-bar
-        [active]="isToolbarActionBusy()"
-        label="Updating conversation status..."
+        [active]="isUpdatingParticipants()"
+        label="Updating thread email participants..."
       ></app-activity-bar>
 
       @if (showMemberContext()) {
@@ -320,54 +349,9 @@
           ></app-activity-bar>
         </div>
       }
-
-      @if (showHandoffPanel()) {
-        <div class="handoff-panel">
-          <div class="form-section">
-            <h3>Hand Off to Another Admin</h3>
-
-            <label for="handoff-admin">Assign to</label>
-            <select
-              id="handoff-admin"
-              [ngModel]="handoffTargetEmail()"
-              (ngModelChange)="handoffTargetEmail.set($event)"
-            >
-              @for (adm of otherAdmins(); track adm.email) {
-                <option [value]="adm.email">{{ adm.name }} ({{ adm.email }})</option>
-              }
-            </select>
-
-            <label for="handoff-note">Private note (optional)</label>
-            <input
-              id="handoff-note"
-              type="text"
-              placeholder="e.g., Could you check their Vimeo purchase?"
-              [ngModel]="handoffNote()"
-              (ngModelChange)="handoffNote.set($event)"
-            />
-          </div>
-          <div class="thread-action-row">
-            <button type="button" [disabled]="isHandoffBusy()" (click)="showHandoffPanel.set(false)">
-              Cancel
-            </button>
-            <button
-              type="button"
-              class="primary-button"
-              [disabled]="isBusy() || !handoffTargetEmail()"
-              (click)="submitHandoff()"
-            >
-              {{ isHandoffBusy() ? 'Handing off...' : 'Confirm Hand Off' }}
-            </button>
-          </div>
-          <app-activity-bar
-            [active]="isHandoffBusy()"
-            label="Handing off conversation..."
-          ></app-activity-bar>
-        </div>
-      }
     </div>
 
-    <!-- Full-width Conversation Timeline + Composer -->
+    <!-- Full-width Conversation Timeline (scrolls naturally with the outer page) -->
     <div class="conversation-column">
       <div class="support-timeline">
         @if (isLoadingMessages() || isLoadingNotes()) {
@@ -406,6 +390,9 @@
                 [canEdit]="msg.authorRole === SupportMessageAuthorRole.Admin"
                 [showChannel]="true"
                 [requesterEmail]="t.requesterEmail"
+                [threadSubject]="t.requesterSpecifiedSubject"
+                [threadEmailTo]="t.emailTo || ''"
+                [threadEmailCc]="t.emailCc || []"
                 [attachmentUrls]="attachmentUrls()"
                 [attachmentLoadErrors]="attachmentLoadErrors()"
                 [canDeleteAttachments]="true"
@@ -423,70 +410,384 @@
         }
       </div>
 
-      <!-- Pinned bottom dual-mode composer -->
-      <app-chat-composer
-        [resetKey]="draftResetKey()"
-        [enabledFeatures]="editorFeatures"
-        [placeholder]="composerMode() === 'note' ? 'Write a private admin note...' : 'Reply to ' + t.requesterName + '...'"
-        [sendLabel]="composerMode() === 'note' ? (isSavingNote() ? 'Saving...' : 'Add Note') : 'Send Reply'"
-        [sendButtonClass]="composerMode() === 'note' ? 'admin-button' : 'primary-button'"
-        [sendDisabled]="(composerMode() === 'note' && isSavingNote()) || !draftText().trim()"
-        [isWorking]="isComposerWorking()"
-        [workingLabel]="composerMode() === 'note' ? 'Saving internal note...' : 'Uploading attachment...'"
-        [isUploading]="isUploading()"
-        [showAttachments]="composerMode() === 'reply'"
-        attachmentAccept="image/png,image/jpeg,image/webp,image/gif,application/pdf"
-        attachmentTitle="Attach image or PDF"
-        [attachments]="composerMode() === 'reply' ? composerAttachmentChips() : []"
-        [accentVariant]="composerMode() === 'note' ? 'note' : 'default'"
-        (draftChange)="draftText.set($event)"
-        (filesSelected)="onFilesSelected($event)"
-        (removeAttachment)="removePendingAttachment($event)"
-        (previewAttachment)="openPendingAttachmentPreview($event)"
-        (sendSubmit)="submitComposer()"
-      >
-        <div composer-top class="admin-composer-mode-bar">
-          <div class="pill-tabs" role="tablist" aria-label="Composer mode">
-            <button
-              type="button"
-              role="tab"
-              class="pill-tab"
-              [class.active]="composerMode() === 'reply'"
-              [attr.aria-selected]="composerMode() === 'reply'"
-              (click)="composerMode.set('reply')"
-            >
-              Reply to {{ t.requesterName }}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              class="pill-tab"
-              [class.active]="composerMode() === 'note'"
-              [attr.aria-selected]="composerMode() === 'note'"
-              (click)="composerMode.set('note')"
-            >
-              Internal Note
-            </button>
+      <!-- Bottom response actions & collapsible dual-mode composer -->
+      <div class="thread-bottom-section">
+        <app-activity-bar
+          [active]="isAiAnalyzing()"
+          label="Analyzing support conversation with Gemini 4 Hydrogen..."
+        ></app-activity-bar>
+
+        @if (aiAnalysis(); as ai) {
+          <div class="ai-analysis-panel" role="region" aria-label="AI Analysis and Draft">
+            <div class="ai-analysis-header">
+              <div class="ai-analysis-title">
+                <app-icon name="auto_awesome" width="18px" height="18px"></app-icon>
+                <strong>AI Analysis</strong>
+                <span class="identifier-chip">{{ ai.model }}</span>
+                @if (ai.memberContextUsed) {
+                  <span class="tag-chip">Account context checked</span>
+                }
+              </div>
+              <div class="ai-analysis-header-actions">
+                <button
+                  type="button"
+                  class="subtle-button ai-guidelines-btn"
+                  title="Edit AI reply drafting guidelines and view built-in support skill"
+                  (click)="openAiSkillModal()"
+                >
+                  <app-icon name="edit" width="14px" height="14px"></app-icon>
+                  <span>AI Guidelines</span>
+                </button>
+                <button
+                  type="button"
+                  class="icon-only-button"
+                  aria-label="Dismiss AI analysis"
+                  title="Dismiss AI analysis"
+                  (click)="dismissAiAnalysis()"
+                >
+                  <app-icon name="close" width="16px" height="16px"></app-icon>
+                </button>
+              </div>
+            </div>
+
+            <p class="ai-summary">{{ ai.summary }}</p>
+
+            @if (ai.analysisPoints.length > 0) {
+              <div class="ai-section">
+                <span class="ai-section-label">Key findings</span>
+                <ul class="ai-bullet-list">
+                  @for (point of ai.analysisPoints; track $index) {
+                    <li>{{ point }}</li>
+                  }
+                </ul>
+              </div>
+            }
+
+            @if (ai.suggestedActions.length > 0) {
+              <div class="ai-section">
+                <span class="ai-section-label">Suggested admin checks / actions</span>
+                <ul class="ai-bullet-list">
+                  @for (act of ai.suggestedActions; track $index) {
+                    <li>{{ act }}</li>
+                  }
+                </ul>
+              </div>
+            }
+
+            <div class="ai-refine-row">
+              <input
+                type="text"
+                class="ai-refine-input"
+                placeholder="Optional: steer the draft (e.g., 'Confirm we granted Butterfly Form video')"
+                [disabled]="isAiAnalyzing()"
+                [ngModel]="aiCustomInstructions()"
+                (ngModelChange)="aiCustomInstructions.set($event)"
+                (keydown.enter)="analyzeWithAi(true)"
+              />
+              <button
+                type="button"
+                [disabled]="isAiAnalyzing()"
+                (click)="analyzeWithAi(true)"
+              >
+                <app-icon name="refresh" width="15px" height="15px"></app-icon>
+                <span>{{ isAiAnalyzing() ? 'Drafting...' : 'Regenerate' }}</span>
+              </button>
+              @if (ai.draftReply) {
+                <button
+                  type="button"
+                  class="subtle-button"
+                  [disabled]="isAiAnalyzing()"
+                  (click)="applyAiDraftToComposer()"
+                >
+                  <app-icon name="reply" width="15px" height="15px"></app-icon>
+                  <span>{{ draftText().trim() ? 'Replace Reply Draft' : 'Use Draft in Reply' }}</span>
+                </button>
+              }
+            </div>
           </div>
-          @if (composerMode() === 'note') {
-            <p class="composer-note-hint">
-              <app-icon name="lock" width="14px" height="14px"></app-icon>
-              <span>Admins only — never emailed to the member.</span>
-            </p>
+        }
+
+        @if (composerOpen()) {
+          <app-chat-composer
+            [initialValue]="draftInitialValue()"
+            [resetKey]="draftResetKey()"
+            [enabledFeatures]="editorFeatures"
+            [placeholder]="composerMode() === 'note' ? 'Write a private admin note...' : 'Reply to ' + t.requesterName + '...'"
+            [sendLabel]="composerMode() === 'note' ? (isSavingNote() ? 'Saving...' : 'Add Note') : 'Send Reply'"
+            [sendButtonClass]="composerMode() === 'note' ? 'admin-button' : 'primary-button'"
+            [sendDisabled]="(composerMode() === 'note' && isSavingNote()) || !draftText().trim()"
+            [isWorking]="isComposerWorking()"
+            [workingLabel]="composerMode() === 'note' ? 'Saving internal note...' : 'Uploading attachment...'"
+            [isUploading]="isUploading()"
+            [showAttachments]="composerMode() === 'reply'"
+            attachmentAccept="image/png,image/jpeg,image/webp,image/gif,application/pdf"
+            attachmentTitle="Attach image or PDF"
+            [attachments]="composerMode() === 'reply' ? composerAttachmentChips() : []"
+            [accentVariant]="composerMode() === 'note' ? 'note' : 'default'"
+            (draftChange)="draftText.set($event)"
+            (filesSelected)="onFilesSelected($event)"
+            (removeAttachment)="removePendingAttachment($event)"
+            (previewAttachment)="openPendingAttachmentPreview($event)"
+            (sendSubmit)="submitComposer()"
+          >
+            <div composer-top class="admin-composer-mode-bar">
+              <div class="pill-tabs" role="tablist" aria-label="Composer mode">
+                <button
+                  type="button"
+                  role="tab"
+                  class="pill-tab"
+                  [class.active]="composerMode() === 'reply'"
+                  [attr.aria-selected]="composerMode() === 'reply'"
+                  (click)="composerMode.set('reply')"
+                >
+                  Reply to {{ t.requesterName }}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  class="pill-tab"
+                  [class.active]="composerMode() === 'note'"
+                  [attr.aria-selected]="composerMode() === 'note'"
+                  (click)="composerMode.set('note')"
+                >
+                  Internal Note
+                </button>
+              </div>
+              <div class="composer-top-right">
+                @if (composerMode() === 'reply') {
+                  <button
+                    type="button"
+                    class="subtle-button ai-inline-draft-btn"
+                    [disabled]="isAiAnalyzing()"
+                    title="Analyze conversation with Gemini 4 Hydrogen and draft a reply"
+                    (click)="analyzeWithAi(false)"
+                  >
+                    <app-icon name="auto_awesome" width="15px" height="15px"></app-icon>
+                    <span>{{ isAiAnalyzing() ? 'Analyzing...' : 'AI Draft' }}</span>
+                  </button>
+                } @else {
+                  <p class="composer-note-hint">
+                    <app-icon name="lock" width="14px" height="14px"></app-icon>
+                    <span>Admins only — never emailed to the member.</span>
+                  </p>
+                }
+                <button
+                  type="button"
+                  class="icon-only-button composer-close-btn"
+                  title="Close composer"
+                  aria-label="Close composer"
+                  (click)="closeComposer()"
+                >
+                  <app-icon name="close" width="18px" height="18px"></app-icon>
+                </button>
+              </div>
+            </div>
+
+            @if (composerMode() === 'reply') {
+              <label
+                composer-extra-options
+                class="email-toggle"
+                [title]="replyEmailRecipientsTitle()"
+              >
+                <input
+                  type="checkbox"
+                  [ngModel]="sendEmailCopy()"
+                  (ngModelChange)="sendEmailCopy.set($event)"
+                />
+                <span>{{ replyEmailRecipientsLabel() }}</span>
+              </label>
+            }
+          </app-chat-composer>
+        }
+
+        <div class="thread-bottom-actions">
+          <div class="thread-action-row">
+            @if (t.status === SupportThreadStatus.Open) {
+              <button
+                type="button"
+                class="primary-button"
+                [disabled]="isBusy()"
+                (click)="acceptThread(false)"
+              >
+                <app-icon name="check" width="16px" height="16px"></app-icon>
+                <span>I'll handle this</span>
+              </button>
+            }
+
+            @if (!composerOpen()) {
+              <button
+                type="button"
+                [class.primary-button]="t.status === SupportThreadStatus.Assigned || t.status === SupportThreadStatus.WaitingOnMember"
+                (click)="openComposer('reply')"
+              >
+                <app-icon name="reply" width="16px" height="16px"></app-icon>
+                <span>Reply</span>
+              </button>
+              <button
+                type="button"
+                [disabled]="isAiAnalyzing()"
+                title="Analyze with Gemini 4 Hydrogen and draft a reply"
+                (click)="analyzeWithAi(false)"
+              >
+                <app-icon name="auto_awesome" width="16px" height="16px"></app-icon>
+                <span>{{ isAiAnalyzing() ? 'Analyzing...' : 'AI Draft' }}</span>
+              </button>
+              <button
+                type="button"
+                (click)="openComposer('note')"
+              >
+                <app-icon name="lock" width="16px" height="16px"></app-icon>
+                <span>Internal Note</span>
+              </button>
+            }
+
+            @let isDeleted = isDeletedStatus(t.status);
+            @if (t.status !== SupportThreadStatus.Open && t.assigneeEmail && t.assigneeEmail !== currentAdminEmail() && t.status !== SupportThreadStatus.Completed && !isDeleted) {
+              <button
+                type="button"
+                [disabled]="isBusy()"
+                (click)="acceptThread(true)"
+              >
+                Take Over
+              </button>
+            }
+
+            @if (!isDeleted && !t.mergedIntoThreadId) {
+              <button
+                type="button"
+                [disabled]="isBusy() || otherAdmins().length === 0"
+                (click)="toggleHandoffPanel()"
+              >
+                <app-icon name="arrow_forward" width="16px" height="16px"></app-icon>
+                <span>Hand Off</span>
+              </button>
+              <button
+                type="button"
+                [disabled]="isBusy()"
+                title="Merge this conversation into an active or recent completed request"
+                (click)="openMergeModal()"
+              >
+                <app-icon name="merge" width="16px" height="16px"></app-icon>
+                <span>Merge</span>
+              </button>
+              <button
+                type="button"
+                [disabled]="isBusy()"
+                title="Split this conversation into two separate requests"
+                (click)="openSplitModal()"
+              >
+                <app-icon name="call_split" width="16px" height="16px"></app-icon>
+                <span>Split</span>
+              </button>
+            }
+
+            @if (t.status !== SupportThreadStatus.Completed && !isDeleted) {
+              <button
+                type="button"
+                [disabled]="isBusy()"
+                (click)="runStatusAction('complete')"
+              >
+                <app-icon name="check" width="16px" height="16px"></app-icon>
+                <span>Mark Complete</span>
+              </button>
+            } @else {
+              <button
+                type="button"
+                class="primary-button"
+                [disabled]="isBusy()"
+                (click)="runStatusAction('reopen')"
+              >
+                Reopen
+              </button>
+            }
+
+            @if (t.assigneeEmail && t.status !== SupportThreadStatus.Open && t.status !== SupportThreadStatus.Completed && !isDeleted) {
+              <button
+                type="button"
+                class="subtle-button"
+                [disabled]="isBusy()"
+                (click)="runStatusAction('release')"
+              >
+                Release to Queue
+              </button>
+            }
+
+            @if (!(isDeleted && t.isSpam)) {
+              <button
+                type="button"
+                class="delete-button"
+                [disabled]="isBusy()"
+                (click)="runStatusAction('mark_spam')"
+              >
+                <app-icon name="warning" width="16px" height="16px"></app-icon>
+                <span>Mark as Spam</span>
+              </button>
+            }
+
+            @if (!isDeleted) {
+              <button
+                type="button"
+                class="delete-button"
+                [disabled]="isBusy()"
+                (click)="runStatusAction('delete')"
+              >
+                <app-icon name="delete" width="16px" height="16px"></app-icon>
+                <span>Delete</span>
+              </button>
+            }
+          </div>
+
+          <app-activity-bar
+            [active]="isToolbarActionBusy()"
+            label="Updating conversation status..."
+          ></app-activity-bar>
+
+          @if (showHandoffPanel()) {
+            <div class="handoff-panel">
+              <div class="form-section">
+                <h3>Hand Off to Another Admin</h3>
+
+                <label for="handoff-admin">Assign to</label>
+                <select
+                  id="handoff-admin"
+                  [ngModel]="handoffTargetEmail()"
+                  (ngModelChange)="handoffTargetEmail.set($event)"
+                >
+                  @for (adm of otherAdmins(); track adm.email) {
+                    <option [value]="adm.email">{{ adm.name }} ({{ adm.email }})</option>
+                  }
+                </select>
+
+                <label for="handoff-note">Private note (optional)</label>
+                <input
+                  id="handoff-note"
+                  type="text"
+                  placeholder="e.g., Could you check their Vimeo purchase?"
+                  [ngModel]="handoffNote()"
+                  (ngModelChange)="handoffNote.set($event)"
+                />
+              </div>
+              <div class="thread-action-row">
+                <button type="button" [disabled]="isHandoffBusy()" (click)="showHandoffPanel.set(false)">
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  class="primary-button"
+                  [disabled]="isBusy() || !handoffTargetEmail()"
+                  (click)="submitHandoff()"
+                >
+                  {{ isHandoffBusy() ? 'Handing off...' : 'Confirm Hand Off' }}
+                </button>
+              </div>
+              <app-activity-bar
+                [active]="isHandoffBusy()"
+                label="Handing off conversation..."
+              ></app-activity-bar>
+            </div>
           }
         </div>
-
-        @if (composerMode() === 'reply') {
-          <label composer-extra-options class="email-toggle">
-            <input
-              type="checkbox"
-              [ngModel]="sendEmailCopy()"
-              (ngModelChange)="sendEmailCopy.set($event)"
-            />
-            <span>Also email {{ t.requesterEmail }}</span>
-          </label>
-        }
-      </app-chat-composer>
+      </div>
     </div>
 
     <app-support-attachment-preview
@@ -497,5 +798,23 @@
       (closed)="closeAttachmentPreview()"
       (deleteRequested)="onPreviewDeleteRequested($event)"
     ></app-support-attachment-preview>
+
+    <app-support-merge-modal
+      [sourceThread]="showMergeModal() ? t : null"
+      (closed)="showMergeModal.set(false)"
+      (merged)="onThreadMerged($event)"
+    ></app-support-merge-modal>
+
+    <app-support-split-modal
+      [sourceThread]="showSplitModal() ? t : null"
+      [messages]="messages()"
+      (closed)="showSplitModal.set(false)"
+      (splitCompleted)="onThreadSplit($event)"
+    ></app-support-split-modal>
+
+    <app-support-ai-skill-modal
+      [open]="showAiSkillModal()"
+      (closed)="showAiSkillModal.set(false)"
+    ></app-support-ai-skill-modal>
   }
 </div>

@@ -28,14 +28,20 @@ export interface ChatComposerReplyPreview {
   quotedText?: string;
 }
 
+/** Height threshold (px) above which a 1-line compact editor (~38px) is considered multiline. */
+const MULTILINE_ENTER_HEIGHT_PX = 46;
+/** Height threshold (px) at or below which the editor is back to a single line. */
+const MULTILINE_EXIT_HEIGHT_PX = 44;
+
 /**
  * Shared pinned-bottom chat composer used across School Chat and Support Chat
  * (both Member Support and Admin Support Thread).
  *
  * Wraps `<app-markdown-editor [compactChat]="true" [hideInlineFormatToggle]="true">`
  * so the input starts at the exact same 1-line height as the Send button, expands
- * smoothly up to 4 lines max, and keeps attachment upload + text formatting toggle
- * inside a vertical-dots menu between the input and Send button.
+ * smoothly up to half the screen height, and keeps attachment upload + text formatting
+ * inside a subtle vertical-dots menu that sits beside Send on 1 line and stacks above
+ * Send when the input spans multiple lines.
  */
 @Component({
   selector: 'app-chat-composer',
@@ -74,6 +80,7 @@ export class ChatComposerComponent {
   readonly clearReplyTo = output<void>();
 
   readonly editorRef = viewChild(MarkdownEditor);
+  readonly editorSlotRef = viewChild<ElementRef<HTMLElement>>('editorSlot');
   readonly fileInputRef = viewChild<ElementRef<HTMLInputElement>>('fileInput');
   readonly moreMenuWrapRef = viewChild<ElementRef<HTMLElement>>('moreMenuWrap');
 
@@ -82,8 +89,13 @@ export class ChatComposerComponent {
     const ed = this.editorRef();
     return Boolean(ed && (ed.menuOpen() || ed.isRawMode()));
   });
+  readonly currentDraftText = signal<string>('');
+  readonly isMultiline = signal<boolean>(false);
+  readonly isStacked = computed<boolean>(() => this.isMultiline() || this.isFormattingOpen());
 
   private lastHandledResetKey: number | null = null;
+  private lastObservedEditorHeight = 0;
+  private stackedAtTextLength: number | null = null;
 
   constructor() {
     effect(() => {
@@ -92,13 +104,97 @@ export class ChatComposerComponent {
       if (!ed) return;
       if (this.lastHandledResetKey === null) {
         this.lastHandledResetKey = key;
+        untracked(() => {
+          const initial = this.initialValue();
+          this.currentDraftText.set(initial);
+          this.isMultiline.set(this.hasExplicitLineBreak(initial));
+        });
         return;
       }
       if (key !== this.lastHandledResetKey) {
         this.lastHandledResetKey = key;
-        untracked(() => ed.resetContent(this.initialValue()));
+        untracked(() => {
+          const initial = this.initialValue();
+          ed.resetContent(initial);
+          this.currentDraftText.set(initial);
+          this.stackedAtTextLength = null;
+          this.lastObservedEditorHeight = 0;
+          this.isMultiline.set(this.hasExplicitLineBreak(initial));
+        });
       }
     });
+
+    effect((onCleanup) => {
+      const slotEl = this.editorSlotRef()?.nativeElement;
+      if (!slotEl || typeof ResizeObserver === 'undefined') return;
+      const observer = new ResizeObserver((entries) => {
+        const entry = entries[entries.length - 1];
+        const height = entry?.borderBoxSize?.[0]?.blockSize ?? entry?.contentRect?.height ?? slotEl.offsetHeight;
+        this.handleEditorSlotHeight(height);
+      });
+      observer.observe(slotEl);
+      onCleanup(() => observer.disconnect());
+    });
+  }
+
+  onDraftChange(value: string) {
+    this.currentDraftText.set(value);
+    this.reconcileMultilineState();
+    this.draftChange.emit(value);
+  }
+
+  /**
+   * Updates multiline layout state from the observed height of the editor slot,
+   * using length-based hysteresis so widening the input after stacking does not
+   * cause a borderline wrapped line to oscillate between 1 and 2 lines.
+   */
+  handleEditorSlotHeight(height: number) {
+    if (!Number.isFinite(height) || height <= 0) return;
+    // Ignore toolbar-inflated height while the formatting toolbar is open;
+    // `isStacked()` already stacks the controls via `isFormattingOpen()`.
+    if (this.isFormattingOpen()) return;
+    this.lastObservedEditorHeight = height;
+    if (height > MULTILINE_ENTER_HEIGHT_PX) {
+      if (!this.isMultiline()) {
+        this.stackedAtTextLength = this.currentDraftText().length;
+      }
+      this.isMultiline.set(true);
+      return;
+    }
+    this.reconcileMultilineState();
+  }
+
+  private reconcileMultilineState() {
+    const text = this.currentDraftText();
+    if (this.hasExplicitLineBreak(text)) {
+      this.isMultiline.set(true);
+      return;
+    }
+    if (this.lastObservedEditorHeight > MULTILINE_ENTER_HEIGHT_PX) {
+      if (!this.isMultiline()) {
+        this.stackedAtTextLength = text.length;
+      }
+      this.isMultiline.set(true);
+      return;
+    }
+    if (this.lastObservedEditorHeight <= MULTILINE_EXIT_HEIGHT_PX) {
+      const canUnstack =
+        text.length === 0 ||
+        this.stackedAtTextLength === null ||
+        text.length < this.stackedAtTextLength;
+      if (canUnstack) {
+        this.stackedAtTextLength = null;
+        this.isMultiline.set(false);
+      }
+    }
+  }
+
+  private hasExplicitLineBreak(text: string): boolean {
+    if (!text) return false;
+    // Remark/Milkdown appends a single trailing newline to serialized blocks;
+    // strip at most one trailing newline before checking for multi-line breaks.
+    const withoutSingleTrailingNewline = text.replace(/\r?\n$/, '');
+    return /\r|\n/.test(withoutSingleTrailingNewline);
   }
 
   focus() {

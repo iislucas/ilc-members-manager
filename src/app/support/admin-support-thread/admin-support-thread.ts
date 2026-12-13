@@ -8,6 +8,7 @@ import {
   input,
   output,
   signal,
+  viewChild,
 } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
@@ -33,6 +34,9 @@ import {
   SupportMessageEditSubmit,
 } from '../support-message-card/support-message-card';
 import { SupportAttachmentPreviewComponent } from '../support-attachment-preview/support-attachment-preview';
+import { SupportMergeModalComponent } from '../support-merge-modal/support-merge-modal';
+import { SupportSplitModalComponent } from '../support-split-modal/support-split-modal';
+import { SupportAiSkillModalComponent } from '../support-ai-skill-modal/support-ai-skill-modal';
 import {
   createClientMessageId,
   mergeDisplayedMessages,
@@ -40,9 +44,12 @@ import {
 } from '../support-message-utils';
 import { Member } from '../../../../functions/src/data-model/members';
 import {
+  AnalyzeSupportThreadResponse,
+  MergeSupportThreadsResponse,
   MessageDeliveryState,
   SUPPORT_CATEGORY_LABELS,
   SUPPORT_MESSAGE_SCHEMA_VERSION,
+  SplitSupportThreadResponse,
   SupportAttachment,
   SupportChannel,
   SupportInternalNote,
@@ -52,8 +59,10 @@ import {
   SupportStatusAction,
   SupportThread,
   SupportThreadStatus,
+  getAdditionalParticipantEmails,
   getAdminDisplaySubject,
   getAdminReferenceSubject,
+  supportDaysUntilPurge,
 } from '../../../../functions/src/data-model/support';
 
 export type SupportTimelineItem =
@@ -80,6 +89,9 @@ export type SupportTimelineItem =
     ChatComposerComponent,
     SupportMessageCardComponent,
     SupportAttachmentPreviewComponent,
+    SupportMergeModalComponent,
+    SupportSplitModalComponent,
+    SupportAiSkillModalComponent,
   ],
   templateUrl: './admin-support-thread.html',
   styleUrl: './admin-support-thread.scss',
@@ -103,6 +115,11 @@ export class AdminSupportThreadComponent {
   readonly categoryLabels = SUPPORT_CATEGORY_LABELS;
   readonly adminDisplaySubject = getAdminDisplaySubject;
   readonly adminReferenceSubject = getAdminReferenceSubject;
+  readonly daysUntilPurge = supportDaysUntilPurge;
+
+  isDeletedStatus(status: SupportThreadStatus): boolean {
+    return status === SupportThreadStatus.Deleted || status === SupportThreadStatus.Archived;
+  }
   readonly editorFeatures: MarkdownFeature[] = [
     'bold',
     'italic',
@@ -151,13 +168,56 @@ export class AdminSupportThreadComponent {
   readonly subjectDraft = signal('');
   readonly isSavingSubject = signal(false);
 
-  // Composer state
+  // Composer state (collapsed by default so the full support request is readable)
+  readonly composerOpen = signal(false);
   readonly composerMode = signal<'reply' | 'note'>('reply');
+  readonly draftInitialValue = signal('');
   readonly draftText = signal('');
   readonly draftResetKey = signal(0);
   readonly sendEmailCopy = signal(true);
   readonly pendingAttachments = signal<SupportAttachment[]>([]);
   readonly isUploading = signal(false);
+  readonly chatComposerRef = viewChild(ChatComposerComponent);
+
+  // AI analysis & draft reply state (Gemini 4 Hydrogen)
+  readonly aiAnalysis = signal<AnalyzeSupportThreadResponse | null>(null);
+  readonly isAiAnalyzing = signal(false);
+  readonly aiCustomInstructions = signal('');
+  readonly showAiSkillModal = signal(false);
+
+  // Merge & split modal state
+  readonly showMergeModal = signal(false);
+  readonly showSplitModal = signal(false);
+  readonly recentSplitNotice = signal<{ newThreadId: string; movedMessageCount: number } | null>(
+    null,
+  );
+
+  // Additional participant emails state
+  readonly showAddParticipant = signal(false);
+  readonly newParticipantEmail = signal('');
+  readonly isUpdatingParticipants = signal(false);
+
+  readonly additionalParticipantEmails = computed<string[]>(() => {
+    const t = this.thread();
+    return t ? getAdditionalParticipantEmails(t) : [];
+  });
+
+  readonly replyEmailRecipientsLabel = computed<string>(() => {
+    const t = this.thread();
+    if (!t) return '';
+    const extra = this.additionalParticipantEmails();
+    if (extra.length === 0) return `Also email ${t.requesterEmail}`;
+    if (extra.length === 1) return `Also email ${t.requesterEmail} (CC: ${extra[0]})`;
+    return `Also email ${t.requesterEmail} (+${extra.length} CC)`;
+  });
+
+  readonly replyEmailRecipientsTitle = computed<string>(() => {
+    const t = this.thread();
+    if (!t) return '';
+    const extra = this.additionalParticipantEmails();
+    if (extra.length === 0) return `To: ${t.requesterEmail}`;
+    return `To: ${t.requesterEmail}\nCC: ${extra.join(', ')}`;
+  });
 
   readonly composerAttachmentChips = computed<ChatComposerAttachmentChip[]>(() => {
     const urls = this.attachmentUrls();
@@ -191,6 +251,156 @@ export class AdminSupportThreadComponent {
 
   // Link member state
   readonly linkMemberQuery = signal('');
+
+  openComposer(mode: 'reply' | 'note'): void {
+    this.composerMode.set(mode);
+    this.composerOpen.set(true);
+    setTimeout(() => {
+      this.chatComposerRef()?.focus();
+    }, 0);
+  }
+
+  closeComposer(): void {
+    this.composerOpen.set(false);
+  }
+
+  async analyzeWithAi(useCustomInstructions = false): Promise<void> {
+    const t = this.thread();
+    if (!t || this.isAiAnalyzing()) return;
+    this.isAiAnalyzing.set(true);
+    this.errorMessage.set('');
+    try {
+      const instructions = useCustomInstructions ? this.aiCustomInstructions().trim() : '';
+      const res = await this.supportService.analyzeThreadWithAi({
+        threadId: t.docId,
+        ...(instructions ? { customInstructions: instructions } : {}),
+      });
+      this.aiAnalysis.set(res);
+      // Automatically open and pre-fill the Reply composer if no draft has been typed yet
+      // (or when the admin explicitly asked AI to regenerate with instructions).
+      if (res.draftReply && (useCustomInstructions || !this.draftText().trim())) {
+        this.applyAiDraftToComposer();
+      }
+    } catch (err: unknown) {
+      this.errorMessage.set(
+        err instanceof Error ? err.message : 'Failed to analyze conversation with AI.',
+      );
+    } finally {
+      this.isAiAnalyzing.set(false);
+    }
+  }
+
+  applyAiDraftToComposer(): void {
+    const draft = this.aiAnalysis()?.draftReply?.trim();
+    if (!draft) return;
+    const wasOpen = this.composerOpen();
+    this.composerMode.set('reply');
+    this.draftInitialValue.set(draft);
+    this.draftText.set(draft);
+    this.composerOpen.set(true);
+    if (wasOpen) {
+      this.draftResetKey.update((k) => k + 1);
+    }
+    setTimeout(() => {
+      this.chatComposerRef()?.focus();
+    }, 0);
+  }
+
+  dismissAiAnalysis(): void {
+    this.aiAnalysis.set(null);
+    this.aiCustomInstructions.set('');
+  }
+
+  openMergeModal(): void {
+    this.showMergeModal.set(true);
+  }
+
+  onThreadMerged(res: MergeSupportThreadsResponse): void {
+    this.showMergeModal.set(false);
+    this.routingService.navigateTo(`admin/support/${res.targetThreadId}`);
+  }
+
+  openSplitModal(): void {
+    this.showSplitModal.set(true);
+  }
+
+  openAiSkillModal(): void {
+    this.showAiSkillModal.set(true);
+  }
+
+  toggleAddParticipant(): void {
+    this.showAddParticipant.update((open) => !open);
+    if (!this.showAddParticipant()) {
+      this.newParticipantEmail.set('');
+    }
+  }
+
+  async addParticipantEmail(): Promise<void> {
+    const t = this.thread();
+    const candidate = this.newParticipantEmail().trim().toLowerCase();
+    if (!t || !candidate || this.isUpdatingParticipants()) return;
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(candidate)) {
+      this.errorMessage.set('Please enter a valid email address.');
+      return;
+    }
+    const existing = [t.requesterEmail.trim().toLowerCase(), ...this.additionalParticipantEmails()];
+    if (existing.includes(candidate)) {
+      this.newParticipantEmail.set('');
+      this.showAddParticipant.set(false);
+      return;
+    }
+    this.isUpdatingParticipants.set(true);
+    this.errorMessage.set('');
+    try {
+      await this.supportService.updateParticipants({
+        threadId: t.docId,
+        participantEmails: [...existing, candidate],
+      });
+      this.newParticipantEmail.set('');
+      this.showAddParticipant.set(false);
+    } catch (err: unknown) {
+      this.errorMessage.set(
+        err instanceof Error ? err.message : 'Failed to add email to conversation.',
+      );
+    } finally {
+      this.isUpdatingParticipants.set(false);
+    }
+  }
+
+  async removeParticipantEmail(emailToRemove: string): Promise<void> {
+    const t = this.thread();
+    if (!t || this.isUpdatingParticipants()) return;
+    const remaining = [
+      t.requesterEmail.trim().toLowerCase(),
+      ...this.additionalParticipantEmails().filter((e) => e !== emailToRemove),
+    ];
+    this.isUpdatingParticipants.set(true);
+    this.errorMessage.set('');
+    try {
+      await this.supportService.updateParticipants({
+        threadId: t.docId,
+        participantEmails: remaining,
+      });
+    } catch (err: unknown) {
+      this.errorMessage.set(
+        err instanceof Error ? err.message : 'Failed to remove email from conversation.',
+      );
+    } finally {
+      this.isUpdatingParticipants.set(false);
+    }
+  }
+
+  onThreadSplit(res: SplitSupportThreadResponse): void {
+    this.showSplitModal.set(false);
+    this.recentSplitNotice.set({
+      newThreadId: res.newThreadId,
+      movedMessageCount: res.movedMessageCount,
+    });
+  }
+
+  threadHref(threadId: string): string {
+    return this.routingService.hrefForView(Views.AdminSupportThread, { threadId });
+  }
 
   toggleMemberContext(): void {
     this.showMemberContext.update((open) => !open);
@@ -295,6 +505,17 @@ export class AdminSupportThreadComponent {
       this.errorMessage.set('');
       this.showHandoffPanel.set(false);
       this.showMemberContext.set(false);
+      this.composerOpen.set(false);
+      this.draftInitialValue.set('');
+      this.draftText.set('');
+      this.aiAnalysis.set(null);
+      this.aiCustomInstructions.set('');
+      this.showMergeModal.set(false);
+      this.showSplitModal.set(false);
+      this.showAiSkillModal.set(false);
+      this.showAddParticipant.set(false);
+      this.newParticipantEmail.set('');
+      this.recentSplitNotice.set(null);
 
       this.unsubs.push(
         this.supportService.watchThread(
@@ -588,8 +809,10 @@ export class AdminSupportThreadComponent {
           threadId: t.docId,
           bodyText: text,
         });
+        this.draftInitialValue.set('');
         this.draftText.set('');
         this.draftResetKey.update((k) => k + 1);
+        this.composerOpen.set(false);
       } catch (err: unknown) {
         this.errorMessage.set(err instanceof Error ? err.message : 'Failed to add internal note.');
       } finally {
@@ -625,9 +848,11 @@ export class AdminSupportThreadComponent {
       ...prev,
       { message: optimisticMsg, state: 'sending', attachments, sendEmail },
     ]);
+    this.draftInitialValue.set('');
     this.draftText.set('');
     this.draftResetKey.update((k) => k + 1);
     this.pendingAttachments.set([]);
+    this.composerOpen.set(false);
     this.errorMessage.set('');
 
     await this.dispatchPendingReply(t.docId, clientMessageId, text, attachments, sendEmail);

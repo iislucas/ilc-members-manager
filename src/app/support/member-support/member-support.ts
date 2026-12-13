@@ -48,8 +48,10 @@ import {
   SupportMessageAuthorRole,
   SupportThread,
   SupportThreadStatus,
+  getAdditionalParticipantEmails,
   getMemberDisplaySubject,
   getMemberReferenceSubject,
+  getThreadParticipantEmails,
 } from '../../../../functions/src/data-model/support';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -94,7 +96,19 @@ export class MemberSupportComponent {
   readonly SupportMessageAuthorRole = SupportMessageAuthorRole;
   readonly memberDisplaySubject = getMemberDisplaySubject;
   readonly memberReferenceSubject = getMemberReferenceSubject;
+  readonly threadParticipantEmails = getThreadParticipantEmails;
+  readonly additionalParticipantEmails = getAdditionalParticipantEmails;
   readonly formatSize = formatAttachmentSize;
+
+  canEditMessage(thread: SupportThread, msg: SupportMessage): boolean {
+    if (msg.authorRole === SupportMessageAuthorRole.Admin) return false;
+    const myEmail = (this.user()?.firebaseUser.email || '').trim().toLowerCase();
+    if (!myEmail) return false;
+    return (
+      (msg.authorEmail || '').trim().toLowerCase() === myEmail ||
+      (thread.requesterEmail || '').trim().toLowerCase() === myEmail
+    );
+  }
 
   // Standard rich-text subset for support messages (file attachments use the
   // dedicated Storage uploader below the editor).

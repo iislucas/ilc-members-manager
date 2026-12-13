@@ -70,6 +70,7 @@ import {
   PUBLIC_MEMBER_STATUS_CONTEXT,
   toMemberStatusContext,
 } from '../../../functions/src/data-model/member-status';
+import { InlineLinkedTextComponent } from '../inline-links/inline-linked-text.component';
 
 export enum SimulatedPersonRole {
   Public = 'public',
@@ -92,6 +93,7 @@ export interface SimDatePreset {
     AutocompleteComponent,
     VodPreviewComponent,
     RuleConditionsEditorComponent,
+    InlineLinkedTextComponent,
   ],
   templateUrl: './product-rules-edit.html',
   styleUrl: './product-rules-edit.scss',

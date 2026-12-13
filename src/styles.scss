@@ -464,6 +464,7 @@ button.danger-btn {
 // ----------------------------------------------------------------------------
 
 input[type="text"],
+input[type="search"],
 input[type="password"],
 input[type="email"],
 input[type="url"],
@@ -597,7 +598,8 @@ input[type="checkbox"] {
       color: $text-placeholder;
     }
 
-    input[type="text"] {
+    input[type="text"],
+    input[type="search"] {
       padding: 8px 8px 8px 35px; /* Left padding to make space for the icon */
       border: 1px solid $border-color-light;
       border-radius: 20px;

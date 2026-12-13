@@ -310,4 +310,69 @@ describe('SupportMessageCardComponent', () => {
     confirmBtn.click();
     expect(deleteSpy).toHaveBeenCalledWith({ messageId: 'msg_att', attachment: imgAtt });
   });
+
+  it('displays email metadata (From, To, Cc, Reply-To, Subject) for email messages in admin view', () => {
+    const emailMsg = makeMessage({
+      docId: 'msg_email_meta',
+      channel: SupportChannel.Email,
+      authorRole: SupportMessageAuthorRole.Member,
+      authorName: 'Lucas Dixon',
+      authorEmail: 'lucas.dixon@iliqchuan.com',
+      bodyText: 'Please check my Vimeo access.',
+      emailMetadata: {
+        from: 'Lucas Dixon <lucas.dixon@iliqchuan.com>',
+        to: 'web-helper-team@iliqchuan.com',
+        cc: 'helper@iliqchuan.com',
+        replyTo: 'lucas-alt@iliqchuan.com',
+        subject: 'Urgent: Access to Purchased Videos',
+      },
+    });
+    fixture.componentRef.setInput('message', emailMsg);
+    fixture.componentRef.setInput('alignment', 'from-them');
+    fixture.componentRef.setInput('viewerRole', 'admin');
+    fixture.detectChanges();
+
+    const metaEl = fixture.nativeElement.querySelector('.email-metadata-list') as HTMLElement;
+    expect(metaEl).toBeTruthy();
+    expect(metaEl.textContent).toContain('From:');
+    expect(metaEl.textContent).toContain('Lucas Dixon <lucas.dixon@iliqchuan.com>');
+    expect(metaEl.textContent).toContain('To:');
+    expect(metaEl.textContent).toContain('web-helper-team@iliqchuan.com');
+    expect(metaEl.textContent).toContain('Cc:');
+    expect(metaEl.textContent).toContain('helper@iliqchuan.com');
+    expect(metaEl.textContent).toContain('Reply-To:');
+    expect(metaEl.textContent).toContain('lucas-alt@iliqchuan.com');
+    expect(metaEl.textContent).toContain('Subject:');
+    expect(metaEl.textContent).toContain('Urgent: Access to Purchased Videos');
+
+    // Member view does not render admin email headers block
+    fixture.componentRef.setInput('viewerRole', 'member');
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.email-metadata-list')).toBeNull();
+  });
+
+  it('falls back to thread/message fields for legacy email messages without stored emailMetadata', () => {
+    const legacyEmailMsg = makeMessage({
+      docId: 'msg_email_legacy',
+      channel: SupportChannel.Email,
+      authorRole: SupportMessageAuthorRole.Guest,
+      authorName: 'Jens Papenfuss',
+      authorEmail: 'jens@example.com',
+      bodyText: 'Old email without emailMetadata.',
+    });
+    fixture.componentRef.setInput('message', legacyEmailMsg);
+    fixture.componentRef.setInput('alignment', 'from-them');
+    fixture.componentRef.setInput('viewerRole', 'admin');
+    fixture.componentRef.setInput('threadSubject', 'Re: Vimeo Access');
+    fixture.componentRef.setInput('threadEmailTo', 'support@iliqchuan.com');
+    fixture.componentRef.setInput('threadEmailCc', ['cc1@example.com']);
+    fixture.detectChanges();
+
+    const metaEl = fixture.nativeElement.querySelector('.email-metadata-list') as HTMLElement;
+    expect(metaEl).toBeTruthy();
+    expect(metaEl.textContent).toContain('Jens Papenfuss <jens@example.com>');
+    expect(metaEl.textContent).toContain('support@iliqchuan.com');
+    expect(metaEl.textContent).toContain('cc1@example.com');
+    expect(metaEl.textContent).toContain('Re: Vimeo Access');
+  });
 });

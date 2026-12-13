@@ -326,6 +326,7 @@ service firebase.storage {
         let threadPath = /databases/(default)/documents/support_threads/$(threadId);
         return email != '' && firestore.exists(threadPath) && (
           firestore.get(threadPath).data.get('requesterEmail', '') == email.lower() ||
+          email.lower() in firestore.get(threadPath).data.get('participantEmails', []) ||
           (firestore.get(threadPath).data.get('memberDocId', '') != '' &&
            firestore.get(threadPath).data.get('memberDocId', '') in getUserMemberDocIds())
         );

@@ -137,6 +137,7 @@ async function findInstructorMemberDocId(
 async function createFollowUpGradingAfterNotPassed(
   grading: Grading,
   gradingDocId: string,
+  eventCreatedAt?: string,
 ): Promise<void> {
   if (!grading.studentMemberDocId || !grading.level) return;
 
@@ -184,11 +185,12 @@ async function createFollowUpGradingAfterNotPassed(
   );
 
   await createNotification(grading.studentMemberDocId, {
+    docId: `${ref.id}_grading_purchased`,
     markdown:
       `🥋 A new **${grading.level}** grading is ready for you to try again — no ` +
       `headquarters fee to pay. [Open your grading](/gradings/${ref.id}) to choose ` +
       `your instructor when you are ready.`,
-    createdAt: new Date().toISOString(),
+    createdAt: eventCreatedAt || new Date().toISOString(),
     dismissed: false,
     kind: NotificationKind.GradingPurchased,
     data: { gradingDocId: ref.id, level: grading.level },
@@ -549,8 +551,10 @@ async function notifyEventManagers(
   studentName: string,
   event: EventManagers,
   eventDocId: string,
+  eventCreatedAt?: string,
 ): Promise<void> {
   const gradingHref = `/gradings/${gradingDocId}`;
+  const createdAt = eventCreatedAt || new Date().toISOString();
   for (const memberDocId of memberDocIds) {
     if (memberDocId === grading.studentMemberDocId) continue;
     const msg = added
@@ -561,7 +565,7 @@ async function notifyEventManagers(
         `**${event.title}**, so they are no longer requesting you as one of its grading managers.`;
     await createNotification(memberDocId, {
       markdown: msg,
-      createdAt: new Date().toISOString(),
+      createdAt,
       dismissed: false,
       kind: added
         ? NotificationKind.GradingManagerAdded
@@ -585,7 +589,11 @@ async function notifyEventManagers(
  * order's gradings exist, it lists them all. A grading not from an order gets
  * its own notification.
  */
-async function notifyGradingsPurchased(grading: Grading, gradingDocId: string): Promise<void> {
+async function notifyGradingsPurchased(
+  grading: Grading,
+  gradingDocId: string,
+  eventCreatedAt?: string,
+): Promise<void> {
   let gradings: Array<Grading & { docId: string }> = [{ ...grading, docId: gradingDocId }];
   if (grading.orderId) {
     const snap = await db
@@ -617,10 +625,13 @@ async function notifyGradingsPurchased(grading: Grading, gradingDocId: string): 
     : `🥋 Your ${single ? 'grading' : 'gradings'} for ${links} ${single ? 'has' : 'have'} been set up. ` +
       `Open ${single ? 'it' : 'each one'} to track progress.`;
   await createNotification(grading.studentMemberDocId, {
-    // Keyed by the order, so a multi-level order leaves one notification.
-    ...(grading.orderId ? { docId: `${grading.orderId}_grading_purchased` } : {}),
+    // Keyed by the order (or grading docId for non-order gradings), so retries and
+    // multi-level orders leave one notification.
+    docId: grading.orderId
+      ? `${grading.orderId}_grading_purchased`
+      : `${gradingDocId}_grading_purchased`,
     markdown: msg,
-    createdAt: new Date().toISOString(),
+    createdAt: eventCreatedAt || new Date().toISOString(),
     dismissed: false,
     kind: NotificationKind.GradingPurchased,
     data: {
@@ -640,6 +651,7 @@ export const onGradingCreated = onDocumentCreated(
     const snap = event.data;
     if (!snap) return;
 
+    const eventCreatedAt = event.time || new Date().toISOString();
     const grading = snap.data() as Grading;
     grading.docId = snap.id;
     const gradingDocId = snap.id;
@@ -683,9 +695,11 @@ export const onGradingCreated = onDocumentCreated(
 
     // Notify the student that their grading was purchased, guiding them to the
     // next step. Skipped when the grading still needs admin review (it isn't
-    // yet actionable by the student) or has no linked student.
-    if (grading.studentMemberDocId && grading.status !== GradingStatus.RequiresReview) {
-      await notifyGradingsPurchased(grading, gradingDocId);
+    // yet actionable by the student), has no linked student, or is a free retake
+    // (createFollowUpGradingAfterNotPassed already wrote the tailored retake notice).
+    const isAutoRetake = grading.paymentNote === 'Free retake after Not-Passed grading';
+    if (grading.studentMemberDocId && grading.status !== GradingStatus.RequiresReview && !isAutoRetake) {
+      await notifyGradingsPurchased(grading, gradingDocId, eventCreatedAt);
     }
 
     // Notify the instructor of new request
@@ -699,7 +713,7 @@ export const onGradingCreated = onDocumentCreated(
           instructorMemberDocId,
           {
             markdown: msg,
-            createdAt: new Date().toISOString(),
+            createdAt: eventCreatedAt,
             dismissed: false,
             kind: NotificationKind.GradingRequestsYouAsInstructor,
             data: {
@@ -735,7 +749,7 @@ export const onGradingCreated = onDocumentCreated(
             markdown:
               `Your student **${sifu.studentName}** has requested a grading for **${grading.level}** ` +
               `from **${instructorName}**. [Open the grading](${gradingHref}).`,
-            createdAt: new Date().toISOString(),
+            createdAt: eventCreatedAt,
             dismissed: false,
             kind: NotificationKind.GradingRequestsYouAsInstructor,
             data: {
@@ -751,17 +765,18 @@ export const onGradingCreated = onDocumentCreated(
     // If the grading is created already linked to an event, notify the event's
     // organizer and managers that they are now managers of this grading.
     if (grading.gradingEventDocId) {
-      const event = await resolveEventManagers(grading.gradingEventDocId);
-      if (event.docIds.length > 0) {
+      const eventManagers = await resolveEventManagers(grading.gradingEventDocId);
+      if (eventManagers.docIds.length > 0) {
         const studentName = await getMemberName(grading.studentMemberDocId, 'A student');
         await notifyEventManagers(
-          event.docIds,
+          eventManagers.docIds,
           true,
           grading,
           gradingDocId,
           studentName,
-          event,
+          eventManagers,
           grading.gradingEventDocId,
+          eventCreatedAt,
         );
       }
     }
@@ -790,6 +805,7 @@ export const onGradingUpdated = onDocumentUpdated(
     const snap = event.data;
     if (!snap) return;
 
+    const eventCreatedAt = event.time || new Date().toISOString();
     const grading = snap.after.data() as Grading;
     grading.docId = snap.after.id;
     const previous = snap.before.data() as Grading;
@@ -824,7 +840,7 @@ export const onGradingUpdated = onDocumentUpdated(
               `Your grading request for **${grading.level}** could not be sent: you have a ` +
               `completed grading that hasn't been paid for yet. Please settle that first, ` +
               `then request again.`,
-            createdAt: new Date().toISOString(),
+            createdAt: eventCreatedAt,
             dismissed: false,
             kind: NotificationKind.GradingUnpaid,
             data: { gradingDocId, level: grading.level },
@@ -860,7 +876,7 @@ export const onGradingUpdated = onDocumentUpdated(
             `The result for the **${grading.level}** grading could not be saved: ` +
             `the grading event date is missing. Please set the date the grading ` +
             `took place, then record the result again.`,
-          createdAt: new Date().toISOString(),
+          createdAt: eventCreatedAt,
           dismissed: false,
           kind: NotificationKind.GradingNeedsEventDate,
           data: { gradingDocId, level: grading.level },
@@ -917,7 +933,7 @@ export const onGradingUpdated = onDocumentUpdated(
                 `The result for the **${grading.level}** grading could not be saved: ` +
                 `**${missing.join(', ')}** must be passed first. Gradings can be ` +
                 `booked ahead, but results are recorded in order.`,
-              createdAt: new Date().toISOString(),
+              createdAt: eventCreatedAt,
               dismissed: false,
               kind: NotificationKind.GradingNeedsEarlierLevels,
               data: { gradingDocId, level: grading.level },
@@ -1018,7 +1034,7 @@ export const onGradingUpdated = onDocumentUpdated(
             instructorMemberDocId,
             {
               markdown: msg,
-              createdAt: new Date().toISOString(),
+              createdAt: eventCreatedAt,
               dismissed: false,
               kind: NotificationKind.GradingManagerAdded,
               data: {
@@ -1039,7 +1055,7 @@ export const onGradingUpdated = onDocumentUpdated(
             instructorMemberDocId,
             {
               markdown: msg,
-              createdAt: new Date().toISOString(),
+              createdAt: eventCreatedAt,
               dismissed: false,
               kind: NotificationKind.GradingManagerRemoved,
               data: {
@@ -1145,7 +1161,7 @@ export const onGradingUpdated = onDocumentUpdated(
     const becamePaidWhileNotPassed =
       grading.status === GradingStatus.NotPassed && isPaid && !isGradingPaid(previous);
     if (isPaid && (becameNotPassed || becamePaidWhileNotPassed)) {
-      await createFollowUpGradingAfterNotPassed(grading, gradingDocId);
+      await createFollowUpGradingAfterNotPassed(grading, gradingDocId, eventCreatedAt);
     } else if (becameNotPassed && !isPaid) {
       logger.info(
         `Grading ${gradingDocId} not passed but not paid (status ${grading.paymentStatus}); ` +
@@ -1167,7 +1183,7 @@ export const onGradingUpdated = onDocumentUpdated(
               `🎉 Congratulations! You passed your grading for **${grading.level}**. ` +
               `Wonderful work — savour the moment, and enjoy the journey ahead. ` +
               `[See your instructor's notes](${gradingHref}).`,
-            createdAt: new Date().toISOString(),
+            createdAt: eventCreatedAt,
             dismissed: false,
             kind: NotificationKind.GradingPassed,
             data: {
@@ -1194,7 +1210,7 @@ export const onGradingUpdated = onDocumentUpdated(
             markdown:
               `🎉 Your student **${sifu.studentName}** passed their grading for **${grading.level}**. ` +
               `[See the result](${gradingHref}).`,
-            createdAt: new Date().toISOString(),
+            createdAt: eventCreatedAt,
             dismissed: false,
             kind: NotificationKind.GradingPassed,
             data: {
@@ -1215,7 +1231,7 @@ export const onGradingUpdated = onDocumentUpdated(
               `but every grading is a step forward, and your instructor's notes will help guide your practice. ` +
               `You will be able to try again without having to repay the headquarters grading registration fee. ` +
               `[Read your feedback](${gradingHref}) and keep going!`,
-            createdAt: new Date().toISOString(),
+            createdAt: eventCreatedAt,
             dismissed: false,
             kind: NotificationKind.GradingNotPassed,
             data: {
@@ -1242,7 +1258,7 @@ export const onGradingUpdated = onDocumentUpdated(
             markdown:
               `Your student **${sifu.studentName}**'s grading result for **${grading.level}** is in: ` +
               `not passed this time. The student will be able to try again without having to repay the headquarters grading registration fee. [See the result](${gradingHref}).`,
-            createdAt: new Date().toISOString(),
+            createdAt: eventCreatedAt,
             dismissed: false,
             kind: NotificationKind.GradingNotPassed,
             data: {
@@ -1295,7 +1311,7 @@ export const onGradingUpdated = onDocumentUpdated(
         grading.studentMemberDocId,
         {
           markdown: msg,
-          createdAt: new Date().toISOString(),
+          createdAt: eventCreatedAt,
           dismissed: false,
           kind: NotificationKind.GradingRequestAccepted,
           data: {
@@ -1326,7 +1342,7 @@ export const onGradingUpdated = onDocumentUpdated(
           markdown:
             `Your student **${sifu.studentName}**'s grading request for **${grading.level}** ` +
             `has been accepted by **${acceptorName}**. [Open the grading](${gradingHref}).`,
-          createdAt: new Date().toISOString(),
+          createdAt: eventCreatedAt,
           dismissed: false,
           kind: NotificationKind.GradingRequestAccepted,
           data: {
@@ -1360,7 +1376,7 @@ export const onGradingUpdated = onDocumentUpdated(
         grading.studentMemberDocId,
         {
           markdown: msg,
-          createdAt: new Date().toISOString(),
+          createdAt: eventCreatedAt,
           dismissed: false,
           kind: NotificationKind.GradingRequestDeclined,
           data: {
@@ -1404,7 +1420,7 @@ export const onGradingUpdated = onDocumentUpdated(
           instructorMemberDocId,
           {
             markdown: msg,
-            createdAt: new Date().toISOString(),
+            createdAt: eventCreatedAt,
             dismissed: false,
             kind: NotificationKind.GradingRequestsYouAsInstructor,
             data: {
@@ -1448,7 +1464,7 @@ export const onGradingUpdated = onDocumentUpdated(
             markdown:
               `Your student **${sifu.studentName}** has requested a grading for **${grading.level}** ` +
               `from **${instructorName}**. [Open the grading](${gradingHref}).`,
-            createdAt: new Date().toISOString(),
+            createdAt: eventCreatedAt,
             dismissed: false,
             kind: NotificationKind.GradingRequestsYouAsInstructor,
             data: {
@@ -1472,10 +1488,10 @@ export const onGradingUpdated = onDocumentUpdated(
       if (added.length > 0 || removed.length > 0) {
         const studentName = await getMemberName(grading.studentMemberDocId, 'A student');
         await notifyEventManagers(
-          added, true, grading, gradingDocId, studentName, afterEvent, grading.gradingEventDocId,
+          added, true, grading, gradingDocId, studentName, afterEvent, grading.gradingEventDocId, eventCreatedAt,
         );
         await notifyEventManagers(
-          removed, false, grading, gradingDocId, studentName, beforeEvent, previous.gradingEventDocId,
+          removed, false, grading, gradingDocId, studentName, beforeEvent, previous.gradingEventDocId, eventCreatedAt,
         );
       }
     }

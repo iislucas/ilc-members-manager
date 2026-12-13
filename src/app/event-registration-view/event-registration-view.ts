@@ -66,6 +66,7 @@ import {
 } from '../../../functions/src/data-model/members';
 import { AdminUpdateEventRegistrationFields } from '../../../functions/src/stripe-types';
 import { deepObjEq } from '../utils';
+import { InlineLinkedTextComponent } from '../inline-links/inline-linked-text.component';
 
 export interface MergedQuestionItem {
   questionId: string;
@@ -87,7 +88,7 @@ export enum QuickPayConfirmAction {
 @Component({
   selector: 'app-event-registration-view',
   standalone: true,
-  imports: [IconComponent, SpinnerComponent, MemberSelectorComponent],
+  imports: [IconComponent, SpinnerComponent, MemberSelectorComponent, InlineLinkedTextComponent],
   templateUrl: './event-registration-view.html',
   styleUrl: './event-registration-view.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

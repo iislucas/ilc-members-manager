@@ -29,12 +29,17 @@
 
 .admin-owner-header {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   justify-content: space-between;
   align-items: flex-start;
   gap: 0.75rem;
   padding-bottom: 0.75rem;
   border-bottom: 1px solid v.$border-color-light;
+}
+
+.admin-owner-title {
+  min-width: 0;
+  flex: 1 1 auto;
 }
 
 .owner-title-row {
@@ -50,16 +55,22 @@
 
 .admin-header-actions {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
+  flex-shrink: 0;
+}
 
-  button,
-  a {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.35rem;
-  }
+.admin-menu-container {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.admin-actions-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 100;
+  min-width: 14em;
 }
 
 .status-banner {
@@ -67,24 +78,6 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
-}
-
-.qr-subtabs-bar {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: center;
-  gap: 0.75rem;
-
-  .pill-tabs {
-    margin-bottom: 0;
-  }
-
-  > button {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.3rem;
-  }
 }
 
 .qr-poster-card {
@@ -199,7 +192,8 @@
   gap: 0.45rem;
   flex-shrink: 0;
 
-  button {
+  button,
+  a {
     display: inline-flex;
     align-items: center;
     gap: 0.3rem;

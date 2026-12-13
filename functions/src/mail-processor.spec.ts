@@ -80,6 +80,32 @@ describe('mail-processor', () => {
     );
   });
 
+  it('forwards sanitized cc recipients when present on MailQueueDoc', async () => {
+    const mockSendMail = vi.fn().mockResolvedValue({ messageId: 'msg_cc' });
+    const mockTransporter = {
+      sendMail: mockSendMail,
+    } as unknown as Transporter;
+
+    const doc: MailQueueDoc = {
+      to: 'primary@example.com',
+      cc: ['partner@example.com', 'friend@example.com\r\n'],
+      message: {
+        subject: 'Re: Support Thread',
+        text: 'Hello all!',
+        html: '<p>Hello all!</p>',
+      },
+    };
+
+    await sendSmtpEmail(mockTransporter, doc, 'I Liq Chuan Association');
+
+    expect(mockSendMail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: 'primary@example.com',
+        cc: 'partner@example.com, friend@example.com',
+      }),
+    );
+  });
+
   it('uses root subject/text/html if message sub-object is missing', async () => {
     const mockSendMail = vi.fn().mockResolvedValue({ messageId: 'msg_legacy' });
     const mockTransporter = {

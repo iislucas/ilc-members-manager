@@ -32,6 +32,7 @@ import {
   SupportAttachment,
   SupportCategory,
   SupportChannel,
+  SupportEmailMetadata,
   SupportEmailSyncState,
   SupportInternalNote,
   SupportInternalNoteKind,
@@ -44,6 +45,7 @@ import {
   extractSupportThreadRef,
   getAdminDisplaySubject,
   getMemberDisplaySubject,
+  getThreadParticipantEmails,
   isAutoReplyOrBounce,
   makeSupportPreview,
   mergeEmailReferences,
@@ -148,6 +150,58 @@ export function parseAddressHeader(raw: string): { name: string; email: string }
     return { name: '', email: normalizeEmail(emailOnly[1]) };
   }
   return { name: '', email: '' };
+}
+
+/**
+ * Parses a comma-separated RFC 5322 recipient header (`To:` / `Cc:`) into
+ * deduplicated `{ name, email }` entries, preserving quoted display names
+ * that contain commas (e.g. `"Dixon, Lucas" <lucas@iliqchuan.com>`).
+ */
+export function parseAddressListHeader(raw: string): Array<{ name: string; email: string }> {
+  const input = (raw || '').trim();
+  if (!input) return [];
+
+  const parts: string[] = [];
+  let current = '';
+  let inQuotes = false;
+  let escaped = false;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
+    if (escaped) {
+      current += ch;
+      escaped = false;
+      continue;
+    }
+    if (ch === '\\' && inQuotes) {
+      current += ch;
+      escaped = true;
+      continue;
+    }
+    if (ch === '"') {
+      inQuotes = !inQuotes;
+      current += ch;
+      continue;
+    }
+    if (ch === ',' && !inQuotes) {
+      parts.push(current);
+      current = '';
+      continue;
+    }
+    current += ch;
+  }
+  if (current.trim()) {
+    parts.push(current);
+  }
+
+  const seen = new Set<string>();
+  const results: Array<{ name: string; email: string }> = [];
+  for (const part of parts) {
+    const parsed = parseAddressHeader(part);
+    if (!parsed.email || seen.has(parsed.email)) continue;
+    seen.add(parsed.email);
+    results.push(parsed);
+  }
+  return results;
 }
 
 /**
@@ -410,6 +464,25 @@ export async function ingestInboundEmailMessage(
     }
   }
 
+  // Follow mergedIntoThreadId redirects (up to 5 hops) so email replies referencing a
+  // previously merged source thread land in the live merged target conversation.
+  if (existingThread?.mergedIntoThreadId) {
+    const visited = new Set<string>([existingThread.docId]);
+    let hops = 0;
+    while (existingThread?.mergedIntoThreadId && hops < 5) {
+      const nextId: string = existingThread.mergedIntoThreadId;
+      if (visited.has(nextId)) break;
+      visited.add(nextId);
+      const nextSnap: admin.firestore.DocumentSnapshot = await db
+        .collection(FirestoreCollection.SupportThreads)
+        .doc(nextId)
+        .get();
+      if (!nextSnap.exists) break;
+      existingThread = { ...(nextSnap.data() as SupportThread), docId: nextSnap.id };
+      hops++;
+    }
+  }
+
   // 3. Dedupe against already-ingested externalMessageId
   if (existingThread && normalizedMsgId) {
     const dupSnap = await db
@@ -425,6 +498,43 @@ export async function ingestInboundEmailMessage(
         reason: 'duplicate_message_id',
         threadId: existingThread.docId,
       };
+    }
+  }
+
+  const resolvedMember = await resolveMemberByEmailOptional(db, sender.email);
+  const senderIsAdmin = await isActiveAdminEmail(db, sender.email);
+
+  // 3b. When an admin sends an email that doesn't match an existing thread:
+  //     - If they included a non-admin external person in To/Cc alongside
+  //       web-helper-team@ or support@ (looping support into a conversation
+  //       with someone), DO create the thread in the admin inbox with the
+  //       external person as requester and the sending admin as assignee
+  //       (without notifying other admins).
+  //     - If all recipients are only web-helper-team@, support@, or other
+  //       admins (internal admin mail), skip it so it doesn't create noise.
+  let adminLoopedExternalRecipient: { name: string; email: string } | null = null;
+  if (!existingThread && senderIsAdmin) {
+    const candidateRecipients = [
+      ...parseAddressListHeader(parsed.toRaw),
+      ...parseAddressListHeader(parsed.ccRaw),
+    ];
+    for (const recipient of candidateRecipients) {
+      if (
+        recipient.email === groupEmail ||
+        recipient.email === portalFromEmail ||
+        recipient.email === sender.email
+      ) {
+        continue;
+      }
+      if (await isActiveAdminEmail(db, recipient.email)) {
+        continue;
+      }
+      adminLoopedExternalRecipient = recipient;
+      break;
+    }
+
+    if (!adminLoopedExternalRecipient) {
+      return { action: 'skipped', reason: 'admin_initiated_email' };
     }
   }
 
@@ -459,8 +569,6 @@ export async function ingestInboundEmailMessage(
   const cleanText = stripQuotedEmailReply(rawBodyText) || '(No message body)';
   const sanitizedHtml = sanitizeInboundHtml(parsed.bodyHtml);
   const nowIso = parsed.receivedAtIso || new Date().toISOString();
-  const resolvedMember = await resolveMemberByEmailOptional(db, sender.email);
-  const senderIsAdmin = await isActiveAdminEmail(db, sender.email);
   const authorName =
     resolvedMember?.name || sender.name || sender.email.split('@')[0] || sender.email;
   const allRefs = mergeEmailReferences(existingThread?.emailReferences, [
@@ -474,6 +582,52 @@ export async function ingestInboundEmailMessage(
       ? SupportMessageAuthorRole.Member
       : SupportMessageAuthorRole.Guest;
 
+  const trimmedFrom = (parsed.fromRaw || '').trim();
+  const trimmedTo = (parsed.toRaw || '').trim();
+  const trimmedCc = (parsed.ccRaw || '').trim();
+  const trimmedReplyTo = (parsed.replyToRaw || '').trim();
+  const trimmedSubject = (parsed.subject || '').trim().slice(0, 200);
+  const emailMetadata: SupportEmailMetadata = {
+    ...(trimmedFrom ? { from: trimmedFrom } : {}),
+    ...(trimmedTo ? { to: trimmedTo } : {}),
+    ...(trimmedCc ? { cc: trimmedCc } : {}),
+    ...(trimmedReplyTo && trimmedReplyTo.toLowerCase() !== trimmedFrom.toLowerCase()
+      ? { replyTo: trimmedReplyTo }
+      : {}),
+    ...(trimmedSubject ? { subject: trimmedSubject } : {}),
+  };
+  const hasEmailMetadata = Object.keys(emailMetadata).length > 0;
+
+  // Collect all external (non-support, non-admin) participant emails on this message
+  // from From (if external), To, and Cc so everyone on the email thread can view,
+  // participate in-app, and stay CC'd on future admin replies.
+  const externalHeaderEmails: string[] = [];
+  const externalHeaderSeen = new Set<string>();
+  const maybeAddExternalEmail = async (rawEmail: string) => {
+    const email = normalizeEmail(rawEmail);
+    if (
+      !email ||
+      email === groupEmail ||
+      email === portalFromEmail ||
+      externalHeaderSeen.has(email)
+    ) {
+      return;
+    }
+    if (email === sender.email && senderIsAdmin) return;
+    if (email !== sender.email && (await isActiveAdminEmail(db, email))) return;
+    externalHeaderSeen.add(email);
+    externalHeaderEmails.push(email);
+  };
+  if (!senderIsAdmin) {
+    await maybeAddExternalEmail(sender.email);
+  }
+  for (const recipient of [
+    ...parseAddressListHeader(parsed.toRaw),
+    ...parseAddressListHeader(parsed.ccRaw),
+  ]) {
+    await maybeAddExternalEmail(recipient.email);
+  }
+
   const messageDoc: Omit<SupportMessage, 'docId'> = {
     threadId: threadRef.id,
     schemaVersion: SUPPORT_MESSAGE_SCHEMA_VERSION,
@@ -484,6 +638,7 @@ export async function ingestInboundEmailMessage(
     channel: SupportChannel.Email,
     bodyText: cleanText,
     ...(sanitizedHtml ? { bodyHtmlSanitized: sanitizedHtml } : {}),
+    ...(hasEmailMetadata ? { emailMetadata } : {}),
     attachments: storedAttachments,
     ...(normalizedMsgId ? { externalMessageId: normalizedMsgId } : {}),
     createdAt: nowIso,
@@ -493,28 +648,60 @@ export async function ingestInboundEmailMessage(
 
   if (!existingThread) {
     const subject = (parsed.subject || '(No Subject)').trim().slice(0, 200);
+    const externalMember = adminLoopedExternalRecipient
+      ? await resolveMemberByEmailOptional(db, adminLoopedExternalRecipient.email)
+      : null;
+    const requesterEmail = adminLoopedExternalRecipient
+      ? adminLoopedExternalRecipient.email
+      : sender.email;
+    const requesterMember = adminLoopedExternalRecipient ? externalMember : resolvedMember;
+    const requesterName = adminLoopedExternalRecipient
+      ? externalMember?.name ||
+        adminLoopedExternalRecipient.name ||
+        adminLoopedExternalRecipient.email.split('@')[0] ||
+        adminLoopedExternalRecipient.email
+      : authorName;
+    const participantEmails = getThreadParticipantEmails(
+      { requesterEmail, participantEmails: externalHeaderEmails },
+      [groupEmail, portalFromEmail],
+    );
+    const additionalCcEmails = participantEmails.filter((e) => e !== requesterEmail);
+
     const threadDoc: Omit<SupportThread, 'docId'> = {
       requesterSpecifiedSubject: subject,
-      status: SupportThreadStatus.Open,
+      status: adminLoopedExternalRecipient
+        ? SupportThreadStatus.WaitingOnMember
+        : SupportThreadStatus.Open,
       channel: SupportChannel.Email,
       category: inferCategoryFromSubject(subject, cleanText),
-      requesterEmail: sender.email,
-      requesterName: authorName,
-      ...(resolvedMember?.memberDocId ? { memberDocId: resolvedMember.memberDocId } : {}),
-      ...(resolvedMember?.memberId ? { memberId: resolvedMember.memberId } : {}),
+      requesterEmail,
+      requesterName,
+      participantEmails,
+      ...(requesterMember?.memberDocId ? { memberDocId: requesterMember.memberDocId } : {}),
+      ...(requesterMember?.memberId ? { memberId: requesterMember.memberId } : {}),
+      ...(adminLoopedExternalRecipient
+        ? {
+            assigneeEmail: sender.email,
+            assigneeName: authorName,
+            ...(resolvedMember?.memberDocId ? { assigneeMemberDocId: resolvedMember.memberDocId } : {}),
+            acceptedAt: nowIso,
+          }
+        : {}),
       lastMessagePreview: makeSupportPreview(cleanText),
       lastMessageAt: nowIso,
       lastMessageRole: authorRole,
       messageCount: 1,
       internalNoteCount: 0,
       hasAttachments: storedAttachments.length > 0,
-      unreadByAdmin: true,
+      unreadByAdmin: !adminLoopedExternalRecipient,
       unreadByMember: false,
       ...(parsed.gmailThreadId
         ? { emailThreadId: parsed.gmailThreadId, emailThreadIds: [parsed.gmailThreadId] }
         : {}),
       ...(normalizedMsgId ? { lastEmailMessageId: normalizedMsgId } : {}),
       emailReferences: allRefs,
+      ...(trimmedTo ? { emailTo: trimmedTo } : {}),
+      ...(additionalCcEmails.length > 0 ? { emailCc: additionalCcEmails } : {}),
       createdAt: nowIso,
       lastUpdated: admin.firestore.FieldValue.serverTimestamp(),
     };
@@ -524,33 +711,40 @@ export async function ingestInboundEmailMessage(
     batch.set(messageRef, messageDoc);
     await batch.commit();
 
-    const admins = await getActiveAdmins(db);
-    const memberBadge = resolvedMember?.memberId ? ` (${resolvedMember.memberId})` : '';
-    const snippet = makeSupportNotificationSnippet(cleanText);
-    await notifyMemberDocIds(
-      db,
-      admins.flatMap((a) => a.memberDocIds),
-      {
-        kind: NotificationKind.SupportThreadNew,
-        audience: NotificationAudience.Admin,
-        markdown: `New support email: [${subject}](/admin/support/${threadRef.id}) — **${authorName}${memberBadge}**: "${snippet}"`,
-        createdAt: nowIso,
-        dismissed: false,
-        data: {
-          threadId: threadRef.id,
-          subject,
-          messageId: messageRef.id,
-          requesterName: authorName,
-          actorName: authorName,
-          latestSnippet: snippet,
+    // Only notify admins when an external requester initiated the conversation
+    if (!adminLoopedExternalRecipient) {
+      const admins = await getActiveAdmins(db);
+      const memberBadge = requesterMember?.memberId ? ` (${requesterMember.memberId})` : '';
+      const snippet = makeSupportNotificationSnippet(cleanText);
+      await notifyMemberDocIds(
+        db,
+        admins.flatMap((a) => a.memberDocIds),
+        {
+          kind: NotificationKind.SupportThreadNew,
+          audience: NotificationAudience.Admin,
+          markdown: `New support email: [${subject}](/admin/support/${threadRef.id}) — **${requesterName}${memberBadge}**: "${snippet}"`,
+          createdAt: nowIso,
+          dismissed: false,
+          data: {
+            threadId: threadRef.id,
+            subject,
+            messageId: messageRef.id,
+            requesterName,
+            actorName: requesterName,
+            latestSnippet: snippet,
+          },
         },
-      },
-    );
+      );
+    }
 
     return { action: 'created', threadId: threadRef.id, messageId: messageRef.id };
   }
 
   // Appending to an existing thread
+  if (!senderIsAdmin && existingThread.isSpam) {
+    return { action: 'skipped', reason: 'spam_thread_reply', threadId: existingThread.docId };
+  }
+
   const wasCompleted = existingThread.status === SupportThreadStatus.Completed;
   const assigneeIds = await resolveAssigneeMemberDocIds(db, existingThread);
   const ownerStillAdmin =
@@ -573,6 +767,21 @@ export async function ingestInboundEmailMessage(
     ),
   );
 
+  const mergedParticipantEmails = getThreadParticipantEmails(
+    {
+      requesterEmail: existingThread.requesterEmail,
+      participantEmails: [
+        ...(existingThread.participantEmails || []),
+        ...externalHeaderEmails,
+      ],
+      emailCc: existingThread.emailCc,
+    },
+    [groupEmail, portalFromEmail],
+  );
+  const mergedAdditionalCc = mergedParticipantEmails.filter(
+    (e) => e !== normalizeEmail(existingThread.requesterEmail),
+  );
+
   const threadUpdate: Record<string, unknown> = {
     status: nextStatus,
     lastMessagePreview: makeSupportPreview(cleanText),
@@ -582,6 +791,8 @@ export async function ingestInboundEmailMessage(
     unreadByAdmin: !senderIsAdmin,
     unreadByMember: senderIsAdmin,
     emailReferences: allRefs,
+    ...(mergedParticipantEmails.length > 0 ? { participantEmails: mergedParticipantEmails } : {}),
+    ...(mergedAdditionalCc.length > 0 ? { emailCc: mergedAdditionalCc } : {}),
     lastUpdated: admin.firestore.FieldValue.serverTimestamp(),
   };
   if (parsed.gmailThreadId && !existingThread.emailThreadId) {
@@ -667,7 +878,10 @@ export async function ingestInboundEmailMessage(
         },
       );
     }
-  } else if (existingThread.memberDocId) {
+  } else if (
+    existingThread.memberDocId &&
+    existingThread.memberDocId !== resolvedMember?.memberDocId
+  ) {
     await notifyMemberDocIds(db, [existingThread.memberDocId], {
       kind: NotificationKind.SupportThreadAdminReplied,
       audience: NotificationAudience.You,

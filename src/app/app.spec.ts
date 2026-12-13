@@ -752,6 +752,16 @@ describe('App', () => {
       fixture.detectChanges();
       expect(app.viewRendersOwnPasswordSetup()).toBe(true);
       expect(compiled.querySelector('main > app-password-setup')).toBeNull();
+
+      app.routingService.matchedPatternId.set(Views.SchoolQrCodes);
+      fixture.detectChanges();
+      expect(app.viewRendersOwnPasswordSetup()).toBe(true);
+      expect(compiled.querySelector('main > app-password-setup')).toBeNull();
+
+      app.routingService.matchedPatternId.set(Views.InstructorQrCodes);
+      fixture.detectChanges();
+      expect(app.viewRendersOwnPasswordSetup()).toBe(true);
+      expect(compiled.querySelector('main > app-password-setup')).toBeNull();
     });
   });
 
@@ -800,6 +810,11 @@ describe('App', () => {
       app.routingService.matchedPatternId.set(Views.SchoolChatChannel);
       fixture.detectChanges();
       expect(compiled.querySelector('.share-page-link')).toBeTruthy();
+
+      // Admin support thread uses outer page scrolling rather than chat-viewport-mode
+      app.routingService.matchedPatternId.set(Views.AdminSupportThread);
+      fixture.detectChanges();
+      expect(app.isChatViewportView()).toBe(false);
     });
   });
 

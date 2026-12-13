@@ -77,6 +77,9 @@ describe('SchoolViewComponent', () => {
       if (view === Views.SchoolMembers) {
         return `/school/${pathVars?.['schoolId']}/members`;
       }
+      if (view === Views.SchoolQrCodes) {
+        return `/schools/${pathVars?.['schoolId']}/qr-codes`;
+      }
       if (view === Views.SchoolAttendance) {
         return `/schools/${pathVars?.['schoolId']}/attendance`;
       }
@@ -311,10 +314,12 @@ describe('SchoolViewComponent', () => {
       menuItems = Array.from(
         fixture.nativeElement.querySelectorAll('.profile-actions-menu a.menu-item'),
       );
-      expect(menuItems.length).toBe(4);
-      expect(menuItems[2].textContent).toContain('Class Attendance');
-      expect(menuItems[2].getAttribute('href')).toBe('/schools/SCH-1/attendance');
-      expect(menuItems[3].textContent).toContain('Check-In Settings');
+      expect(menuItems.length).toBe(5);
+      expect(menuItems[2].textContent).toContain('QR Codes');
+      expect(menuItems[2].getAttribute('href')).toBe('/schools/SCH-1/qr-codes');
+      expect(menuItems[3].textContent).toContain('Attendance & Balances');
+      expect(menuItems[3].getAttribute('href')).toBe('/schools/SCH-1/attendance');
+      expect(menuItems[4].textContent).toContain('Check-In Settings');
     });
   });
 });

@@ -1355,6 +1355,7 @@
             <app-class-attendance-admin
               [ownerType]="ClassCalendarOwnerType.School"
               [ownerId]="routingService.signals[Views.SchoolAttendance].pathVars.schoolId()"
+              [pageMode]="AttendanceAdminPageMode.Attendance"
               (titleLoaded)="onCheckInTitleLoaded($event)"
             ></app-class-attendance-admin>
           } @loading (minimum 150ms) {
@@ -1368,10 +1369,39 @@
             <app-class-attendance-admin
               [ownerType]="ClassCalendarOwnerType.Instructor"
               [ownerId]="routingService.signals[Views.InstructorAttendance].pathVars.instructorId()"
+              [pageMode]="AttendanceAdminPageMode.Attendance"
               (titleLoaded)="onCheckInTitleLoaded($event)"
             ></app-class-attendance-admin>
           } @loading (minimum 150ms) {
             <app-spinner class="view-loading">Loading instructor attendance...</app-spinner>
+          } @placeholder {
+            <div></div>
+          }
+        }
+        @case (Views.SchoolQrCodes) {
+          @defer (prefetch on idle) {
+            <app-class-attendance-admin
+              [ownerType]="ClassCalendarOwnerType.School"
+              [ownerId]="routingService.signals[Views.SchoolQrCodes].pathVars.schoolId()"
+              [pageMode]="AttendanceAdminPageMode.QrCodes"
+              (titleLoaded)="onCheckInTitleLoaded($event)"
+            ></app-class-attendance-admin>
+          } @loading (minimum 150ms) {
+            <app-spinner class="view-loading">Loading school QR codes...</app-spinner>
+          } @placeholder {
+            <div></div>
+          }
+        }
+        @case (Views.InstructorQrCodes) {
+          @defer (prefetch on idle) {
+            <app-class-attendance-admin
+              [ownerType]="ClassCalendarOwnerType.Instructor"
+              [ownerId]="routingService.signals[Views.InstructorQrCodes].pathVars.instructorId()"
+              [pageMode]="AttendanceAdminPageMode.QrCodes"
+              (titleLoaded)="onCheckInTitleLoaded($event)"
+            ></app-class-attendance-admin>
+          } @loading (minimum 150ms) {
+            <app-spinner class="view-loading">Loading instructor QR codes...</app-spinner>
           } @placeholder {
             <div></div>
           }

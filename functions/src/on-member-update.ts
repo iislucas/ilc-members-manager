@@ -392,7 +392,13 @@ export async function handleMembershipActivation(
   if (isNowActive) {
     await cleanUpPendingNotifications(db, member.docId, [NotificationKind.MembershipPending]);
 
+    const activationKey = (
+      member.lastRenewalDate ||
+      member.currentMembershipExpires ||
+      'active'
+    ).replace(/[^a-zA-Z0-9_-]/g, '-');
     await createMemberNotification(db, member.docId, {
+      docId: `${member.docId}_membership_activated_${activationKey}`,
       kind: NotificationKind.MembershipActivated,
       markdown: `Welcome to the I Liq Chuan family! Your membership is now active. You can now access the [Active Members Area](/members-area) to read the blog, view classes, and more.`,
       createdAt: new Date().toISOString(),
@@ -424,6 +430,7 @@ export async function handleInstructorActivation(
     await cleanUpPendingNotifications(db, member.docId, [NotificationKind.InstructorLicensePending]);
 
     await createMemberNotification(db, member.docId, {
+      docId: `${member.docId}_instructor_license_activated_${member.instructorId}`,
       kind: NotificationKind.InstructorLicenseActivated,
       markdown: `Congratulations on getting your Instructor ID **${member.instructorId}**! Please [update your public instructor profile](/myProfile) with a bio, photos, and links, and make sure to review the [Instructor Standard Operating Procedures (SOP)](${environment.links.instructorSopPath}) in the Instructors Area.`,
       createdAt: new Date().toISOString(),
@@ -613,7 +620,9 @@ export async function notifyInstructorAndSchoolOnStudentChanges(
   const studentUrl = `${appBase}/members/${member.docId}`;
   const nowIso = new Date().toISOString();
 
-  // Track recipients already emailed during this write to avoid duplicate emails.
+  // Track recipients already notified / emailed during this write to avoid duplicates
+  // (e.g. when a student's primary instructor is also a leader of their chosen school).
+  const notifiedRecipientDocIds = new Set<string>();
   const emailedRecipientDocIds = new Set<string>();
 
   // 1. Primary instructor newly selected
@@ -622,6 +631,7 @@ export async function notifyInstructorAndSchoolOnStudentChanges(
       const instructor = await findMemberDocByInstructorId(db, newInstructorId);
       if (instructor && instructor.docId !== member.docId) {
         await createMemberNotification(db, instructor.docId, {
+          docId: `${member.docId}_selected_instructor_${newInstructorId}`,
           kind: NotificationKind.StudentSelectedInstructor,
           markdown: `**${studentName}** (${membershipStatus}) selected you as their primary instructor. [View student profile](/members/${member.docId})`,
           createdAt: nowIso,
@@ -633,6 +643,7 @@ export async function notifyInstructorAndSchoolOnStudentChanges(
             membershipStatus,
           },
         });
+        notifiedRecipientDocIds.add(instructor.docId);
 
         const toEmail = (instructor.emails || [])[0];
         if (toEmail) {
@@ -672,21 +683,25 @@ export async function notifyInstructorAndSchoolOnStudentChanges(
         for (const leader of resolvedSchool.leaders) {
           if (leader.docId === member.docId) continue;
 
-          await createMemberNotification(db, leader.docId, {
-            kind: NotificationKind.StudentSelectedSchool,
-            markdown: `**${studentName}** (${membershipStatus}) selected **${resolvedSchool.schoolName}** as their primary school. [View student profile](/members/${member.docId})`,
-            createdAt: nowIso,
-            dismissed: false,
-            data: {
-              studentMemberDocId: member.docId,
-              studentName,
-              studentMemberId: member.memberId || '',
-              membershipStatus,
-              schoolDocId: resolvedSchool.schoolDocId,
-              schoolId: newSchoolId,
-              schoolName: resolvedSchool.schoolName,
-            },
-          });
+          if (!notifiedRecipientDocIds.has(leader.docId)) {
+            await createMemberNotification(db, leader.docId, {
+              docId: `${member.docId}_selected_school_${resolvedSchool.schoolDocId}`,
+              kind: NotificationKind.StudentSelectedSchool,
+              markdown: `**${studentName}** (${membershipStatus}) selected **${resolvedSchool.schoolName}** as their primary school. [View student profile](/members/${member.docId})`,
+              createdAt: nowIso,
+              dismissed: false,
+              data: {
+                studentMemberDocId: member.docId,
+                studentName,
+                studentMemberId: member.memberId || '',
+                membershipStatus,
+                schoolDocId: resolvedSchool.schoolDocId,
+                schoolId: newSchoolId,
+                schoolName: resolvedSchool.schoolName,
+              },
+            });
+            notifiedRecipientDocIds.add(leader.docId);
+          }
 
           const toEmail = (leader.emails || [])[0];
           if (toEmail && !emailedRecipientDocIds.has(leader.docId)) {
@@ -764,13 +779,20 @@ export async function notifyInstructorAndSchoolOnStudentChanges(
         }
       }
 
+      const activationKey = (
+        member.lastRenewalDate ||
+        member.currentMembershipExpires ||
+        'active'
+      ).replace(/[^a-zA-Z0-9_-]/g, '-');
+
       for (const [recipientDocId, entry] of recipients.entries()) {
         // If this person was already notified in this exact write about the new selection
         // (which already included the active membership status), don't double-notify.
-        if (emailedRecipientDocIds.has(recipientDocId)) continue;
+        if (notifiedRecipientDocIds.has(recipientDocId) || emailedRecipientDocIds.has(recipientDocId)) continue;
 
         const affiliationContext = entry.contexts.join(' · ');
         await createMemberNotification(db, recipientDocId, {
+          docId: `${member.docId}_student_membership_activated_${activationKey}`,
           kind: NotificationKind.StudentMembershipActivated,
           markdown: `Your student **${studentName}** (${affiliationContext}) now has an active membership (**${membershipStatus}**). [View student profile](/members/${member.docId})`,
           createdAt: nowIso,

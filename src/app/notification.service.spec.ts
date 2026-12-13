@@ -109,11 +109,12 @@ describe('NotificationService', () => {
       (key) => store[key] || null,
     );
 
-    // Mock member settings to have BlogPost enabled
+    // Mock member settings to have globalPushEnabled and BlogPost enabled
     const user = {
       member: {
         docId: 'student1',
         notificationSettings: {
+          globalPushEnabled: true,
           pushEnabled: {
             [NotificationKind.BlogPost]: true,
           },
@@ -133,12 +134,24 @@ describe('NotificationService', () => {
 
     (service as any).processPushNotifications(active);
 
-    // Should push a notification for id2 and update localStorage
+    // Should push a notification for id2 with shared title, crisp icon, badge, tag, and deep-link data
     expect(mockNotificationConstructor).toHaveBeenCalledWith(
-      'New Member Notification',
+      'New post for you',
       {
         body: 'Update 2',
-        icon: '/iliqchuan.png',
+        icon: '/icons/icon-192x192.png',
+        badge: '/icons/icon-192x192.png',
+        tag: 'id2',
+        data: {
+          notifId: 'id2',
+          kind: NotificationKind.BlogPost,
+          onActionClick: {
+            default: {
+              operation: 'focusLastFocusedOrOpen',
+              url: '/notifications',
+            },
+          },
+        },
       },
     );
     expect(spyLocalStorageSet).toHaveBeenCalledWith(
@@ -1210,6 +1223,96 @@ describe('NotificationService', () => {
 
       (service as any).processPushNotifications(active);
       expect(triggerSpy).not.toHaveBeenCalled();
+    });
+
+    it('skips client-side native notifications when Web Push is active on this device to avoid duplicates', () => {
+      service.pushDeviceEnabled.set(true);
+      const user = {
+        member: {
+          docId: 'student1',
+          notificationSettings: {
+            globalPushEnabled: true,
+            pushEnabled: {},
+            homeEnabled: {},
+          },
+        },
+      } as any;
+      vi.spyOn(mockFirebaseService, 'user').mockReturnValue(user);
+      const triggerSpy = vi.spyOn(service as any, 'triggerNativeNotification');
+      const setItemSpy = vi.spyOn(Storage.prototype, 'setItem');
+      const mockNotificationConstructor = vi.fn();
+      vi.stubGlobal('Notification', mockNotificationConstructor);
+      (Notification as any).permission = 'granted';
+
+      const active: MemberNotification[] = [
+        {
+          docId: 'support-notif-1',
+          markdown: 'New support email: quick one',
+          createdAt: '2026-12-10T19:00:00Z',
+          dismissed: false,
+          kind: NotificationKind.SupportThreadNew,
+          data: { threadId: 't1', subject: 'quick one' },
+        },
+      ];
+
+      (service as any).processPushNotifications(active);
+      expect(triggerSpy).not.toHaveBeenCalled();
+      expect(setItemSpy).toHaveBeenCalledWith(
+        'pushedNotificationDocIds',
+        expect.stringContaining('support-notif-1'),
+      );
+
+      vi.unstubAllGlobals();
+    });
+
+    it('skips client-side native notifications when globalPushEnabled is false or kind is muted on member doc', () => {
+      service.pushDeviceEnabled.set(false);
+      const triggerSpy = vi.spyOn(service as any, 'triggerNativeNotification');
+      const mockNotificationConstructor = vi.fn();
+      vi.stubGlobal('Notification', mockNotificationConstructor);
+      (Notification as any).permission = 'granted';
+
+      const active: MemberNotification[] = [
+        {
+          docId: 'support-notif-2',
+          markdown: 'New support email',
+          createdAt: '2026-12-10T19:00:00Z',
+          dismissed: false,
+          kind: NotificationKind.SupportThreadNew,
+          data: { threadId: 't2', subject: 'test' },
+        },
+      ];
+
+      // 1. Account-wide push disabled
+      vi.spyOn(mockFirebaseService, 'user').mockReturnValue({
+        member: {
+          docId: 'student1',
+          notificationSettings: {
+            globalPushEnabled: false,
+            pushEnabled: {},
+            homeEnabled: {},
+          },
+        },
+      } as any);
+      (service as any).processPushNotifications(active);
+      expect(triggerSpy).not.toHaveBeenCalled();
+
+      // 2. Account-wide push enabled, but kind muted on Firestore member doc
+      vi.spyOn(Storage.prototype, 'getItem').mockReturnValue('[]');
+      vi.spyOn(mockFirebaseService, 'user').mockReturnValue({
+        member: {
+          docId: 'student1',
+          notificationSettings: {
+            globalPushEnabled: true,
+            pushEnabled: { [NotificationKind.SupportThreadNew]: false },
+            homeEnabled: {},
+          },
+        },
+      } as any);
+      (service as any).processPushNotifications(active);
+      expect(triggerSpy).not.toHaveBeenCalled();
+
+      vi.unstubAllGlobals();
     });
   });
 

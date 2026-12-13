@@ -30,11 +30,18 @@ import { DataManagerService } from '../../data-manager.service';
 import { ProductService } from '../../product.service';
 import { MarkdownViewer } from '../../markdown-editor/markdown-viewer';
 import { InlineAuthComponent } from '../../inline-auth/inline-auth.component';
+import { InlineLinkedTextComponent } from '../../inline-links/inline-linked-text.component';
 
 @Component({
   selector: 'app-event-view',
   standalone: true,
-  imports: [IconComponent, SpinnerComponent, MarkdownViewer, InlineAuthComponent],
+  imports: [
+    IconComponent,
+    SpinnerComponent,
+    MarkdownViewer,
+    InlineAuthComponent,
+    InlineLinkedTextComponent,
+  ],
   templateUrl: './event-view.html',
   styleUrl: './event-view.scss',
 })
@@ -53,6 +60,15 @@ export class EventViewComponent implements OnInit {
   showInPersonLogin = signal(false);
   showOnlineLogin = signal(false);
   showVideoLogin = signal(false);
+  manageMenuOpen = signal(false);
+
+  toggleManageMenu(): void {
+    this.manageMenuOpen.update((v) => !v);
+  }
+
+  closeManageMenu(): void {
+    this.manageMenuOpen.set(false);
+  }
 
   toggleDraftLogin(): void {
     this.showDraftLogin.update((v) => !v);

@@ -745,13 +745,13 @@
                 <div class="form-field field-span-full">
                   @if (q.kind === RegistrationQuestionKind.Checkboxes) {
                     <span class="group-label">
-                      {{ q.label }}
+                      <app-inline-linked-text [text]="q.label" />
                       @if (q.isArchived) {
                         <span class="inline-tag">Archived question</span>
                       }
                     </span>
                     @if (q.description) {
-                      <span class="field-hint">{{ q.description }}</span>
+                      <span class="field-hint"><app-inline-linked-text [text]="q.description" /></span>
                     }
                     <div class="checkbox-list">
                       @for (opt of q.options; track opt; let optIdx = $index) {
@@ -774,13 +774,13 @@
                     </div>
                   } @else if (q.kind === RegistrationQuestionKind.Select && q.options.length > 0) {
                     <label [for]="'reg-q-' + q.questionId">
-                      {{ q.label }}
+                      <app-inline-linked-text [text]="q.label" />
                       @if (q.isArchived) {
                         <span class="inline-tag">Archived question</span>
                       }
                     </label>
                     @if (q.description) {
-                      <span class="field-hint">{{ q.description }}</span>
+                      <span class="field-hint"><app-inline-linked-text [text]="q.description" /></span>
                     }
                     <select
                       [id]="'reg-q-' + q.questionId"
@@ -802,13 +802,13 @@
                     </select>
                   } @else if (q.kind === RegistrationQuestionKind.LongText) {
                     <label [for]="'reg-q-' + q.questionId">
-                      {{ q.label }}
+                      <app-inline-linked-text [text]="q.label" />
                       @if (q.isArchived) {
                         <span class="inline-tag">Archived question</span>
                       }
                     </label>
                     @if (q.description) {
-                      <span class="field-hint">{{ q.description }}</span>
+                      <span class="field-hint"><app-inline-linked-text [text]="q.description" /></span>
                     }
                     <textarea
                       [id]="'reg-q-' + q.questionId"
@@ -820,13 +820,13 @@
                     ></textarea>
                   } @else {
                     <label [for]="'reg-q-' + q.questionId">
-                      {{ q.label }}
+                      <app-inline-linked-text [text]="q.label" />
                       @if (q.isArchived) {
                         <span class="inline-tag">Archived question</span>
                       }
                     </label>
                     @if (q.description) {
-                      <span class="field-hint">{{ q.description }}</span>
+                      <span class="field-hint"><app-inline-linked-text [text]="q.description" /></span>
                     }
                     <input
                       type="text"
@@ -1020,7 +1020,7 @@
             <dl class="readonly-dl">
               @for (q of mergedQuestions(); track q.questionId) {
                 <div class="dl-span-full">
-                  <dt>{{ q.label }}</dt>
+                  <dt><app-inline-linked-text [text]="q.label" /></dt>
                   <dd class="pre-wrap">{{ formatQuestionReadonly(q) }}</dd>
                 </div>
               }
