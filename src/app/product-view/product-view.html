@@ -56,7 +56,6 @@
       <div class="details-column">
         @if (prod.descriptionMarkdown || prod.description) {
           <div class="description-card">
-            <h2>About This Class</h2>
             <app-markdown-viewer
               [markdown]="prod.descriptionMarkdown || prod.description"
             ></app-markdown-viewer>

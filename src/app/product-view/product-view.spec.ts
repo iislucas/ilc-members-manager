@@ -1018,5 +1018,25 @@ describe('ProductViewComponent', () => {
       expect(component.quote()?.availableAddOns.map((a) => a.addOn.id)).toContain('vip_bonus');
       expect(component.paidInFullLockedAddOns()).toEqual([]);
     });
+
+    it('renders event description card without a redundant "About This Class" heading', async () => {
+      const prod = buildWorkshopProduct();
+      prod.descriptionMarkdown = '## Intensive Training Retreat\n\nOpen to all members.';
+      mockProductService.getProduct.mockResolvedValue(prod);
+      mockProductService.getUserRegistrationForEvent.mockResolvedValue(null);
+      mockRoutingService.signals.eventRegister.pathVars.eventId.set('event-1');
+
+      await component.loadProduct();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      const descCard = (fixture.nativeElement as HTMLElement).querySelector(
+        '.description-card',
+      ) as HTMLElement;
+      expect(descCard).toBeTruthy();
+      expect(descCard.textContent).toContain('Intensive Training Retreat');
+      expect(descCard.textContent).not.toContain('About This Class');
+    });
   });
 });
