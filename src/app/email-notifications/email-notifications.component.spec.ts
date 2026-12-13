@@ -758,7 +758,8 @@ describe('EmailNotificationsComponent', () => {
     });
 
     it('batch deletes selected emails with user confirmation', async () => {
-      vi.spyOn(window, 'confirm').mockReturnValue(true);
+      const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+      confirmSpy.mockClear();
 
       component.toggleSelect('mail_1');
       component.toggleSelect('mail_2');
@@ -772,6 +773,14 @@ describe('EmailNotificationsComponent', () => {
       });
 
       await component.deleteSelectedMail();
+
+      const confirmMessage = confirmSpy.mock.lastCall?.[0] as string;
+      expect(confirmMessage).toContain('student@example.com');
+      expect(confirmMessage).toContain('Welcome Student');
+      expect(confirmMessage).toContain('fail@example.com');
+      expect(confirmMessage).toContain('Order Confirmation');
+      expect(confirmMessage).not.toContain('mail_1');
+      expect(confirmMessage).not.toContain('mail_2');
 
       expect(mockDataManager.deleteMailItems).toHaveBeenCalledWith(['mail_1', 'mail_2']);
       expect(component.selectedMailIds().size).toBe(0);
@@ -790,14 +799,54 @@ describe('EmailNotificationsComponent', () => {
       expect(component.selectedMailIds().size).toBe(1);
     });
 
-    it('deletes a single email from row action', async () => {
-      vi.spyOn(window, 'confirm').mockReturnValue(true);
+    it('deletes a single email from row action with human-readable confirmation', async () => {
+      const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+      confirmSpy.mockClear();
 
       await component.deleteSingleMail('mail_2');
 
+      const confirmMessage = confirmSpy.mock.lastCall?.[0] as string;
+      expect(confirmMessage).toContain('To: fail@example.com');
+      expect(confirmMessage).toContain('Subject: Order Confirmation');
+      expect(confirmMessage).toContain('Date:');
+      expect(confirmMessage).not.toContain('mail_2');
+
       expect(mockDataManager.deleteMailItems).toHaveBeenCalledWith(['mail_2']);
       expect(component.deleteActionFeedback()?.success).toBe(true);
-      expect(component.deleteActionFeedback()?.message).toContain('Email "mail_2" deleted successfully');
+      expect(component.deleteActionFeedback()?.message).toContain('fail@example.com');
+      expect(component.deleteActionFeedback()?.message).toContain('Order Confirmation');
+    });
+
+    it('renders horizontally scrollable logs wrapper and toggles Dense and Table layouts', () => {
+      fixture.detectChanges();
+
+      const scrollWrapper = fixture.nativeElement.querySelector('.logs-table-scroll') as HTMLElement | null;
+      const table = scrollWrapper?.querySelector('.logs-table') as HTMLElement | null;
+      expect(scrollWrapper).toBeTruthy();
+      expect(table).toBeTruthy();
+
+      expect(component.logsLayoutMode()).toBe('auto');
+      expect(table?.classList.contains('layout-dense')).toBe(false);
+      expect(table?.classList.contains('layout-table')).toBe(false);
+
+      const toggleButtons = Array.from(
+        fixture.nativeElement.querySelectorAll('.logs-view-toggle .view-toggle-btn'),
+      ) as HTMLButtonElement[];
+      expect(toggleButtons.length).toBe(2);
+
+      // Switch to Dense view
+      toggleButtons[0].click();
+      fixture.detectChanges();
+      expect(component.logsLayoutMode()).toBe('dense');
+      expect(table?.classList.contains('layout-dense')).toBe(true);
+      expect(table?.classList.contains('layout-table')).toBe(false);
+
+      // Switch to horizontally scrollable Table view
+      toggleButtons[1].click();
+      fixture.detectChanges();
+      expect(component.logsLayoutMode()).toBe('table');
+      expect(table?.classList.contains('layout-table')).toBe(true);
+      expect(table?.classList.contains('layout-dense')).toBe(false);
     });
   });
 

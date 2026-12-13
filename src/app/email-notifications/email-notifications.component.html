@@ -2091,6 +2091,28 @@
                 Errors ({{ logCounts().error }})
               </button>
             </div>
+            <div class="logs-view-toggle" role="group" aria-label="Logs table layout">
+              <button
+                type="button"
+                class="view-toggle-btn"
+                [class.active]="logsLayoutMode() === 'dense'"
+                [class.auto-active-mobile]="logsLayoutMode() === 'auto'"
+                [attr.aria-pressed]="logsLayoutMode() === 'dense'"
+                (click)="setLogsLayoutMode('dense')"
+                title="Compact dense layout that fits mobile screens">
+                Dense
+              </button>
+              <button
+                type="button"
+                class="view-toggle-btn"
+                [class.active]="logsLayoutMode() === 'table'"
+                [class.auto-active-desktop]="logsLayoutMode() === 'auto'"
+                [attr.aria-pressed]="logsLayoutMode() === 'table'"
+                (click)="setLogsLayoutMode('table')"
+                title="Full column table with horizontal drag scrolling">
+                Table
+              </button>
+            </div>
           </div>
 
           @if (retryFeedback()) {
@@ -2139,89 +2161,100 @@
                 <p>No email records found matching the current filter.</p>
               </div>
             } @else {
-              <div class="logs-table">
-                <div class="table-header">
-                  <span class="col-select">
-                    <input
-                      type="checkbox"
-                      [checked]="isAllSelected()"
-                      (change)="toggleSelectAll()"
-                      title="Select or deselect all visible emails"
-                    />
-                  </span>
-                  <span class="col-status">Status</span>
-                  <span class="col-to">Recipient</span>
-                  <span class="col-subject">Subject</span>
-                  <span class="col-time">Time</span>
-                  <span class="col-actions">Actions</span>
-                </div>
-                <div class="table-body">
-                  @for (log of filteredMailLogs(); track log.docId) {
-                    <div
-                      class="table-row"
-                      [class.selected]="isSelected(log.docId)"
-                      (click)="selectLog(log)">
-                      <div class="col-select" (click)="$event.stopPropagation()">
-                        <input
-                          type="checkbox"
-                          [checked]="isSelected(log.docId)"
-                          (change)="toggleSelect(log.docId, $event)"
-                          title="Select email"
-                        />
-                      </div>
-                      <div class="col-status">
-                        @let curState = log.status || log.delivery?.state || MailDeliveryState.Pending;
-                        <span class="status-badge" [class]="curState.toLowerCase()">
-                          {{ curState }}
-                        </span>
-                      </div>
-                      <div class="col-to" [title]="log.to">
-                        {{ log.to }}
-                      </div>
-                      <div class="col-subject" [title]="log.message?.subject || log.subject">
-                        {{ log.message?.subject || log.subject || '(No Subject)' }}
-                      </div>
-                      <div class="col-time">
-                        {{ formatLogTimestamp(log.createdAt || log.delivery?.startTime) }}
-                      </div>
-                      <div class="col-actions" (click)="$event.stopPropagation()">
-                        <button
-                          type="button"
-                          class="subtle-button row-action-btn"
-                          (click)="selectLog(log)">
-                          Details
-                        </button>
-                        <button
-                          type="button"
-                          class="subtle-button row-action-btn"
-                          [disabled]="(log.status || log.delivery?.state) === MailDeliveryState.Processing"
-                          (click)="openEditMail(log, $event)"
-                          title="Edit email">
-                          Edit
-                        </button>
-                        @if ((log.status || log.delivery?.state) === MailDeliveryState.Error) {
-                          @if (isRetryingId() === log.docId) {
-                            <app-spinner></app-spinner>
-                          } @else {
-                            <button
-                              type="button"
-                              class="subtle-button row-action-btn btn-retry"
-                              (click)="retryMail(log.docId!, $event)">
-                              Retry
-                            </button>
+              <div class="logs-table-scroll">
+                <div
+                  class="logs-table"
+                  [class.layout-dense]="logsLayoutMode() === 'dense'"
+                  [class.layout-table]="logsLayoutMode() === 'table'">
+                  <div class="table-header">
+                    <span class="col-select">
+                      <input
+                        type="checkbox"
+                        [checked]="isAllSelected()"
+                        (change)="toggleSelectAll()"
+                        title="Select or deselect all visible emails"
+                      />
+                    </span>
+                    <span class="mobile-select-label">
+                      Select all ({{ filteredMailLogs().length }})
+                    </span>
+                    <span class="col-status">Status</span>
+                    <span class="col-to">Recipient</span>
+                    <span class="col-subject">Subject</span>
+                    <span class="col-time">Time</span>
+                    <span class="col-actions">Actions</span>
+                  </div>
+                  <div class="table-body">
+                    @for (log of filteredMailLogs(); track log.docId) {
+                      @let curState = log.status || log.delivery?.state || MailDeliveryState.Pending;
+                      @let fullTime = formatLogTimestamp(log.createdAt || log.delivery?.startTime);
+                      <div
+                        class="table-row"
+                        [class.selected]="isSelected(log.docId)"
+                        (click)="selectLog(log)">
+                        <div class="col-select" (click)="$event.stopPropagation()">
+                          <input
+                            type="checkbox"
+                            [checked]="isSelected(log.docId)"
+                            (change)="toggleSelect(log.docId, $event)"
+                            title="Select email"
+                          />
+                        </div>
+                        <div class="col-status">
+                          <span class="status-badge" [class]="curState.toLowerCase()">
+                            {{ curState }}
+                          </span>
+                        </div>
+                        <div class="col-to" [title]="formatMailRecipient(log)">
+                          {{ formatMailRecipient(log) }}
+                        </div>
+                        <div class="col-subject" [title]="log.message?.subject || log.subject">
+                          {{ log.message?.subject || log.subject || '(No Subject)' }}
+                        </div>
+                        <div class="col-time" [title]="fullTime">
+                          <span class="time-full">{{ fullTime }}</span>
+                          <span class="time-compact">{{ formatCompactLogTimestamp(log.createdAt || log.delivery?.startTime) }}</span>
+                        </div>
+                        <div class="col-actions" (click)="$event.stopPropagation()">
+                          <button
+                            type="button"
+                            class="subtle-button row-action-btn"
+                            (click)="selectLog(log)">
+                            Details
+                          </button>
+                          <button
+                            type="button"
+                            class="subtle-button row-action-btn"
+                            [disabled]="curState === MailDeliveryState.Processing"
+                            (click)="openEditMail(log, $event)"
+                            title="Edit email">
+                            Edit
+                          </button>
+                          @if (curState === MailDeliveryState.Error) {
+                            @if (isRetryingId() === log.docId) {
+                              <app-spinner></app-spinner>
+                            } @else {
+                              <button
+                                type="button"
+                                class="subtle-button row-action-btn btn-retry"
+                                (click)="retryMail(log.docId!, $event)">
+                                Retry
+                              </button>
+                            }
                           }
-                        }
-                        <button
-                          type="button"
-                          class="icon-only-button delete-button"
-                          [disabled]="(log.status || log.delivery?.state) === MailDeliveryState.Processing || isDeleting()"
-                          (click)="deleteSingleMail(log.docId, $event)"
-                          title="Delete email">
-                          <app-icon name="delete"></app-icon>
-                        </button>
+                          <button
+                            type="button"
+                            class="icon-only-button delete-button row-delete-btn"
+                            [disabled]="curState === MailDeliveryState.Processing || isDeleting()"
+                            (click)="deleteSingleMail(log.docId, $event)"
+                            title="Delete email"
+                            aria-label="Delete email">
+                            <app-icon name="delete"></app-icon>
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                  }
+                    }
+                  </div>
                 </div>
               </div>
             }
