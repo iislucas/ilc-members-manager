@@ -3,11 +3,14 @@
 
 :host {
   display: block;
+  max-width: 100%;
 }
 
 .email-notifications-page {
   padding: 0 1rem 2rem 1rem;
   max-width: 1000px;
+  width: 100%;
+  box-sizing: border-box;
   margin: 0 auto;
 }
 
@@ -24,6 +27,8 @@
 
 .card-body-content {
   padding: 0;
+  min-width: 0;
+  max-width: 100%;
 }
 
 /* Global Mail Dispatch Status Banner */
@@ -1111,10 +1116,15 @@
 
 /* Mail Logs & Queue Styles */
 .mail-logs-section {
+  min-width: 0;
+  max-width: 100%;
+
   .logs-header-bar {
     display: flex;
+    flex-wrap: wrap;
     justify-content: space-between;
     align-items: flex-start;
+    gap: 12px;
     margin-bottom: 20px;
 
     h4 {
@@ -1191,16 +1201,18 @@
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
+    gap: 10px 12px;
     margin-bottom: 16px;
 
     .search-box {
-      flex: 1;
-      min-width: 240px;
+      flex: 1 1 200px;
+      min-width: 0;
+      max-width: 100%;
     }
 
     .filter-pills {
       display: flex;
+      flex-wrap: wrap;
       gap: 6px;
 
       .pill-btn {
@@ -1267,8 +1279,10 @@
 
   .batch-action-bar {
     display: flex;
+    flex-wrap: wrap;
     justify-content: space-between;
     align-items: center;
+    gap: 10px;
     padding: 10px 16px;
     background: #f8fafc;
     border: 1px solid #cbd5e1;
@@ -1277,6 +1291,7 @@
 
     .batch-info {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       gap: 8px;
       font-size: 0.875rem;
@@ -1314,12 +1329,160 @@
     }
   }
 
+  .logs-view-toggle {
+    display: inline-flex;
+    align-items: center;
+    background: #ffffff;
+    border: 1px solid #d1d5db;
+    border-radius: 6px;
+    padding: 2px;
+    gap: 2px;
+
+    .view-toggle-btn {
+      padding: 4px 10px;
+      font-size: 0.775rem;
+      font-weight: 600;
+      border-radius: 4px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: #64748b;
+      cursor: pointer;
+      transition: all 0.15s ease;
+
+      &:hover:not(.active) {
+        background: rgba(0, 0, 0, 0.04);
+        color: #334155;
+      }
+
+      &.active {
+        background: #eef2ff;
+        color: #1e293b;
+        border-color: #c7d2fe;
+      }
+
+      @media (min-width: 721px) {
+        &.auto-active-desktop {
+          background: #eef2ff;
+          color: #1e293b;
+          border-color: #c7d2fe;
+        }
+      }
+
+      @media (max-width: 720px) {
+        &.auto-active-mobile {
+          background: #eef2ff;
+          color: #1e293b;
+          border-color: #c7d2fe;
+        }
+      }
+    }
+  }
+
+  @mixin dense-logs-table {
+    min-width: 0;
+    width: 100%;
+
+    .table-header {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 12px;
+
+      .mobile-select-label {
+        display: inline;
+        font-size: 0.78rem;
+        font-weight: 600;
+        color: var(--text-secondary, #6c757d);
+        text-transform: none;
+        letter-spacing: 0;
+      }
+
+      .col-status,
+      .col-to,
+      .col-subject,
+      .col-time,
+      .col-actions {
+        display: none;
+      }
+    }
+
+    .table-body .table-row {
+      display: grid;
+      grid-template-columns: 24px auto minmax(0, 1fr) auto;
+      grid-template-areas:
+        "select status to time"
+        "select subject subject subject"
+        "select actions actions actions";
+      row-gap: 4px;
+      column-gap: 8px;
+      padding: 10px 12px;
+      align-items: center;
+
+      .col-select {
+        grid-area: select;
+        align-self: start;
+        padding-top: 2px;
+      }
+
+      .col-status {
+        grid-area: status;
+      }
+
+      .col-to {
+        grid-area: to;
+        min-width: 0;
+        font-weight: 600;
+        color: #1e293b;
+        font-size: 0.82rem;
+      }
+
+      .col-time {
+        grid-area: time;
+        font-size: 0.72rem;
+        white-space: nowrap;
+        text-align: right;
+
+        .time-full {
+          display: none;
+        }
+
+        .time-compact {
+          display: inline;
+        }
+      }
+
+      .col-subject {
+        grid-area: subject;
+        min-width: 0;
+        font-size: 0.8rem;
+        color: #475569;
+      }
+
+      .col-actions {
+        grid-area: actions;
+        margin-top: 2px;
+        gap: 6px;
+        flex-wrap: wrap;
+
+        .row-action-btn {
+          padding: 3px 8px;
+          font-size: 0.72rem;
+        }
+
+        .row-delete-btn {
+          margin-left: auto;
+        }
+      }
+    }
+  }
+
   .logs-list-wrapper {
     background: #fff;
     border: 1px solid var(--border-color, #e0e0e0);
     border-radius: 8px;
     overflow: hidden;
     margin-bottom: 24px;
+    max-width: 100%;
 
     .loading-placeholder,
     .empty-placeholder {
@@ -1333,12 +1496,29 @@
       gap: 12px;
     }
 
+    .logs-table-scroll {
+      width: 100%;
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+      touch-action: pan-x pan-y;
+      overscroll-behavior-x: contain;
+    }
+
     .logs-table {
       width: 100%;
+      min-width: 780px;
+
+      .mobile-select-label {
+        display: none;
+      }
+
+      .time-compact {
+        display: none;
+      }
 
       .table-header {
         display: grid;
-        grid-template-columns: 36px 110px 1.4fr 1.8fr 130px 180px;
+        grid-template-columns: 36px 110px 1.4fr 1.8fr 140px 185px;
         gap: 10px;
         padding: 10px 16px;
         background: #f8f9fa;
@@ -1364,7 +1544,7 @@
       .table-body {
         .table-row {
           display: grid;
-          grid-template-columns: 36px 110px 1.4fr 1.8fr 130px 180px;
+          grid-template-columns: 36px 110px 1.4fr 1.8fr 140px 185px;
           gap: 10px;
           padding: 12px 16px;
           align-items: center;
@@ -1396,6 +1576,7 @@
             white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
+            min-width: 0;
           }
 
           .col-time {
@@ -1422,6 +1603,16 @@
               }
             }
           }
+        }
+      }
+
+      &.layout-dense {
+        @include dense-logs-table;
+      }
+
+      @media (max-width: 720px) {
+        &:not(.layout-table) {
+          @include dense-logs-table;
         }
       }
     }
