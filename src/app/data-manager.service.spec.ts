@@ -1651,6 +1651,114 @@ describe('DataManagerService - searchEvents', () => {
       );
     });
   });
+
+  describe('foreground/reconnect sync recovery and watchMember', () => {
+    it('re-syncs active collections and restarts errored onSnapshot listeners on resumeSync and online reconnect', async () => {
+      const firebaseService = TestBed.inject(FirebaseStateService);
+      const adminUser: UserDetails = {
+        isAdmin: true,
+        schoolsManaged: [],
+        member: { ...initMember(), docId: 'admin-doc', memberId: 'US1', name: 'Lucas' },
+        memberProfiles: [],
+        firebaseUser: { uid: 'uid-lucas', email: 'lucas@iliqchuan.com' } as any,
+      };
+      firebaseService.isAuthReady.set(true);
+      vi.mocked(firebaseService.user as unknown as ReturnType<typeof vi.fn>).mockReturnValue(adminUser);
+
+      // Simulate counters listener erroring out (nulling its handle)
+      let countersErrCb: ((err: Error) => void) | undefined;
+      vi.mocked(onSnapshot).mockImplementationOnce((_ref: any, _next: any, errCb: any) => {
+        countersErrCb = errCb;
+        return () => {};
+      });
+      service.updateCountersSync(adminUser);
+      expect(countersErrCb).toBeDefined();
+      countersErrCb!(new Error('transport dropped'));
+
+      const updateMembersSpy = vi.spyOn(service, 'updateMembersSync').mockResolvedValue();
+      const updateSchoolsSpy = vi.spyOn(service, 'updateSchoolsSync').mockResolvedValue(service.schools);
+      const updateOrdersSpy = vi.spyOn(service, 'updateOrdersSync').mockResolvedValue(service.orders);
+      const updateCountersSpy = vi.spyOn(service, 'updateCountersSync');
+
+      await service.resumeSync({ force: true });
+
+      expect(updateMembersSpy).toHaveBeenCalledWith(adminUser);
+      expect(updateSchoolsSpy).toHaveBeenCalled();
+      expect(updateOrdersSpy).toHaveBeenCalled();
+      expect(updateCountersSpy).toHaveBeenCalledWith({ isAdmin: true });
+    });
+
+    it('watchMember subscribes to the canonical member doc, ignores fromCache snapshots, and merges server updates', async () => {
+      const firebaseService = TestBed.inject(FirebaseStateService);
+      const syncService = TestBed.inject(IncrementalSyncService);
+      const adminUser: UserDetails = {
+        isAdmin: true,
+        schoolsManaged: [],
+        member: { ...initMember(), docId: 'admin-doc', memberId: 'US1', name: 'Lucas' },
+        memberProfiles: [],
+        firebaseUser: { uid: 'uid-lucas', email: 'lucas@iliqchuan.com' } as any,
+      };
+      firebaseService.isAuthReady.set(true);
+      vi.mocked(firebaseService.user as unknown as ReturnType<typeof vi.fn>).mockReturnValue(adminUser);
+
+      const staleMember: Member = {
+        ...initMember(),
+        docId: 'tom-doc',
+        memberId: 'DE38',
+        name: 'Tom-Tom Steiner',
+      };
+      service.members.setEntries([staleMember]);
+
+      let snapNext: ((snap: any) => void) | undefined;
+      const unsubSpy = vi.fn();
+      vi.mocked(onSnapshot).mockImplementationOnce((_ref: any, _opts: any, next: any) => {
+        snapNext = next;
+        return unsubSpy;
+      });
+
+      const unsub = service.watchMember('tom-doc');
+      expect(snapNext).toBeDefined();
+
+      // Cached snapshot is ignored
+      snapNext!({
+        id: 'tom-doc',
+        exists: () => true,
+        metadata: { fromCache: true },
+        data: () => ({ memberId: 'DE38', name: 'Stale Cache Name' }),
+      });
+      expect(service.members.get('tom-doc')?.name).toBe('Tom-Tom Steiner');
+
+      // Server-confirmed snapshot updates memory and IndexedDB immediately
+      vi.mocked(syncService.upsertCachedEntry).mockClear();
+      snapNext!({
+        id: 'tom-doc',
+        exists: () => true,
+        metadata: { fromCache: false },
+        data: () => ({
+          memberId: 'DE38',
+          name: 'Tom-Tom Steiner',
+          studentLevel: '4',
+          applicationLevel: '1',
+        }),
+      });
+      await new Promise((r) => setTimeout(r, 10));
+
+      expect(service.members.get('tom-doc')?.studentLevel).toBe('4');
+      expect(service.members.get('tom-doc')?.applicationLevel).toBe('1');
+      expect(syncService.upsertCachedEntry).toHaveBeenCalledWith(
+        'members_admin_uid-lucas',
+        'docId',
+        expect.objectContaining({
+          docId: 'tom-doc',
+          studentLevel: '4',
+          applicationLevel: '1',
+        }),
+      );
+
+      unsub();
+      expect(unsubSpy).toHaveBeenCalledTimes(1);
+    });
+  });
 });
 
 

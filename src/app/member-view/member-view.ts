@@ -1,4 +1,4 @@
-import { Component, computed, inject, input, OnInit, signal } from '@angular/core';
+import { Component, computed, effect, inject, input, OnInit, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { RoutingService } from '../routing.service';
 import { DataManagerService } from '../data-manager.service';
@@ -67,6 +67,19 @@ export class MemberViewComponent implements OnInit {
       this.dataService.members.entries().find((m) => m.memberId === id) ||
       this.dataService.myStudents.entries().find((m) => m.memberId === id)
     );
+  });
+
+  // Track only the resolved docId so field updates on the watched member never
+  // tear down and re-subscribe the single-document live listener.
+  private watchedDocId = computed(() => this.member()?.docId || '');
+
+  private _watchLiveMember = effect((onCleanup) => {
+    const docId = this.watchedDocId();
+    if (!docId || typeof this.dataService.watchMember !== 'function') {
+      return;
+    }
+    const unsubscribe = this.dataService.watchMember(docId);
+    onCleanup(() => unsubscribe());
   });
 
   // "Mark as inactive" is only on offer once the membership has actually

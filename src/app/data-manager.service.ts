@@ -267,6 +267,7 @@ export class DataManagerService implements OnDestroy {
     ],
     docConverter: firestoreDocToMember,
     sortFn: (a, b) => (b.lastUpdated || '').localeCompare(a.lastUpdated || ''),
+    enableRealtimeTail: true,
     db: this.db,
     syncService: this.syncService,
     actionQueue: this.actionQueue,
@@ -296,6 +297,7 @@ export class DataManagerService implements OnDestroy {
     ],
     docConverter: firestoreDocToMember,
     sortFn: (a, b) => (a.name || '').localeCompare(b.name || ''),
+    enableRealtimeTail: true,
     db: this.db,
     syncService: this.syncService,
     actionQueue: this.actionQueue,
@@ -324,6 +326,7 @@ export class DataManagerService implements OnDestroy {
     ],
     docConverter: firestoreDocToSchool,
     sortFn: (a, b) => (b.schoolId || '').localeCompare(a.schoolId || ''),
+    enableRealtimeTail: true,
     db: this.db,
     syncService: this.syncService,
     actionQueue: this.actionQueue,
@@ -336,6 +339,7 @@ export class DataManagerService implements OnDestroy {
     searchFields: ['referenceNumber', 'lastName', 'firstName', 'email', 'externalId', 'orderNumber', 'customerEmail'],
     docConverter: firestoreDocToOrder,
     sortFn: compareOrdersByDateDesc,
+    enableRealtimeTail: true,
     db: this.db,
     syncService: this.syncService,
     actionQueue: this.actionQueue,
@@ -377,6 +381,7 @@ export class DataManagerService implements OnDestroy {
     searchFields: ['title', 'description', 'instructorName', 'tags', 'location', 'eventTitle'],
     docConverter: firestoreDocToVideoItem,
     sortFn: (a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''),
+    enableRealtimeTail: true,
     db: this.db,
     syncService: this.syncService,
     actionQueue: this.actionQueue,
@@ -398,6 +403,7 @@ export class DataManagerService implements OnDestroy {
     ],
     docConverter: firestoreDocToIlcEvent,
     sortFn: compareEventsByStartDesc,
+    enableRealtimeTail: true,
     db: this.db,
     syncService: this.syncService,
     actionQueue: this.actionQueue,
@@ -418,6 +424,7 @@ export class DataManagerService implements OnDestroy {
     ],
     docConverter: firestoreDocToProduct,
     sortFn: (a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''),
+    enableRealtimeTail: true,
     db: this.db,
     syncService: this.syncService,
     actionQueue: this.actionQueue,
@@ -531,6 +538,18 @@ export class DataManagerService implements OnDestroy {
     return this.myStudents.get(docId);
   }
 
+  private unregisterOnline: (() => void) | null = null;
+  private visibilityListener: (() => void) | null = null;
+  private pageShowListener: ((event: PageTransitionEvent) => void) | null = null;
+  private lastForegroundSyncAt = 0;
+  private myOrdersListenerErrored = false;
+  private myVideoGrantsListenerErrored = false;
+  private myGradingsListenerErrored = false;
+  private countryCodesListenerErrored = false;
+  private systemTagsListenerErrored = false;
+  private countryCodesUnsubscribe: (() => void) | null = null;
+  private systemTagsUnsubscribe: (() => void) | null = null;
+
   constructor() {
     // Safeguard: myStudents is a filtered instructor view and must never delete
     // canonical member documents from Firestore if delete() is invoked.
@@ -561,12 +580,16 @@ export class DataManagerService implements OnDestroy {
         if (user.isAdmin) {
           this.updateOrdersSync();
         } else {
+          this.orders.stopRealtimeSync();
           this.orders.setEntries([]);
         }
       } else {
+        this.members.stopRealtimeSync();
         this.members.setEntries([]);
+        this.myStudents.stopRealtimeSync();
         this.myStudents.setEntries([]);
         this.updateMyGradingsAssessedSync(null);
+        this.orders.stopRealtimeSync();
         this.orders.setEntries([]);
       }
     });
@@ -730,6 +753,29 @@ export class DataManagerService implements OnDestroy {
     this.actionQueue.registerRollbackHandler(async (action, targetState) => {
       await this.rollbackQueuedAction(action, targetState);
     });
+
+    // 5. Recover delta syncs and any dropped listeners on network reconnect or PWA foreground resume
+    this.unregisterOnline = this.networkState.registerOnlineHandler(() =>
+      this.resumeSync({ force: true }),
+    );
+
+    if (typeof document !== 'undefined') {
+      this.visibilityListener = () => {
+        if (document.visibilityState === 'visible') {
+          void this.resumeSync();
+        }
+      };
+      document.addEventListener('visibilitychange', this.visibilityListener);
+    }
+
+    if (typeof window !== 'undefined') {
+      this.pageShowListener = (event: PageTransitionEvent) => {
+        if (event.persisted) {
+          void this.resumeSync({ force: true });
+        }
+      };
+      window.addEventListener('pageshow', this.pageShowListener);
+    }
   }
 
   private myOrdersUnsubscribe: (() => void) | null = null;
@@ -741,6 +787,7 @@ export class DataManagerService implements OnDestroy {
       this.myOrdersUnsubscribe();
       this.myOrdersUnsubscribe = null;
     }
+    this.myOrdersListenerErrored = false;
 
     if (!memberDocId) {
       this.myOrders.setEntries([]);
@@ -761,11 +808,13 @@ export class DataManagerService implements OnDestroy {
     this.myOrdersUnsubscribe = onSnapshot(
       q,
       (snapshot) => {
+        this.myOrdersListenerErrored = false;
         const orders = snapshot.docs.map(firestoreDocToMemberOrder);
         this.myOrders.setEntries(orders);
         void this.syncService.saveCachedBundle(cacheKey, orders);
       },
       (error) => {
+        this.myOrdersListenerErrored = true;
         console.error('Error listening to member orders:', error);
         this.myOrders.setError(error.message);
       },
@@ -795,6 +844,7 @@ export class DataManagerService implements OnDestroy {
    */
   public listenToMemberVideoGrants(memberDocId: string, authEmail = '') {
     this.stopMyVideoGrantsListeners();
+    this.myVideoGrantsListenerErrored = false;
 
     const email = authEmail.trim().toLowerCase();
     if (!memberDocId && !email) {
@@ -827,11 +877,13 @@ export class DataManagerService implements OnDestroy {
       this.myVideoGrantsUnsubscribe = onSnapshot(
         grantsSubcollection,
         (snapshot) => {
+          this.myVideoGrantsListenerErrored = false;
           memberGrants = snapshot.docs.map(firestoreDocToVideoGrant);
           memberSettled = true;
           publish();
         },
         (error) => {
+          this.myVideoGrantsListenerErrored = true;
           console.error('Error listening to member video grants:', error);
           this.myVideoGrants.setError(error.message);
         },
@@ -875,14 +927,189 @@ export class DataManagerService implements OnDestroy {
     }
   }
 
+  /**
+   * Re-runs incremental delta syncs for all active collections and re-attaches any
+   * Firestore `onSnapshot` listeners that errored out during network drops or mobile
+   * PWA suspension. Throttled by a 15-second cooldown unless `force` is true or a
+   * previous sync/listener failed.
+   */
+  public async resumeSync(options?: { force?: boolean }): Promise<void> {
+    const force = Boolean(options?.force);
+    const user = this.firebaseService.user();
+    const isAuthReady = this.firebaseService.isAuthReady();
+    const isAuthed = Boolean(user && isAuthReady);
+
+    const hasDeadListener = Boolean(
+      this.countryCodesListenerErrored ||
+        this.systemTagsListenerErrored ||
+        !this.mailSettingsUnsubscribe ||
+        (isAuthed && user?.isAdmin && (!this.countersUnsubscribe || !this.emailTemplatesUnsubscribe || !this.gradingsUnsubscribe)) ||
+        (isAuthed && user?.member?.docId && this.myOrdersListenerErrored) ||
+        (isAuthed && (user?.member?.docId || user?.firebaseUser?.email) && this.myVideoGrantsListenerErrored) ||
+        (isAuthed && user?.member?.docId && (user.member.gradingDocIds?.length ?? 0) > 0 && this.myGradingsListenerErrored) ||
+        (isAuthed && user?.member?.instructorId && user?.member?.docId && !this.myGradingsAssessedUnsubscribe),
+    );
+
+    const hasPendingCollectionRetry = Boolean(
+      this.syncService.hasPendingServerSync?.() ||
+        (isAuthed &&
+          user?.isAdmin &&
+          typeof this.syncService.isDeltaWatcherHealthy === 'function' &&
+          !this.syncService.isDeltaWatcherHealthy(this.members.currentCacheKey)),
+    );
+
+    const now = Date.now();
+    if (!force && !hasDeadListener && !hasPendingCollectionRetry && now - this.lastForegroundSyncAt < 15_000) {
+      return;
+    }
+    this.lastForegroundSyncAt = now;
+
+    // 1. Re-attach any dead or errored onSnapshot listeners.
+    if (this.countryCodesListenerErrored || !this.countryCodesUnsubscribe) {
+      void this.updateCountryCodesSync();
+    }
+    if (this.systemTagsListenerErrored || !this.systemTagsUnsubscribe) {
+      void this.updateSystemTagsSync();
+    }
+    if (!this.mailSettingsUnsubscribe) {
+      this.updateMailSettingsSync(user?.isAdmin ? ({ isAdmin: true } as UserDetails) : null);
+    }
+
+    const syncTasks: Promise<unknown>[] = [
+      this.updateSchoolsSync(),
+      this.updateEventsSync(),
+      this.updateProductsSync(),
+      this.updateVideosSync(isAuthed && user?.isAdmin ? ({ isAdmin: true } as UserDetails) : null),
+    ];
+
+    if (isAuthed && user) {
+      syncTasks.push(this.updateMembersSync(user));
+      syncTasks.push(this.updateMyStudentsSync(user));
+      if (user.isAdmin) {
+        syncTasks.push(this.updateOrdersSync());
+        if (!this.countersUnsubscribe) {
+          this.updateCountersSync({ isAdmin: true } as UserDetails);
+        }
+        if (!this.emailTemplatesUnsubscribe) {
+          this.updateEmailTemplatesSync({ isAdmin: true } as UserDetails);
+        }
+        if (!this.gradingsUnsubscribe) {
+          this.updateGradingsSync(user, this.gradingsQueryLimit());
+        }
+      }
+      if (user.member.instructorId && user.member.docId && !this.myGradingsAssessedUnsubscribe) {
+        this.updateMyGradingsAssessedSync(user);
+      }
+      if (user.member.docId && this.myOrdersListenerErrored) {
+        this.listenToMemberOrders(user.member.docId);
+      }
+      if ((user.member.docId || user.firebaseUser?.email) && this.myVideoGrantsListenerErrored) {
+        this.listenToMemberVideoGrants(user.member.docId || '', user.firebaseUser?.email || '');
+      }
+      if (user.member.docId && (user.member.gradingDocIds?.length ?? 0) > 0 && this.myGradingsListenerErrored) {
+        this.updateMyGradingsSync(user.member.docId, user.member.gradingDocIds ?? []);
+      }
+    }
+
+    await Promise.allSettled(syncTasks);
+  }
+
+  /**
+   * Attaches a live single-document `onSnapshot` listener for an individual member
+   * profile while it is open (e.g. in Admin Members Manager or My Students).
+   * Server-confirmed snapshots immediately update the in-memory SearchableSet and
+   * IndexedDB cache so edits made on another device appear within milliseconds.
+   */
+  public watchMember(memberDocId: string): () => void {
+    const cleanDocId = (memberDocId || '').trim();
+    if (!cleanDocId) return () => {};
+
+    const user = this.firebaseService.user();
+    if (!user || !this.firebaseService.isAuthReady()) {
+      return () => {};
+    }
+
+    const existing = this.members.get(cleanDocId) ?? this.myStudents.get(cleanDocId);
+    const canReadCanonical =
+      user.isAdmin ||
+      user.member.docId === cleanDocId ||
+      Boolean(
+        user.schoolsManaged.length > 0 &&
+          existing &&
+          (user.schoolsManaged.includes(existing.primarySchoolDocId || '') ||
+            user.schoolsManaged.includes(existing.primarySchoolId || '')),
+      );
+
+    let docRef;
+    if (canReadCanonical) {
+      docRef = doc(this.db, 'members', cleanDocId);
+    } else if (user.member.instructorId && user.member.docId) {
+      docRef = doc(this.db, 'instructors', user.member.docId, 'members', cleanDocId);
+    } else {
+      return () => {};
+    }
+
+    return onSnapshot(
+      docRef,
+      { includeMetadataChanges: true },
+      (snap) => {
+        if (snap.metadata?.fromCache) {
+          return;
+        }
+        if (snap.exists()) {
+          const fresh = firestoreDocToMember(snap);
+          void this.persistMemberLocally(
+            fresh,
+            existing?.primarySchoolDocId || existing?.primarySchoolId,
+            existing?.instructorId,
+          );
+        } else if (canReadCanonical) {
+          void this.removeMemberLocally(
+            cleanDocId,
+            existing?.primarySchoolDocId || existing?.primarySchoolId,
+            existing?.instructorId,
+          );
+        }
+      },
+      (err) => {
+        console.warn(`[DataManager] Error watching member ${cleanDocId}:`, err);
+      },
+    );
+  }
+
   // Root services are destroyed when their environment injector is torn down
   // (app destroy, tests, embedded web-component teardown). Release every
   // Firestore listener so none outlive the service.
   ngOnDestroy() {
+    this.unregisterOnline?.();
+    this.unregisterOnline = null;
+    if (this.visibilityListener && typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.visibilityListener);
+      this.visibilityListener = null;
+    }
+    if (this.pageShowListener && typeof window !== 'undefined') {
+      window.removeEventListener('pageshow', this.pageShowListener);
+      this.pageShowListener = null;
+    }
     this.unsubscribeSnapshots();
   }
 
   unsubscribeSnapshots() {
+    this.members.stopRealtimeSync();
+    this.myStudents.stopRealtimeSync();
+    this.schools.stopRealtimeSync();
+    this.orders.stopRealtimeSync();
+    this.videos.stopRealtimeSync();
+    this.events.stopRealtimeSync();
+    this.products.stopRealtimeSync();
+    if (this.countryCodesUnsubscribe) {
+      this.countryCodesUnsubscribe();
+      this.countryCodesUnsubscribe = null;
+    }
+    if (this.systemTagsUnsubscribe) {
+      this.systemTagsUnsubscribe();
+      this.systemTagsUnsubscribe = null;
+    }
     this.snapshotsToUnsubscribe.forEach((unsubscribe) => unsubscribe());
     this.snapshotsToUnsubscribe = [];
     this.myGradingsUnsubscribes.forEach((unsubscribe) => unsubscribe());
@@ -929,6 +1156,7 @@ export class DataManagerService implements OnDestroy {
         forceFullRefresh,
       });
     } else if (user.schoolsManaged.length > 0) {
+      this.members.stopRealtimeSync();
       const allMembers = new Map<string, Member>();
 
       for (const schoolId of user.schoolsManaged) {
@@ -951,6 +1179,7 @@ export class DataManagerService implements OnDestroy {
       }
       this.members.setEntries(Array.from(allMembers.values()));
     } else {
+      this.members.stopRealtimeSync();
       this.members.setEntries([]);
     }
   }
@@ -1645,6 +1874,7 @@ export class DataManagerService implements OnDestroy {
         forceFullRefresh,
       });
     } else {
+      this.myStudents.stopRealtimeSync();
       this.myStudents.setEntries([]);
     }
   }
@@ -1688,9 +1918,16 @@ export class DataManagerService implements OnDestroy {
   }
 
   async updateCountryCodesSync() {
+    if (this.countryCodesUnsubscribe) {
+      this.countryCodesUnsubscribe();
+      this.countryCodesUnsubscribe = null;
+    }
+    this.countryCodesListenerErrored = false;
     const countryCodesRef = doc(this.db, 'system', 'country-codes');
-    this.snapshotsToUnsubscribe.push(
-      onSnapshot(countryCodesRef, (doc) => {
+    this.countryCodesUnsubscribe = onSnapshot(
+      countryCodesRef,
+      (doc) => {
+        this.countryCodesListenerErrored = false;
         if (doc.exists()) {
           const countryCodeDoc = doc.data() as CountryCodesDoc;
           this.countries.setEntries(countryCodeDoc.codes);
@@ -1705,57 +1942,64 @@ export class DataManagerService implements OnDestroy {
             });
           }
         }
-      }, (error) => {
+      },
+      (error) => {
+        this.countryCodesListenerErrored = true;
         console.error('Error fetching country codes:', error);
         this.countries.setError(error.message);
-      }),
+      },
     );
   }
 
   async updateSystemTagsSync() {
+    if (this.systemTagsUnsubscribe) {
+      this.systemTagsUnsubscribe();
+      this.systemTagsUnsubscribe = null;
+    }
+    this.systemTagsListenerErrored = false;
     const tagsRef = doc(this.db, 'system', 'video-tags');
-    this.snapshotsToUnsubscribe.push(
-      onSnapshot(
-        tagsRef,
-        (docSnap) => {
-          if (docSnap.exists()) {
-            const rawData = docSnap.data() as Partial<SystemVideoTagsDoc> & {
-              tags?: Record<string, VideoTagMeta> | string[];
-            };
-            const tagsRecord: Record<string, VideoTagMeta> = {};
+    this.systemTagsUnsubscribe = onSnapshot(
+      tagsRef,
+      (docSnap) => {
+        this.systemTagsListenerErrored = false;
+        if (docSnap.exists()) {
+          const rawData = docSnap.data() as Partial<SystemVideoTagsDoc> & {
+            tags?: Record<string, VideoTagMeta> | string[];
+          };
+          const tagsRecord: Record<string, VideoTagMeta> = {};
 
-            if (rawData && rawData.tags) {
-              if (Array.isArray(rawData.tags)) {
-                for (const t of rawData.tags) {
-                  if (typeof t === 'string' && t.trim()) {
-                    const norm = t.trim().toLowerCase();
-                    tagsRecord[norm] = initVideoTagMeta(norm, '', norm);
-                  }
+          if (rawData && rawData.tags) {
+            if (Array.isArray(rawData.tags)) {
+              for (const t of rawData.tags) {
+                if (typeof t === 'string' && t.trim()) {
+                  const norm = t.trim().toLowerCase();
+                  tagsRecord[norm] = initVideoTagMeta(norm, '', norm);
                 }
-              } else if (typeof rawData.tags === 'object') {
-                for (const [key, val] of Object.entries(rawData.tags)) {
-                  if (val && typeof val === 'object') {
-                    tagsRecord[key] = {
-                      tag: val.tag || key,
-                      label: val.label || key,
-                      description: val.description || '',
-                      category: val.category || '',
-                      createdAt: val.createdAt || '',
-                      lastUpdated: val.lastUpdated || '',
-                    };
-                  } else if (typeof val === 'string') {
-                    tagsRecord[key] = initVideoTagMeta(key, val, key);
-                  }
+              }
+            } else if (typeof rawData.tags === 'object') {
+              for (const [key, val] of Object.entries(rawData.tags)) {
+                if (val && typeof val === 'object') {
+                  tagsRecord[key] = {
+                    tag: val.tag || key,
+                    label: val.label || key,
+                    description: val.description || '',
+                    category: val.category || '',
+                    createdAt: val.createdAt || '',
+                    lastUpdated: val.lastUpdated || '',
+                  };
+                } else if (typeof val === 'string') {
+                  tagsRecord[key] = initVideoTagMeta(key, val, key);
                 }
               }
             }
-            this.tagsDoc.set(tagsRecord);
           }
-        },
-        (error) => {
-          console.warn('Error fetching system video tags:', error);
-        },
-      ),
+          this.tagsDoc.set(tagsRecord);
+        }
+      },
+      (error) => {
+        this.systemTagsListenerErrored = true;
+        console.warn('Error fetching system video tags:', error);
+      },
     );
   }
 
@@ -2053,6 +2297,7 @@ export class DataManagerService implements OnDestroy {
   updateMyGradingsSync(memberDocId: string, gradingDocIds: readonly string[]) {
     this.myGradingsUnsubscribes.forEach((unsub) => unsub());
     this.myGradingsUnsubscribes = [];
+    this.myGradingsListenerErrored = false;
 
     if (memberDocId && gradingDocIds.length > 0) {
       const chunkSize = 10;
@@ -2068,6 +2313,7 @@ export class DataManagerService implements OnDestroy {
         const unsub = onSnapshot(
           q,
           (snapshot) => {
+            this.myGradingsListenerErrored = false;
             snapshot.docChanges().forEach((change) => {
               if (change.type === 'removed') {
                 gradingsMap.delete(change.doc.id);
@@ -2078,6 +2324,7 @@ export class DataManagerService implements OnDestroy {
             this.myGradings.setEntries(Array.from(gradingsMap.values()));
           },
           (error) => {
+            this.myGradingsListenerErrored = true;
             console.error('Error fetching my gradings:', error);
             this.myGradings.setError(error.message);
           },

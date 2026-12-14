@@ -67,9 +67,11 @@ app-member-row-header {
   }
 }
 
-.merge-success-banner {
+.merge-success-banner,
+.remote-update-banner {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 10px;
   margin-top: 0.75em;
   padding: 10px 12px;

@@ -979,6 +979,184 @@ describe('IncrementalSyncService', () => {
       expect(unsubSpy).toHaveBeenCalledTimes(1);
     });
   });
+
+  describe('server-authoritative sync health and live delta tail watcher', () => {
+    it('flags hasPendingServerSync when delta sync fails offline without running a full collection scan', async () => {
+      await mockIdb.set('offline_retry_col', {
+        schemaVersion: CACHE_SCHEMA_VERSION,
+        lastSyncTimestamp: '2026-12-14T10:00:00.000Z',
+        entries: [
+          { docId: '1', name: 'Tom-Tom Steiner', country: 'DE', lastUpdated: '2026-12-14T09:00:00.000Z' },
+        ],
+      });
+
+      const offlineErr = Object.assign(new Error('Failed to get document because the client is offline.'), {
+        code: 'unavailable',
+      });
+      vi.mocked(firestore.getDocs).mockReset();
+      vi.mocked(firestore.getDocs).mockRejectedValue(offlineErr);
+
+      const config: SyncCollectionConfig<'docId', TestItem> = {
+        cacheKey: 'offline_retry_col',
+        collectionPath: 'members',
+        idField: 'docId',
+        targetSet,
+        docConverter: firestoreDocToTestItem,
+      };
+
+      await service.syncCollection(config);
+
+      // Cached entry retained; only delta + tombstones were attempted (no full-collection fallback)
+      expect(targetSet.get('1')?.name).toBe('Tom-Tom Steiner');
+      expect(service.hasPendingServerSync('offline_retry_col')).toBe(true);
+      expect(vi.mocked(firestore.getDocs).mock.calls.length).toBe(2);
+
+      // Next sync succeeds from server -> clears pending retry flag and merges update
+      let call = 0;
+      vi.mocked(firestore.getDocs).mockImplementation(async () => {
+        call++;
+        if (call === 1) {
+          return {
+            empty: false,
+            metadata: { fromCache: false },
+            docs: [
+              {
+                id: '1',
+                data: () => ({
+                  name: 'Tom-Tom Steiner (L4/A1)',
+                  country: 'DE',
+                  lastUpdated: '2026-12-14T12:12:02.566Z',
+                }),
+              },
+            ],
+          } as any;
+        }
+        return { empty: true, metadata: { fromCache: false }, docs: [] } as any;
+      });
+
+      await service.syncCollection(config);
+      expect(service.hasPendingServerSync('offline_retry_col')).toBe(false);
+      expect(service.getLastServerSyncAt('offline_retry_col')).toBeGreaterThan(0);
+      expect(targetSet.get('1')?.name).toBe('Tom-Tom Steiner (L4/A1)');
+    });
+
+    it('flags hasPendingServerSync when delta query resolves from stale SDK cache (fromCache: true)', async () => {
+      await mockIdb.set('stale_cache_col', {
+        schemaVersion: CACHE_SCHEMA_VERSION,
+        lastSyncTimestamp: '2026-12-14T10:00:00.000Z',
+        entries: [
+          { docId: '1', name: 'Old Value', country: 'DE', lastUpdated: '2026-12-14T09:00:00.000Z' },
+        ],
+      });
+
+      vi.mocked(firestore.getDocs).mockReset();
+      vi.mocked(firestore.getDocs).mockResolvedValue({
+        empty: true,
+        metadata: { fromCache: true },
+        docs: [],
+      } as any);
+
+      await service.syncCollection({
+        cacheKey: 'stale_cache_col',
+        collectionPath: 'members',
+        idField: 'docId',
+        targetSet,
+        docConverter: firestoreDocToTestItem,
+      });
+
+      expect(service.hasPendingServerSync('stale_cache_col')).toBe(true);
+      expect(service.getLastServerSyncAt('stale_cache_col')).toBe(0);
+    });
+
+    it('attaches live delta and tombstone tail listeners when enableRealtimeTail is true and recovers after error', async () => {
+      await mockIdb.set('live_members', {
+        schemaVersion: CACHE_SCHEMA_VERSION,
+        lastSyncTimestamp: '2026-12-14T10:00:00.000Z',
+        entries: [
+          { docId: 'm1', name: 'Tom-Tom Old', country: 'DE', lastUpdated: '2026-12-14T09:00:00.000Z' },
+          { docId: 'm2', name: 'To Delete', country: 'US', lastUpdated: '2026-12-14T09:30:00.000Z' },
+        ],
+      });
+
+      vi.mocked(firestore.getDocs).mockReset();
+      vi.mocked(firestore.getDocs).mockResolvedValue({
+        empty: true,
+        metadata: { fromCache: false },
+        docs: [],
+      } as any);
+
+      const snapshotCallbacks: Array<{ next: (snap: any) => void; err: (e: Error) => void }> = [];
+      const unsubSpies: Array<ReturnType<typeof vi.fn>> = [];
+      vi.mocked(firestore.onSnapshot).mockReset();
+      vi.mocked(firestore.onSnapshot).mockImplementation((_q: any, next: any, err: any) => {
+        const unsub = vi.fn();
+        snapshotCallbacks.push({ next, err });
+        unsubSpies.push(unsub);
+        return unsub;
+      });
+
+      const config: SyncCollectionConfig<'docId', TestItem> = {
+        cacheKey: 'live_members',
+        collectionPath: 'members',
+        idField: 'docId',
+        targetSet,
+        docConverter: firestoreDocToTestItem,
+        enableRealtimeTail: true,
+      };
+
+      await service.syncCollection(config);
+
+      expect(service.isDeltaWatcherHealthy('live_members')).toBe(true);
+      // 1st listener = collection delta tail, 2nd listener = tombstones tail
+      expect(snapshotCallbacks.length).toBe(2);
+
+      // Push a remote edit from another device via live delta tail
+      snapshotCallbacks[0].next({
+        empty: false,
+        metadata: { fromCache: false },
+        docs: [
+          {
+            id: 'm1',
+            data: () => ({
+              name: 'Tom-Tom Updated Live',
+              country: 'DE',
+              lastUpdated: '2026-12-14T12:12:02.566Z',
+            }),
+          },
+        ],
+      });
+      await new Promise((r) => setTimeout(r, 15));
+
+      expect(targetSet.get('m1')?.name).toBe('Tom-Tom Updated Live');
+      const updatedBundle = await mockIdb.get<CachedCollectionBundle<TestItem>>('live_members');
+      expect(updatedBundle?.entries.find((e) => e.docId === 'm1')?.name).toBe('Tom-Tom Updated Live');
+      expect(updatedBundle?.lastSyncTimestamp).toBe('2026-12-14T12:12:02.566Z');
+
+      // Push a remote deletion via live tombstone tail
+      snapshotCallbacks[1].next({
+        empty: false,
+        metadata: { fromCache: false },
+        docs: [{ id: 'm2', data: () => ({ deletedAt: '2026-12-14T12:15:00.000Z' }) }],
+      });
+      await new Promise((r) => setTimeout(r, 15));
+
+      expect(targetSet.get('m2')).toBeUndefined();
+
+      // Simulate listener error (e.g. phone sleep/network drop)
+      snapshotCallbacks[0].err(new Error('transport closed'));
+      expect(service.isDeltaWatcherHealthy('live_members')).toBe(false);
+      expect(service.hasPendingServerSync('live_members')).toBe(true);
+
+      // Subsequent sync re-attaches fresh healthy listeners and cleans up old ones
+      await service.syncCollection(config);
+      expect(unsubSpies[0]).toHaveBeenCalledTimes(1);
+      expect(service.isDeltaWatcherHealthy('live_members')).toBe(true);
+      expect(snapshotCallbacks.length).toBe(4);
+
+      service.stopDeltaWatcher('live_members');
+      expect(service.isDeltaWatcherHealthy('live_members')).toBe(false);
+    });
+  });
 });
 
 

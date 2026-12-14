@@ -35,6 +35,8 @@ export interface SyncedCollectionConfig<
   sortFn?: (a: T, b: T) => number;
   additionalFilter?: (item: T) => boolean;
   queryConstraints?: QueryConstraint[];
+  /** When true, attaches a live delta tail listener after sync(). */
+  enableRealtimeTail?: boolean;
   db?: Firestore;
   syncService?: IncrementalSyncService;
   actionQueue?: ActionQueueService;
@@ -47,6 +49,7 @@ export interface SyncOptions<T> {
   collectionPath?: string;
   queryConstraints?: QueryConstraint[];
   additionalFilter?: (item: T) => boolean;
+  enableRealtimeTail?: boolean;
 }
 
 export interface LoadCacheOptions<T> {
@@ -62,6 +65,8 @@ export class SyncedCollection<
   private readonly syncService: IncrementalSyncService;
   private readonly actionQueue?: ActionQueueService;
   private readonly networkState?: NetworkStateService;
+  private activeCacheKey: string;
+  private activeCollectionPath: string;
 
   constructor(
     public readonly config: SyncedCollectionConfig<ID, T>,
@@ -84,6 +89,23 @@ export class SyncedCollection<
     this.syncService = syncService;
     this.actionQueue = deps?.actionQueue ?? config.actionQueue;
     this.networkState = deps?.networkState ?? config.networkState;
+    this.activeCacheKey = config.cacheKey;
+    this.activeCollectionPath = config.collectionPath;
+  }
+
+  /**
+   * The IndexedDB cache key currently active for this collection (reflects any
+   * dynamic override passed to `sync()` or `loadCache()`, e.g. `members_admin_${uid}`).
+   */
+  get currentCacheKey(): string {
+    return this.activeCacheKey;
+  }
+
+  /**
+   * Stops any live delta tail listener currently attached for this collection.
+   */
+  stopRealtimeSync(): void {
+    this.syncService.stopDeltaWatcher?.(this.activeCacheKey);
   }
 
   /**
@@ -103,13 +125,13 @@ export class SyncedCollection<
     if (cached) return cached;
 
     try {
-      const docRef = doc(this.db, this.config.collectionPath, id);
+      const docRef = doc(this.db, this.activeCollectionPath, id);
       const snap = await getDoc(docRef);
       if (snap.exists()) {
         const item = this.config.docConverter(snap as unknown as GenericFsDoc);
         this.upsert(item);
         await this.syncService.upsertCachedEntry(
-          this.config.cacheKey,
+          this.activeCacheKey,
           this.config.idField,
           item,
         );
@@ -118,7 +140,7 @@ export class SyncedCollection<
       return undefined;
     } catch (err) {
       console.error(
-        `[SyncedCollection] Error fetching ${this.config.collectionPath}/${id}:`,
+        `[SyncedCollection] Error fetching ${this.activeCollectionPath}/${id}:`,
         err,
       );
       return undefined;
@@ -134,7 +156,7 @@ export class SyncedCollection<
    * 5. Updates local IndexedDB cache.
    */
   async save(item: T): Promise<string> {
-    const colRef = collection(this.db, this.config.collectionPath);
+    const colRef = collection(this.db, this.activeCollectionPath);
     const existingId = item[this.config.idField];
     const targetDoc = existingId ? doc(colRef, existingId) : doc(colRef);
     const docId = targetDoc.id;
@@ -159,8 +181,8 @@ export class SyncedCollection<
             (item as unknown as { title?: string; name?: string }).title ||
             (item as unknown as { title?: string; name?: string }).name ||
             docId,
-          description: `Save ${this.config.collectionPath} ${docId}`,
-          collectionPath: this.config.collectionPath,
+          description: `Save ${this.activeCollectionPath} ${docId}`,
+          collectionPath: this.activeCollectionPath,
           oldState: (existing ?? {}) as Record<string, unknown>,
           newState: item as unknown as Record<string, unknown>,
           baselineSnapshot: existing
@@ -181,7 +203,7 @@ export class SyncedCollection<
 
     this.upsert(itemWithId);
     await this.syncService.upsertCachedEntry(
-      this.config.cacheKey,
+      this.activeCacheKey,
       this.config.idField,
       itemWithId,
     );
@@ -198,7 +220,7 @@ export class SyncedCollection<
    */
   async update(id: string, updates: Partial<T>): Promise<void> {
     if (!id) return;
-    const colRef = collection(this.db, this.config.collectionPath);
+    const colRef = collection(this.db, this.activeCollectionPath);
     const docRef = doc(colRef, id);
 
     const isOffline = Boolean(this.networkState?.isOffline());
@@ -216,8 +238,8 @@ export class SyncedCollection<
             (existing as unknown as { title?: string; name?: string })?.title ||
             (existing as unknown as { title?: string; name?: string })?.name ||
             id,
-          description: `Update ${this.config.collectionPath} ${id}`,
-          collectionPath: this.config.collectionPath,
+          description: `Update ${this.activeCollectionPath} ${id}`,
+          collectionPath: this.activeCollectionPath,
           oldState: (existing ?? {}) as Record<string, unknown>,
           newState: updates as Record<string, unknown>,
           baselineSnapshot: existing
@@ -245,7 +267,7 @@ export class SyncedCollection<
 
     this.upsert(updatedItem);
     await this.syncService.upsertCachedEntry(
-      this.config.cacheKey,
+      this.activeCacheKey,
       this.config.idField,
       updatedItem,
     );
@@ -260,7 +282,7 @@ export class SyncedCollection<
    */
   override async delete(id: string): Promise<void> {
     if (!id) return;
-    const colRef = collection(this.db, this.config.collectionPath);
+    const colRef = collection(this.db, this.activeCollectionPath);
     const docRef = doc(colRef, id);
 
     const isOffline = Boolean(this.networkState?.isOffline());
@@ -281,8 +303,8 @@ export class SyncedCollection<
         }
 
         const simpleName =
-          this.config.collectionPath.split('/').pop() ||
-          this.config.collectionPath;
+          this.activeCollectionPath.split('/').pop() ||
+          this.activeCollectionPath;
         const tombstoneRef = doc(this.db, `system/deletions/${simpleName}`, id);
         await setDoc(
           tombstoneRef,
@@ -298,7 +320,7 @@ export class SyncedCollection<
         );
       } catch (err) {
         console.warn(
-          `[SyncedCollection] Failed to record tombstone for ${this.config.collectionPath}/${id}:`,
+          `[SyncedCollection] Failed to record tombstone for ${this.activeCollectionPath}/${id}:`,
           err,
         );
       }
@@ -308,7 +330,7 @@ export class SyncedCollection<
 
     super.delete(id);
     await this.syncService.deleteCachedEntry(
-      this.config.cacheKey,
+      this.activeCacheKey,
       this.config.idField,
       id,
     );
@@ -325,6 +347,7 @@ export class SyncedCollection<
 
     const cacheKey = opts.cacheKey ?? this.config.cacheKey;
     const filter = opts.additionalFilter ?? this.config.additionalFilter;
+    this.activeCacheKey = cacheKey;
 
     if (filter) {
       return await this.syncService.loadCachedData(
@@ -355,6 +378,13 @@ export class SyncedCollection<
     const queryConstraints = opts.queryConstraints ?? this.config.queryConstraints;
     const filter = opts.additionalFilter ?? this.config.additionalFilter;
     const forceFullRefresh = opts.forceFullRefresh ?? false;
+    const enableRealtimeTail = opts.enableRealtimeTail ?? this.config.enableRealtimeTail;
+
+    if (this.activeCacheKey !== cacheKey) {
+      this.syncService.stopDeltaWatcher?.(this.activeCacheKey);
+    }
+    this.activeCacheKey = cacheKey;
+    this.activeCollectionPath = collectionPath;
 
     if (filter) {
       await this.syncService.loadCachedData(
@@ -380,6 +410,7 @@ export class SyncedCollection<
       additionalFilter: filter,
       queryConstraints,
       forceFullRefresh,
+      ...(enableRealtimeTail !== undefined ? { enableRealtimeTail } : {}),
     });
   }
 

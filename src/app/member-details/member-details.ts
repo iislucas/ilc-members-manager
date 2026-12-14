@@ -10,6 +10,7 @@ import {
   linkedSignal,
   resource,
   effect,
+  untracked,
   viewChild,
 } from '@angular/core';
 import { CommonModule } from '@angular/common';
@@ -327,12 +328,74 @@ export class MemberDetailsComponent {
     disabled(schema.tags, () => !this.userIsAdmin());
   });
 
-  // Sync input member to the form model.
+  remoteUpdateAvailable = signal<boolean>(false);
+  private lastSyncedMemberDocId: string | null = null;
+  private baselineMember: Member | null = null;
+
+  private hasUnsavedLocalEdits(): boolean {
+    if (!this.baselineMember) return false;
+    if (this.form().dirty()) return true;
+    const current = this.memberFormModel();
+    const baseEmails = this.baselineMember.emails || [];
+    const curEmails = current.emails || [];
+    if (
+      curEmails.length !== baseEmails.length ||
+      curEmails.some((e, i) => e !== baseEmails[i])
+    ) {
+      return true;
+    }
+    const baseTags = this.baselineMember.tags || [];
+    const curTags = current.tags || [];
+    if (
+      curTags.length !== baseTags.length ||
+      curTags.some((t, i) => t !== baseTags[i])
+    ) {
+      return true;
+    }
+    if (
+      highestMasterLevel(current.mastersLevels) !==
+      highestMasterLevel(this.baselineMember.mastersLevels)
+    ) {
+      return true;
+    }
+    return (
+      this.memberIdAssignment().kind !== AssignKind.UnchangedExistingId ||
+      this.instructorIdAssignment().kind !== AssignKind.UnchangedExistingId
+    );
+  }
+
+  // Sync input member to the form model. When a live remote update arrives for
+  // the same member while the user has unsaved local edits (relative to the
+  // baseline we loaded into the form), keep their draft intact and surface a
+  // non-destructive "Load latest" banner instead of clobbering it.
   _sync = effect(() => {
     const m = this.member();
+    const sameMember =
+      this.lastSyncedMemberDocId !== null && m.docId === this.lastSyncedMemberDocId;
+    const hasLocalEdits = untracked(() => this.hasUnsavedLocalEdits());
+    const saving = untracked(() => this.isSaving());
+    if (sameMember && hasLocalEdits && !saving) {
+      const currentModel = untracked(() => this.memberFormModel());
+      if (!deepObjEq(m, currentModel)) {
+        this.remoteUpdateAvailable.set(true);
+      }
+      return;
+    }
+    this.lastSyncedMemberDocId = m.docId;
+    this.baselineMember = structuredClone(m);
+    this.remoteUpdateAvailable.set(false);
     // We deep clone to ensure the form model has its own copy.
     this.memberFormModel.set(structuredClone(m));
   });
+
+  applyLatestRemoteUpdate(): void {
+    const m = this.member();
+    this.lastSyncedMemberDocId = m.docId;
+    this.baselineMember = structuredClone(m);
+    this.remoteUpdateAvailable.set(false);
+    this.memberFormModel.set(structuredClone(m));
+    this.form().reset();
+  }
 
   // Get an editable version of the member for save (it's the same as the model).
   editableMember = computed<Member>(() => this.memberFormModel());

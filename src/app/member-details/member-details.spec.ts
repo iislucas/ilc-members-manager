@@ -1055,4 +1055,56 @@ describe('MemberDetailsComponent', () => {
       expect(component.mergeSuccessMessage()).toContain('1 grading transferred');
     });
   });
+
+  describe('live remote update handling', () => {
+    it('automatically applies incoming remote member updates when the form has no unsaved edits', async () => {
+      const updatedRemote: Member = {
+        ...mockMember,
+        studentLevel: StudentLevel.Level4,
+        applicationLevel: ApplicationLevel.Level1,
+      };
+
+      fixture.componentRef.setInput('member', updatedRemote);
+      fixture.detectChanges();
+      await fixture.whenStable();
+
+      expect(component.form.studentLevel().value()).toBe(StudentLevel.Level4);
+      expect(component.form.applicationLevel().value()).toBe(ApplicationLevel.Level1);
+      expect(component.remoteUpdateAvailable()).toBe(false);
+    });
+
+    it('preserves unsaved local edits and shows Load latest banner when a remote update arrives while dirty', async () => {
+      // Simulate user editing the member's notes locally
+      component.form.notes().value.set('Local draft note');
+      component.form.notes().markAsDirty();
+      fixture.detectChanges();
+      await fixture.whenStable();
+
+      // Remote update changes studentLevel & applicationLevel on another device
+      const updatedRemote: Member = {
+        ...mockMember,
+        studentLevel: StudentLevel.Level4,
+        applicationLevel: ApplicationLevel.Level1,
+      };
+      fixture.componentRef.setInput('member', updatedRemote);
+      fixture.detectChanges();
+      await fixture.whenStable();
+
+      // Local edit is preserved and banner is shown
+      expect(component.form.notes().value()).toBe('Local draft note');
+      expect(component.remoteUpdateAvailable()).toBe(true);
+      const banner = (fixture.nativeElement as HTMLElement).querySelector('.remote-update-banner');
+      expect(banner?.textContent).toContain('Load latest');
+
+      // Clicking Load latest applies the remote update cleanly
+      component.applyLatestRemoteUpdate();
+      fixture.detectChanges();
+      await fixture.whenStable();
+
+      expect(component.remoteUpdateAvailable()).toBe(false);
+      expect(component.form.studentLevel().value()).toBe(StudentLevel.Level4);
+      expect(component.form.applicationLevel().value()).toBe(ApplicationLevel.Level1);
+      expect(component.form.notes().value()).toBe(mockMember.notes);
+    });
+  });
 });
