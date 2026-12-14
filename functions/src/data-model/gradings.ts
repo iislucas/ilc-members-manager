@@ -494,3 +494,26 @@ export function gradingManagerIdsOf(
 ): string[] {
   return g.gradingManagerIds ?? [];
 }
+
+/**
+ * Shared validation message when trying to save a finalised grading result
+ * (`Passed` or `NotPassed`) without a `gradingEventDate`. Mirrors the server-side
+ * guard in `onGradingUpdated` so forms prevent silent reverts before saving.
+ */
+export const GRADING_EVENT_DATE_REQUIRED_ERROR =
+  'A grading event date is required before marking a grading as Passed or Not Passed. ' +
+  'Select a listed event or set the date under Event, then save again.';
+
+/**
+ * Returns true when `status` is a finalised result (`Passed` or `NotPassed`)
+ * and `gradingEventDate` is empty/whitespace.
+ */
+export function gradingMissingEventDateForResult(
+  status: GradingStatus | string | undefined,
+  gradingEventDate: string | undefined,
+): boolean {
+  const isFinalResult =
+    status === GradingStatus.Passed || status === GradingStatus.NotPassed;
+  return isFinalResult && !(gradingEventDate || '').trim();
+}
+

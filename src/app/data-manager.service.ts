@@ -1015,6 +1015,36 @@ export class DataManagerService implements OnDestroy {
   }
 
   /**
+   * Shared single-document `onSnapshot` helper used by all `watch*` methods.
+   * Ignores `fromCache: true` snapshots so stale SDK cache never overwrites live state.
+   */
+  private watchServerDoc<T>(
+    docRef: ReturnType<typeof doc>,
+    converter: (snap: any) => T,
+    onServerData: (item: T) => void,
+    onServerDeleted: (() => void) | null,
+    label: string,
+  ): () => void {
+    return onSnapshot(
+      docRef,
+      { includeMetadataChanges: true },
+      (snap) => {
+        if (snap.metadata?.fromCache) {
+          return;
+        }
+        if (snap.exists()) {
+          onServerData(converter(snap));
+        } else {
+          onServerDeleted?.();
+        }
+      },
+      (err) => {
+        console.warn(`[DataManager] Error watching ${label}:`, err);
+      },
+    );
+  }
+
+  /**
    * Attaches a live single-document `onSnapshot` listener for an individual member
    * profile while it is open (e.g. in Admin Members Manager or My Students).
    * Server-confirmed snapshots immediately update the in-memory SearchableSet and
@@ -1049,31 +1079,146 @@ export class DataManagerService implements OnDestroy {
       return () => {};
     }
 
-    return onSnapshot(
+    return this.watchServerDoc(
       docRef,
-      { includeMetadataChanges: true },
-      (snap) => {
-        if (snap.metadata?.fromCache) {
-          return;
-        }
-        if (snap.exists()) {
-          const fresh = firestoreDocToMember(snap);
-          void this.persistMemberLocally(
-            fresh,
-            existing?.primarySchoolDocId || existing?.primarySchoolId,
-            existing?.instructorId,
-          );
-        } else if (canReadCanonical) {
-          void this.removeMemberLocally(
-            cleanDocId,
-            existing?.primarySchoolDocId || existing?.primarySchoolId,
-            existing?.instructorId,
-          );
-        }
+      firestoreDocToMember,
+      (fresh) => {
+        void this.persistMemberLocally(
+          fresh,
+          existing?.primarySchoolDocId || existing?.primarySchoolId,
+          existing?.instructorId,
+        );
       },
-      (err) => {
-        console.warn(`[DataManager] Error watching member ${cleanDocId}:`, err);
+      canReadCanonical
+        ? () => {
+            void this.removeMemberLocally(
+              cleanDocId,
+              existing?.primarySchoolDocId || existing?.primarySchoolId,
+              existing?.instructorId,
+            );
+          }
+        : null,
+      `member ${cleanDocId}`,
+    );
+  }
+
+  /**
+   * Attaches a live single-document `onSnapshot` listener for an individual grading
+   * while it is open — even if the grading is older than the top-51 admin list or
+   * viewed by a school/event manager without a collection subscription.
+   */
+  public watchGrading(
+    gradingDocId: string,
+    onUpdate?: (grading: Grading | null) => void,
+  ): () => void {
+    const cleanDocId = (gradingDocId || '').trim();
+    if (!cleanDocId) return () => {};
+
+    const user = this.firebaseService.user();
+    if (!user || !this.firebaseService.isAuthReady()) {
+      return () => {};
+    }
+
+    return this.watchServerDoc(
+      doc(this.db, 'gradings', cleanDocId),
+      firestoreDocToGrading,
+      (fresh) => {
+        this.applyLocalGradingUpdate(fresh);
+        onUpdate?.(fresh);
       },
+      () => {
+        this.gradings.delete(cleanDocId);
+        this.myGradings.delete(cleanDocId);
+        this.myGradingsAssessed.delete(cleanDocId);
+        onUpdate?.(null);
+      },
+      `grading ${cleanDocId}`,
+    );
+  }
+
+  /**
+   * Attaches a live single-document `onSnapshot` listener for a school document.
+   */
+  public watchSchool(
+    schoolDocId: string,
+    onUpdate?: (school: School | null) => void,
+  ): () => void {
+    const cleanDocId = (schoolDocId || '').trim();
+    if (!cleanDocId) return () => {};
+
+    const existing = this.schools.entries().find((s) => s.docId === cleanDocId);
+    return this.watchServerDoc(
+      doc(this.db, 'schools', cleanDocId),
+      firestoreDocToSchool,
+      (fresh) => {
+        void this.persistSchoolLocally(fresh, existing?.schoolId);
+        onUpdate?.(fresh);
+      },
+      () => {
+        if (existing?.schoolId) {
+          void this.removeSchoolLocally(existing.schoolId);
+        }
+        onUpdate?.(null);
+      },
+      `school ${cleanDocId}`,
+    );
+  }
+
+  /**
+   * Attaches a live single-document `onSnapshot` listener for an event document.
+   */
+  public watchEvent(
+    eventDocId: string,
+    onUpdate?: (event: IlcEvent | null) => void,
+  ): () => void {
+    const cleanDocId = (eventDocId || '').trim();
+    if (!cleanDocId) return () => {};
+
+    return this.watchServerDoc(
+      doc(this.db, 'events', cleanDocId),
+      firestoreDocToIlcEvent,
+      (fresh) => {
+        void this.persistEventLocally(fresh);
+        onUpdate?.(fresh);
+      },
+      () => {
+        this.events.deleteLocal(cleanDocId);
+        void this.syncService.deleteCachedEntry('public_events', 'docId', cleanDocId);
+        onUpdate?.(null);
+      },
+      `event ${cleanDocId}`,
+    );
+  }
+
+  /**
+   * Attaches a live single-document `onSnapshot` listener for an admin order document.
+   */
+  public watchOrder(
+    orderDocId: string,
+    onUpdate?: (order: Order | null) => void,
+  ): () => void {
+    const cleanDocId = (orderDocId || '').trim();
+    if (!cleanDocId) return () => {};
+
+    const user = this.firebaseService.user();
+    if (!user?.isAdmin || !this.firebaseService.isAuthReady()) {
+      return () => {};
+    }
+
+    return this.watchServerDoc(
+      doc(this.db, 'orders', cleanDocId),
+      firestoreDocToOrder,
+      (fresh) => {
+        this.orders.upsert(fresh);
+        void this.syncService.upsertCachedEntry(this.orders.currentCacheKey, 'docId', fresh);
+        onUpdate?.(fresh);
+      },
+      () => {
+        this.orders.deleteLocal(cleanDocId);
+        void this.syncService.deleteCachedEntry(this.orders.currentCacheKey, 'docId', cleanDocId);
+        onUpdate?.(null);
+      },
+      `order ${cleanDocId}`,
     );
   }
 

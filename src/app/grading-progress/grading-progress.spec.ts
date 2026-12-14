@@ -1100,4 +1100,74 @@ describe('GradingProgressComponent', () => {
       expect(acceptedLines[1].textContent).toContain('Master Sam Chin');
     });
   });
+
+  describe('live form sync and async save status', () => {
+    it('preserves unsaved inline edits and raises remoteUpdateAvailable when a remote update arrives', () => {
+      componentRef.setInput('grading', {
+        ...initGrading(),
+        docId: 'g-live',
+        studentMemberDocId: 'doc-student-1',
+        status: GradingStatus.AwaitingGrading,
+        resultNotes: 'Initial note',
+      });
+      fixture.detectChanges();
+
+      // User starts typing feedback
+      component['editResultNotes'].set('Draft feedback in progress');
+      fixture.detectChanges();
+
+      // Remote update arrives from another device
+      componentRef.setInput('grading', {
+        ...initGrading(),
+        docId: 'g-live',
+        studentMemberDocId: 'doc-student-1',
+        status: GradingStatus.AwaitingGrading,
+        resultNotes: 'Updated from desktop',
+      });
+      fixture.detectChanges();
+
+      expect(component['editResultNotes']()).toBe('Draft feedback in progress');
+      expect(component.remoteUpdateAvailable()).toBe(true);
+
+      // Clicking Load latest applies remote value and clears banner
+      component.formSync.applyLatest();
+      fixture.detectChanges();
+      expect(component['editResultNotes']()).toBe('Updated from desktop');
+      expect(component.remoteUpdateAvailable()).toBe(false);
+    });
+
+    it('only transitions saveStatus to saved after parent saving completes without error', () => {
+      componentRef.setInput('grading', {
+        ...initGrading(),
+        docId: 'g-save',
+        studentMemberDocId: 'doc-student-1',
+        status: GradingStatus.AwaitingGrading,
+        resultNotes: 'Old',
+      });
+      fixture.detectChanges();
+
+      component['editResultNotes'].set('New feedback');
+      component.saveEdits();
+      // Must remain 'saving...' while parent write is in flight (never prematurely 'saved')
+      expect(component.saveStatus()).toBe('saving...');
+
+      // Parent begins async write then fails
+      componentRef.setInput('saving', true);
+      fixture.detectChanges();
+      componentRef.setInput('saveError', 'Permission denied');
+      componentRef.setInput('saving', false);
+      fixture.detectChanges();
+      expect(component.saveStatus()).toBe('');
+
+      // Retry succeeds
+      componentRef.setInput('saveError', null);
+      component.saveEdits();
+      expect(component.saveStatus()).toBe('saving...');
+      componentRef.setInput('saving', true);
+      fixture.detectChanges();
+      componentRef.setInput('saving', false);
+      fixture.detectChanges();
+      expect(component.saveStatus()).toBe('saved');
+    });
+  });
 });

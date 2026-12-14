@@ -16,6 +16,8 @@
   <!-- Workflow progress and contextual actions -->
   <app-grading-progress
     [grading]="g"
+    [saving]="isSaving()"
+    [saveError]="asyncError()"
     (gradingUpdated)="onProgressAction($event)"
   ></app-grading-progress>
 

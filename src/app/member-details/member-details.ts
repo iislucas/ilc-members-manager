@@ -10,7 +10,6 @@ import {
   linkedSignal,
   resource,
   effect,
-  untracked,
   viewChild,
 } from '@angular/core';
 import { CommonModule } from '@angular/common';
@@ -84,6 +83,8 @@ import { environment } from '../../environments/environment';
 import { NotificationService } from '../notification.service';
 import { FeatureFlagsService } from '../feature-flags.service';
 import { CalendarVerifyStatusComponent } from '../class-attendance/calendar-verify-status/calendar-verify-status.component';
+import { createLiveFormSync } from '../live-form-sync';
+import { RemoteUpdateBannerComponent } from '../remote-update-banner/remote-update-banner';
 
 @Component({
   selector: 'app-member-details',
@@ -102,6 +103,7 @@ import { CalendarVerifyStatusComponent } from '../class-attendance/calendar-veri
     MergeMembersModalComponent,
     PasswordSetupComponent,
     CalendarVerifyStatusComponent,
+    RemoteUpdateBannerComponent,
   ],
   templateUrl: './member-details.html',
   styleUrl: './member-details.scss',
@@ -328,15 +330,10 @@ export class MemberDetailsComponent {
     disabled(schema.tags, () => !this.userIsAdmin());
   });
 
-  remoteUpdateAvailable = signal<boolean>(false);
-  private lastSyncedMemberDocId: string | null = null;
-  private baselineMember: Member | null = null;
-
-  private hasUnsavedLocalEdits(): boolean {
-    if (!this.baselineMember) return false;
+  private hasUnsavedLocalEdits(baseline: Member): boolean {
     if (this.form().dirty()) return true;
     const current = this.memberFormModel();
-    const baseEmails = this.baselineMember.emails || [];
+    const baseEmails = baseline.emails || [];
     const curEmails = current.emails || [];
     if (
       curEmails.length !== baseEmails.length ||
@@ -344,7 +341,7 @@ export class MemberDetailsComponent {
     ) {
       return true;
     }
-    const baseTags = this.baselineMember.tags || [];
+    const baseTags = baseline.tags || [];
     const curTags = current.tags || [];
     if (
       curTags.length !== baseTags.length ||
@@ -354,7 +351,7 @@ export class MemberDetailsComponent {
     }
     if (
       highestMasterLevel(current.mastersLevels) !==
-      highestMasterLevel(this.baselineMember.mastersLevels)
+      highestMasterLevel(baseline.mastersLevels)
     ) {
       return true;
     }
@@ -364,36 +361,18 @@ export class MemberDetailsComponent {
     );
   }
 
-  // Sync input member to the form model. When a live remote update arrives for
-  // the same member while the user has unsaved local edits (relative to the
-  // baseline we loaded into the form), keep their draft intact and surface a
-  // non-destructive "Load latest" banner instead of clobbering it.
-  _sync = effect(() => {
-    const m = this.member();
-    const sameMember =
-      this.lastSyncedMemberDocId !== null && m.docId === this.lastSyncedMemberDocId;
-    const hasLocalEdits = untracked(() => this.hasUnsavedLocalEdits());
-    const saving = untracked(() => this.isSaving());
-    if (sameMember && hasLocalEdits && !saving) {
-      const currentModel = untracked(() => this.memberFormModel());
-      if (!deepObjEq(m, currentModel)) {
-        this.remoteUpdateAvailable.set(true);
-      }
-      return;
-    }
-    this.lastSyncedMemberDocId = m.docId;
-    this.baselineMember = structuredClone(m);
-    this.remoteUpdateAvailable.set(false);
-    // We deep clone to ensure the form model has its own copy.
-    this.memberFormModel.set(structuredClone(m));
+  formSync = createLiveFormSync<Member>({
+    source: () => this.member(),
+    getId: (m) => m.docId,
+    hasLocalEdits: (baseline) => this.hasUnsavedLocalEdits(baseline),
+    isSaving: () => this.isSaving(),
+    apply: (m) => this.memberFormModel.set(m),
+    currentModel: () => this.memberFormModel(),
   });
+  remoteUpdateAvailable = this.formSync.remoteUpdateAvailable;
 
   applyLatestRemoteUpdate(): void {
-    const m = this.member();
-    this.lastSyncedMemberDocId = m.docId;
-    this.baselineMember = structuredClone(m);
-    this.remoteUpdateAvailable.set(false);
-    this.memberFormModel.set(structuredClone(m));
+    this.formSync.applyLatest();
     this.form().reset();
   }
 

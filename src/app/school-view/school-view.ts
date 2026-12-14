@@ -13,11 +13,13 @@ import {
   ChangeDetectionStrategy,
   Component,
   computed,
+  effect,
   inject,
   input,
   OnInit,
   output,
   signal,
+  untracked,
 } from '@angular/core';
 import { IlcEvent } from '../../../functions/src/data-model/events';
 import { InstructorPublicData } from '../../../functions/src/data-model/members';
@@ -65,6 +67,35 @@ export class SchoolViewComponent implements OnInit {
   school = signal<School | null>(null);
   isLoading = signal(true);
   errorMessage = signal<string | null>(null);
+
+  // Mirror live collection updates into the viewed school signal automatically.
+  private _syncLiveSchool = effect(() => {
+    const id = this.schoolId();
+    if (!id) return;
+    const live = this.dataService.schools?.get?.(id);
+    if (live) {
+      this.school.set(live);
+    }
+  });
+
+  // Subscribe to single-doc server updates for the open school profile.
+  private watchedSchoolDocId = computed(() => this.school()?.docId || '');
+  private _watchSchoolDoc = effect((onCleanup) => {
+    const docId = this.watchedSchoolDocId();
+    if (!docId || typeof this.dataService.watchSchool !== 'function') {
+      return;
+    }
+    const unsub = this.dataService.watchSchool(docId, (live) => {
+      if (live) {
+        const prevTitle = untracked(() => this.school()?.schoolName);
+        this.school.set(live);
+        if (live.schoolName && live.schoolName !== prevTitle) {
+          this.titleLoaded.emit(live.schoolName || live.schoolId || 'School');
+        }
+      }
+    });
+    onCleanup(() => unsub());
+  });
 
   upcomingEvents = signal<IlcEvent[]>([]);
   pastEvents = signal<IlcEvent[]>([]);

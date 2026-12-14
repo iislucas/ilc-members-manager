@@ -43,6 +43,8 @@ class MockGradingRowHeaderComponent {
 })
 class MockGradingProgressComponent {
   @Input() grading: unknown;
+  @Input() saving: unknown;
+  @Input() saveError: unknown;
   @Output() gradingUpdated = new EventEmitter<Partial<Grading>>();
 }
 

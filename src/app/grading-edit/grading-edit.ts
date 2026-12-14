@@ -12,7 +12,18 @@ import {
 } from '@angular/core';
 import { StudentLevel, ApplicationLevel, normalizeGradingLevel, gradingProgression, trackOf, LevelTrack } from '../../../functions/src/data-model/curriculum';
 import { IlcEvent } from '../../../functions/src/data-model/events';
-import { Grading, GradingStatus, getPrettyGradingStatus, initGrading, gradingManagerIdsOf, PaymentStatus, PAYMENT_STATUSES, PAYMENT_STATUS_LABELS } from '../../../functions/src/data-model/gradings';
+import {
+  Grading,
+  GradingStatus,
+  getPrettyGradingStatus,
+  initGrading,
+  gradingManagerIdsOf,
+  PaymentStatus,
+  PAYMENT_STATUSES,
+  PAYMENT_STATUS_LABELS,
+  GRADING_EVENT_DATE_REQUIRED_ERROR,
+  gradingMissingEventDateForResult,
+} from '../../../functions/src/data-model/gradings';
 import { Member, InstructorPublicData } from '../../../functions/src/data-model/members';
 import { School } from '../../../functions/src/data-model/schools';
 import {
@@ -32,6 +43,8 @@ import { AutocompleteComponent } from '../autocomplete/autocomplete';
 import { deepObjEq } from '../utils';
 import { GradingEventInputComponent, GradingEventDetails } from '../grading-event-input/grading-event-input';
 import { ConfirmDeleteModalComponent } from '../confirm-delete-modal/confirm-delete-modal.component';
+import { createLiveFormSync } from '../live-form-sync';
+import { RemoteUpdateBannerComponent } from '../remote-update-banner/remote-update-banner';
 
 @Component({
   selector: 'app-grading-edit',
@@ -45,6 +58,7 @@ import { ConfirmDeleteModalComponent } from '../confirm-delete-modal/confirm-del
     AutocompleteComponent,
     GradingEventInputComponent,
     ConfirmDeleteModalComponent,
+    RemoteUpdateBannerComponent,
   ],
   templateUrl: './grading-edit.html',
   styleUrl: './grading-edit.scss',
@@ -146,24 +160,8 @@ export class GradingEditComponent {
     disabled(schema.applicationLevelAtAcceptance, () => !this.userIsAdmin());
   });
 
-  // Sync input grading to the form model.
-  _sync = effect(() => {
-    const g = this.grading();
-    this.gradingFormModel.set(structuredClone(g));
-  });
-
-  // Get an editable version of the grading.
-  editableGrading = computed<Grading>(() => this.gradingFormModel());
-
-  // Visual state
-  close = output();
-  canDelete = input<boolean>(true);
-
-  isDirty = computed(() => {
-    const original = this.grading();
-    // Read directly from form field values rather than the model signal,
-    // because Angular signal forms don't always write back to the model
-    // for programmatically-set fields (e.g. autocomplete .value.set()).
+  // Sync input grading to the form model without clobbering unsaved local edits.
+  private hasEditsRelativeTo(original: Grading): boolean {
     return (
       this.form.gradingPurchaseDate().value() !== original.gradingPurchaseDate ||
       this.form.orderId().value() !== original.orderId ||
@@ -188,10 +186,51 @@ export class GradingEditComponent {
       this.form.studentLevelAtAcceptance().value() !== original.studentLevelAtAcceptance ||
       this.form.applicationLevelAtAcceptance().value() !== original.applicationLevelAtAcceptance
     );
+  }
+
+  formSync = createLiveFormSync<Grading>({
+    source: () => this.grading(),
+    getId: (g) => g.docId,
+    hasLocalEdits: (base) => this.hasEditsRelativeTo(base),
+    isSaving: () => this.isSaving(),
+    apply: (g) => this.gradingFormModel.set(g),
+    currentModel: () => this.gradingFormModel(),
+  });
+  remoteUpdateAvailable = this.formSync.remoteUpdateAvailable;
+
+  applyLatestRemoteUpdate(): void {
+    this.formSync.applyLatest();
+    this.form().reset();
+  }
+
+  // Get an editable version of the grading.
+  editableGrading = computed<Grading>(() => this.gradingFormModel());
+
+  // Visual state
+  close = output();
+  canDelete = input<boolean>(true);
+
+  isDirty = computed(() => {
+    const original = this.formSync.baseline() ?? this.grading();
+    // Read directly from form field values rather than the model signal,
+    // because Angular signal forms don't always write back to the model
+    // for programmatically-set fields (e.g. autocomplete .value.set()).
+    return this.hasEditsRelativeTo(original);
   });
   isSaving = signal(false);
   asyncError = signal<Error | null>(null);
   protected showStatusGuide = signal(false);
+  readonly missingEventDateErrorText = GRADING_EVENT_DATE_REQUIRED_ERROR;
+
+  // Mirrors the server-side guard in `onGradingUpdated`: marking a grading as
+  // Passed or Not Passed requires `gradingEventDate` (otherwise the trigger
+  // reverts `status` back to its previous value).
+  missingEventDateForResult = computed(() =>
+    gradingMissingEventDateForResult(
+      this.form.status().value(),
+      this.form.gradingEventDate().value(),
+    ),
+  );
 
   // Free-text event info that isn't linked to a listed event — the grading must
   // either link an event or be marked "not at a listed event" (date only). The
@@ -299,7 +338,7 @@ export class GradingEditComponent {
     $event.preventDefault();
     $event.stopPropagation();
     this.form().reset();
-    this.gradingFormModel.set(structuredClone(this.grading()));
+    this.formSync.applyLatest();
     this.close.emit();
   }
 
@@ -376,14 +415,19 @@ export class GradingEditComponent {
       );
       return;
     }
+    if (this.missingEventDateForResult()) {
+      this.asyncError.set(new Error(GRADING_EVENT_DATE_REQUIRED_ERROR));
+      return;
+    }
     this.isSaving.set(true);
     this.asyncError.set(null);
     try {
       // Build from the original grading, overriding with current form field
       // values. We use the original as the base (not the model signal) to
       // ensure no unexpected transformed fields leak into the diff.
+      const baseGrading = this.formSync.baseline() ?? this.grading();
       const grading: Grading = {
-        ...this.grading(),
+        ...baseGrading,
         gradingPurchaseDate: this.form.gradingPurchaseDate().value(),
         orderId: this.form.orderId().value(),
         level: this.form.level().value(),
@@ -407,7 +451,7 @@ export class GradingEditComponent {
         studentLevelAtAcceptance: this.form.studentLevelAtAcceptance().value(),
         applicationLevelAtAcceptance: this.form.applicationLevelAtAcceptance().value(),
       };
-      if (grading.status !== this.grading().status) {
+      if (grading.status !== baseGrading.status) {
         const actor = this.firebaseState.user()?.member;
         grading.statusChangedByMemberDocId = actor?.docId ?? '';
         grading.statusChangedByName = actor?.name ?? '';
@@ -416,10 +460,11 @@ export class GradingEditComponent {
         // Pass original grading for diff-based update so only changed
         // fields are sent. This is critical for non-admin users whose
         // Firestore rules restrict updates to certain fields.
-        await this.dataService.updateGrading(grading.docId, grading, this.grading());
+        await this.dataService.updateGrading(grading.docId, grading, baseGrading);
       } else {
         await this.dataService.addGrading(grading);
       }
+      this.formSync.resetBaseline(grading);
       this.form().reset();
       this.isSaving.set(false);
       this.close.emit();

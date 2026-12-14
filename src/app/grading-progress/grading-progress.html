@@ -6,6 +6,13 @@
 <div class="progress-container">
   <app-step-track [steps]="gradingSteps()"></app-step-track>
 
+  <app-remote-update-banner
+    [visible]="remoteUpdateAvailable()"
+    entityLabel="This grading"
+    (loadLatest)="formSync.applyLatest()"
+    (dismiss)="formSync.dismissRemoteUpdate()"
+  />
+
   <!-- Grading target: the level being graded for, and the student's current levels when this is their active next grading -->
   @if (g.level) {
     <div class="grading-target">

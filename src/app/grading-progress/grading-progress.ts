@@ -44,6 +44,8 @@ import { AppPathPatterns, Views } from '../app.config';
 import { GradingEventInputComponent, GradingEventDetails } from '../grading-event-input/grading-event-input';
 import { MemberProfileLinkService } from '../member-profile-link.service';
 import { environment } from '../../environments/environment';
+import { createLiveFormSync } from '../live-form-sync';
+import { RemoteUpdateBannerComponent } from '../remote-update-banner/remote-update-banner';
 
 
 
@@ -58,6 +60,7 @@ import { environment } from '../../environments/environment';
     InstructorSelectorComponent,
     GradingEventInputComponent,
     StepTrackComponent,
+    RemoteUpdateBannerComponent,
   ],
   templateUrl: './grading-progress.html',
   styleUrl: './grading-progress.scss',
@@ -70,6 +73,10 @@ export class GradingProgressComponent {
   private profileLinks = inject(MemberProfileLinkService);
 
   grading = input.required<Grading>();
+  /** Live async save state from parent (e.g. GradingViewComponent). */
+  saving = input<boolean>(false);
+  /** Error message from parent if the last save failed. */
+  saveError = input<string | null>(null);
   gradingUpdated = output<Partial<Grading>>();
 
   GradingStatus = GradingStatus;
@@ -625,9 +632,7 @@ export class GradingProgressComponent {
     this.routingService.navigateToParts(['next-grading']);
   }
 
-  // Sync local editing signals from grading input whenever it changes.
-  private syncEffect = effect(() => {
-    const g = this.grading();
+  private applyGradingToEditSignals(g: Grading): void {
     this.editInstructorId.set(g.gradingInstructorId);
     this.editStudentNotes.set(g.studentNotes);
     this.editGradingEvent.set(g.gradingEvent);
@@ -639,7 +644,33 @@ export class GradingProgressComponent {
     this.editDeclineNotes.set(g.declineNotes || '');
     this.editPaymentStatus.set(g.paymentStatus);
     this.editPaymentNote.set(g.paymentNote || '');
+  }
+
+  private hasInlineEditsRelativeTo(g: Grading): boolean {
+    return (
+      this.editGradingEvent() !== g.gradingEvent ||
+      this.editGradingEventDate() !== g.gradingEventDate ||
+      this.editGradingEventDocId() !== g.gradingEventDocId ||
+      this.editResultNotes() !== g.resultNotes ||
+      this.editInternalNotes() !== (g.notes || '') ||
+      this.editStudentNotes() !== g.studentNotes ||
+      this.editDeclineNotes() !== (g.declineNotes || '') ||
+      this.editInstructorId() !== g.gradingInstructorId ||
+      this.editPaymentStatus() !== g.paymentStatus ||
+      this.editPaymentNote() !== (g.paymentNote || '') ||
+      JSON.stringify(this.editGradingManagerIds()) !== JSON.stringify(gradingManagerIdsOf(g))
+    );
+  }
+
+  // Sync local editing signals from grading input without clobbering unsaved edits.
+  formSync = createLiveFormSync<Grading>({
+    source: () => this.grading(),
+    getId: (g) => g.docId,
+    hasLocalEdits: (base) => this.hasInlineEditsRelativeTo(base),
+    isSaving: () => this.saving() || this.isSaving(),
+    apply: (g) => this.applyGradingToEditSignals(g),
   });
+  remoteUpdateAvailable = this.formSync.remoteUpdateAvailable;
 
   // The grading-manager update written on save.
   private managerIdsUpdate(): Partial<Grading> {
@@ -647,7 +678,7 @@ export class GradingProgressComponent {
   }
 
   isDirty = computed(() => {
-    const g = this.grading();
+    const g = this.formSync.baseline() ?? this.grading();
     return (
       this.editGradingEvent() !== g.gradingEvent ||
       this.editGradingEventDate() !== g.gradingEventDate ||
@@ -670,7 +701,7 @@ export class GradingProgressComponent {
 
   // Whether the event fields have been changed from the saved grading.
   private eventDirty = computed(() => {
-    const g = this.grading();
+    const g = this.formSync.baseline() ?? this.grading();
     return (
       this.editGradingEvent() !== g.gradingEvent ||
       this.editGradingEventDate() !== g.gradingEventDate ||
@@ -695,6 +726,36 @@ export class GradingProgressComponent {
 
   // Feedback shown next to the Save button after an explicit save.
   saveStatus = signal<'' | 'saving...' | 'saved'>('');
+  private awaitingParentSave = false;
+  private sawParentSaving = false;
+
+  // Transition saveStatus to 'saved' only once the parent async save actually finishes
+  // without error (never falsely flashing 'saved' if Firestore rejects the write).
+  private _saveStatusEffect = effect(() => {
+    const parentSaving = this.saving();
+    const err = this.saveError();
+    if (!this.awaitingParentSave) {
+      return;
+    }
+    if (parentSaving) {
+      this.sawParentSaving = true;
+      return;
+    }
+    if (err) {
+      this.awaitingParentSave = false;
+      this.sawParentSaving = false;
+      this.saveStatus.set('');
+      return;
+    }
+    if (this.sawParentSaving) {
+      this.awaitingParentSave = false;
+      this.sawParentSaving = false;
+      this.saveStatus.set('saved');
+      setTimeout(() => {
+        if (this.saveStatus() === 'saved') this.saveStatus.set('');
+      }, 3000);
+    }
+  });
 
   // Persist the inline detail edits (event/date/result notes/instructor/managers)
   // explicitly. The component no longer auto-saves — the user must click Save (or
@@ -702,6 +763,8 @@ export class GradingProgressComponent {
   saveEdits() {
     if (!this.isDirty() || this.eventBlocksSave()) return;
     this.saveStatus.set('saving...');
+    this.awaitingParentSave = true;
+    this.sawParentSaving = false;
     this.gradingUpdated.emit({
       gradingEvent: this.editGradingEvent(),
       gradingEventDate: this.editGradingEventDate(),
@@ -713,25 +776,14 @@ export class GradingProgressComponent {
       paymentNote: this.editPaymentNote(),
       ...this.managerIdsUpdate(),
     });
-    this.saveStatus.set('saved');
     this.confirmingResult.set(null);
-    setTimeout(() => {
-      if (this.saveStatus() === 'saved') this.saveStatus.set('');
-    }, 3000);
   }
 
   // Revert the inline detail edits back to the saved grading.
   discardEdits() {
-    const g = this.grading();
-    this.editInstructorId.set(g.gradingInstructorId);
-    this.editGradingEvent.set(g.gradingEvent);
-    this.editGradingEventDate.set(g.gradingEventDate);
-    this.editGradingEventDocId.set(g.gradingEventDocId);
-    this.editGradingManagerIds.set(gradingManagerIdsOf(g));
-    this.editResultNotes.set(g.resultNotes);
-    this.editInternalNotes.set(g.notes || '');
-    this.editPaymentStatus.set(g.paymentStatus);
-    this.editPaymentNote.set(g.paymentNote || '');
+    this.formSync.applyLatest();
+    this.awaitingParentSave = false;
+    this.sawParentSaving = false;
     this.saveStatus.set('');
     this.confirmingResult.set(null);
     this.showDeclineForm.set(false);

@@ -771,7 +771,10 @@ async function fulfillGradingForMember(
     lastUpdated: new Date().toISOString(),
   };
 
-  const createdRef = await db.collection('gradings').add(newGrading);
+  const createdRef = await db.collection('gradings').add({
+    ...newGrading,
+    lastUpdated: admin.firestore.FieldValue.serverTimestamp(),
+  });
 
   // Append gradingDocId to member
   await db
