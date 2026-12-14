@@ -3,6 +3,12 @@
   <app-spinner>Loading school...</app-spinner>
 } @else {
   <div class="edit-form">
+    <app-remote-update-banner
+      [visible]="remoteUpdateAvailable()"
+      entityLabel="This school"
+      (loadLatest)="applyLatestRemoteUpdate()"
+      (dismiss)="formSync.dismissRemoteUpdate()"
+    />
     <div class="school-header">
       <div class="school-header-row">
         @if (s.schoolId) {

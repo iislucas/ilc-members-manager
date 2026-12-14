@@ -1,6 +1,12 @@
 @let e = editableGrading();
 
 <div class="edit-form">
+  <app-remote-update-banner
+    [visible]="remoteUpdateAvailable()"
+    entityLabel="This grading"
+    (loadLatest)="applyLatestRemoteUpdate()"
+    (dismiss)="formSync.dismissRemoteUpdate()"
+  />
   <form (submit)="saveGrading($event)">
     <div class="form-section">
       <h3>Grading Request Details</h3>
@@ -139,6 +145,11 @@
               </option>
             }
           </select>
+          @if (missingEventDateForResult()) {
+            <div class="note missing-event-date-warning" role="alert" style="margin-top: 8px; color: #b06000; background-color: #fef7e0; border-left: 4px solid #b06000; padding: 8px 12px; border-radius: 4px; font-size: 0.9em; line-height: 1.4;">
+              <strong>Event date required:</strong> {{ missingEventDateErrorText }}
+            </div>
+          }
           @if (e.status === GradingStatus.RequiresReview && e.reviewIssue) {
             <div class="note review-issue-note" style="margin-top: 8px; color: #d93025; background-color: #fce8e6; border-left: 4px solid #d93025; padding: 8px 12px; border-radius: 4px; font-size: 0.9em; line-height: 1.4;">
               <strong>Admin Review Reason:</strong> {{ e.reviewIssue }}
@@ -351,7 +362,12 @@
           <app-spinner></app-spinner>
         } @else {
           @if (isDirty() && canEdit()) {
-            <button type="submit" class="primary-button" [disabled]="form().invalid() || eventInputInvalid()">Save</button>
+            <button
+              type="submit"
+              class="primary-button"
+              [disabled]="form().invalid() || eventInputInvalid() || missingEventDateForResult()"
+              [title]="missingEventDateForResult() ? missingEventDateErrorText : ''"
+            >Save</button>
           }
           @if (!grading().docId || isDirty()) {
             <button type="button" (click)="cancel($event)">

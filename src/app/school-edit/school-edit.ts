@@ -54,6 +54,8 @@ import { FeatureFlagsService } from '../feature-flags.service';
 import { SchoolChatService } from '../school-chat/school-chat.service';
 import { ActivityBarComponent } from '../activity-bar/activity-bar.component';
 import { CalendarVerifyStatusComponent } from '../class-attendance/calendar-verify-status/calendar-verify-status.component';
+import { createLiveFormSync } from '../live-form-sync';
+import { RemoteUpdateBannerComponent } from '../remote-update-banner/remote-update-banner';
 
 @Component({
   selector: 'app-school-edit',
@@ -69,6 +71,7 @@ import { CalendarVerifyStatusComponent } from '../class-attendance/calendar-veri
     MarkdownEditor,
     ConfirmDeleteModalComponent,
     CalendarVerifyStatusComponent,
+    RemoteUpdateBannerComponent,
   ],
   templateUrl: './school-edit.html',
   styleUrl: './school-edit.scss',
@@ -110,6 +113,17 @@ export class SchoolEditComponent {
     return !id || id === 'new';
   });
 
+  // Subscribe live to the school document while editing so remote updates arrive immediately.
+  private watchedSchoolDocId = computed(() => this.school()?.docId || '');
+  private _watchSchool = effect((onCleanup) => {
+    const docId = this.watchedSchoolDocId();
+    if (!docId || typeof this.membersService.watchSchool !== 'function') {
+      return;
+    }
+    const unsub = this.membersService.watchSchool(docId);
+    onCleanup(() => unsub());
+  });
+
   // Emit the title when the school is loaded (for breadcrumbs).
   private _emitTitle = effect(() => {
     const s = this.school();
@@ -121,22 +135,38 @@ export class SchoolEditComponent {
   });
 
   // The signal holding the data model for the form.
-  // Uses a signal + effect pattern because linkedSignal always re-derives
-  // from its source, which would wipe user edits when the parent re-renders
-  // with new object references. The effect guards against this by only
-  // syncing when the form has no unsaved edits.
   schoolFormModel = signal<School>(initSchool());
-  private _syncSchoolToForm = effect(() => {
-    const s = this.school();
-    if (this.form().dirty()) {
-      return;
-    }
-    if (s) {
-      this.schoolFormModel.set(structuredClone(s));
-    } else if (this.isNewSchool()) {
-      this.schoolFormModel.set(initSchool());
-    }
+
+  formSync = createLiveFormSync<School>({
+    source: () => this.school(),
+    getId: (s) => s.docId || s.schoolId,
+    hasLocalEdits: (base) => {
+      if (this.form().dirty()) return true;
+      const curManagers = this.schoolFormModel().managerInstructorIds || [];
+      const baseManagers = base.managerInstructorIds || [];
+      if (
+        curManagers.length !== baseManagers.length ||
+        curManagers.some((m, i) => m !== baseManagers[i])
+      ) {
+        return true;
+      }
+      return this.schoolIdAssignment().kind !== AssignKind.UnchangedExistingId;
+    },
+    isSaving: () => this.isSaving(),
+    apply: (s) => this.schoolFormModel.set(s),
+    currentModel: () => this.schoolFormModel(),
+    onEmpty: () => {
+      if (this.isNewSchool()) {
+        this.schoolFormModel.set(initSchool());
+      }
+    },
   });
+  remoteUpdateAvailable = this.formSync.remoteUpdateAvailable;
+
+  applyLatestRemoteUpdate(): void {
+    this.formSync.applyLatest();
+    this.form().reset();
+  }
 
   // Use form() to create a FieldTree for validation and state tracking.
   form: FieldTree<School> = form(this.schoolFormModel, (schema) => {

@@ -89,6 +89,20 @@ export class GradingViewComponent {
   protected asyncError = signal<string | null>(null);
 
   constructor() {
+    // Subscribe live to the grading document so edits (local or cross-device)
+    // appear immediately even for older gradings outside the top-51 admin list
+    // or for school/event managers without a collection subscription.
+    effect((onCleanup) => {
+      const id = this.gradingId();
+      if (!id || typeof this.dataService.watchGrading !== 'function') {
+        return;
+      }
+      const unsub = this.dataService.watchGrading(id, (live) => {
+        this.fetchedGrading.set(live ?? undefined);
+      });
+      onCleanup(() => unsub());
+    });
+
     // Reactively fetch the grading from Firestore if it's not in the local cache.
     effect(async () => {
       const id = this.gradingId();
@@ -134,11 +148,12 @@ export class GradingViewComponent {
     try {
       const merged: Grading = { ...g, ...update };
       await this.dataService.updateGrading(g.docId, merged, g);
-      // Reflect the save immediately. The visible grading may be backed by the
-      // per-instructor mirror (`myGradingsAssessed`), which only refreshes once
-      // the Cloud Function re-syncs it — so without this the page would appear
-      // unchanged after saving.
-      this.dataService.applyLocalGradingUpdate(merged);
+      // Reflect the save immediately in both collection caches and fetchedGrading
+      // (the latter handles gradings older than the top-51 admin subscription).
+      this.dataService.applyLocalGradingUpdate?.(merged);
+      if (this.fetchedGrading()?.docId === merged.docId) {
+        this.fetchedGrading.set(merged);
+      }
 
       // If this change revoked the current user's own access to the grading
       // (e.g. a grading manager removed themselves), they can no longer see it —

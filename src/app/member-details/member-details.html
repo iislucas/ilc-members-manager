@@ -71,27 +71,12 @@
     }
   </app-member-row-header>
 
-  @if (remoteUpdateAvailable()) {
-    <div class="note-box remote-update-banner" role="status">
-      <app-icon name="info" />
-      <span>This profile was updated elsewhere. Your unsaved edits are still intact.</span>
-      <button
-        type="button"
-        class="subtle-button"
-        (click)="applyLatestRemoteUpdate()"
-      >
-        Load latest
-      </button>
-      <button
-        type="button"
-        class="icon-only-button"
-        (click)="remoteUpdateAvailable.set(false)"
-        aria-label="Dismiss remote update notice"
-      >
-        <app-icon name="close" />
-      </button>
-    </div>
-  }
+  <app-remote-update-banner
+    [visible]="remoteUpdateAvailable()"
+    entityLabel="This profile"
+    (loadLatest)="applyLatestRemoteUpdate()"
+    (dismiss)="formSync.dismissRemoteUpdate()"
+  />
 
   @if (mergeSuccessMessage(); as msg) {
     <div class="note-box merge-success-banner">

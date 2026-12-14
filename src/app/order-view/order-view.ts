@@ -80,12 +80,28 @@ export class OrderView {
     return input !== (this.order()?.ilcAppNotes || '');
   });
 
+  private watchedOrderDocId = computed(() => this.order()?.docId || '');
+
   constructor() {
     effect(() => {
       const id = this.orderId();
       if (id) {
         this.fetchOrder(id);
       }
+    });
+
+    effect((onCleanup) => {
+      const docId = this.watchedOrderDocId();
+      if (!docId || typeof this.dataService.watchOrder !== 'function') {
+        return;
+      }
+      const unsub = this.dataService.watchOrder(docId, (live) => {
+        if (live) {
+          this.order.set(live);
+          this.titleLoaded.emit(this.computeOrderTitle(live));
+        }
+      });
+      onCleanup(() => unsub());
     });
   }
 

@@ -6,7 +6,7 @@ import { GradingEventInputComponent } from '../grading-event-input/grading-event
 import { FirebaseStateService } from '../firebase-state.service';
 import { DataManagerService } from '../data-manager.service';
 import { signal } from '@angular/core';
-import { initGrading } from '../../../functions/src/data-model/gradings';
+import { initGrading, GradingStatus } from '../../../functions/src/data-model/gradings';
 import { SearchableSet } from '../searchable-set';
 import { RoutingService } from '../routing.service';
 
@@ -95,6 +95,53 @@ describe('GradingEditComponent', () => {
       expect(deleteSpy).toHaveBeenCalledWith('test-grading');
       expect(component.showDeleteConfirmModal()).toBe(false);
       expect(closeSpy).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('Event date validation and live form sync', () => {
+    it('blocks saving Passed without gradingEventDate and shows inline warning', async () => {
+      const updateSpy = vi.spyOn(mockDataManagerService, 'updateGrading').mockResolvedValue(undefined);
+      component.form.status().value.set(GradingStatus.Passed);
+      component.form.gradingEventDate().value.set('');
+      fixture.detectChanges();
+
+      expect(component.missingEventDateForResult()).toBe(true);
+      const warning = (fixture.nativeElement as HTMLElement).querySelector('.missing-event-date-warning');
+      expect(warning?.textContent).toContain('Event date required');
+
+      await component.saveGrading(new Event('submit'));
+      expect(updateSpy).not.toHaveBeenCalled();
+      expect(component.asyncError()?.message).toContain('grading event date is required');
+
+      // Setting the event date allows saving cleanly
+      component.form.gradingEventDate().value.set('2026-12-14');
+      fixture.detectChanges();
+      expect(component.missingEventDateForResult()).toBe(false);
+
+      await component.saveGrading(new Event('submit'));
+      expect(updateSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('preserves unsaved edits and shows Load latest banner when remote update arrives', () => {
+      component.form.notes().value.set('My local admin note');
+      fixture.detectChanges();
+
+      const updatedRemote = {
+        ...initGrading(),
+        docId: 'test-grading',
+        notes: 'Updated elsewhere',
+      };
+      fixture.componentRef.setInput('grading', updatedRemote);
+      fixture.detectChanges();
+
+      expect(component.form.notes().value()).toBe('My local admin note');
+      expect(component.remoteUpdateAvailable()).toBe(true);
+
+      component.applyLatestRemoteUpdate();
+      fixture.detectChanges();
+
+      expect(component.remoteUpdateAvailable()).toBe(false);
+      expect(component.form.notes().value()).toBe('Updated elsewhere');
     });
   });
 });

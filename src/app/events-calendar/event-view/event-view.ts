@@ -301,6 +301,31 @@ export class EventViewComponent implements OnInit {
   });
 
   constructor() {
+    // Keep viewed event reactive to live collection delta updates.
+    effect(() => {
+      const id = this.eventId();
+      if (!id) return;
+      const live = this.dataService.events?.get?.(id);
+      if (live) {
+        this.event.set(live);
+      }
+    });
+
+    // Subscribe directly to the event document for real-time cross-device updates.
+    effect((onCleanup) => {
+      const id = this.eventId();
+      if (!id || typeof this.dataService.watchEvent !== 'function') {
+        return;
+      }
+      const unsub = this.dataService.watchEvent(id, (live) => {
+        if (live) {
+          this.event.set(live);
+          this.titleLoaded.emit(live.title);
+        }
+      });
+      onCleanup(() => unsub());
+    });
+
     effect(async () => {
       // Re-check registration when auth resolves or changes
       const user = this.firebaseState.user();
