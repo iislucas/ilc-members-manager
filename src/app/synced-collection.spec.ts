@@ -463,5 +463,48 @@ describe('SyncedCollection', () => {
         }),
       );
     });
+
+    it('tracks activeCacheKey from sync() so save, update, delete, and getById target the synced bundle and stop previous watchers', async () => {
+      const stopDeltaWatcher = vi.fn();
+      (mockSyncService as unknown as { stopDeltaWatcher: ReturnType<typeof vi.fn> }).stopDeltaWatcher =
+        stopDeltaWatcher;
+
+      await collectionInstance.sync({
+        cacheKey: 'members_admin_uid1',
+        collectionPath: 'members',
+        enableRealtimeTail: true,
+      });
+
+      expect(stopDeltaWatcher).toHaveBeenCalledWith('test_items_cache');
+      expect(collectionInstance.currentCacheKey).toBe('members_admin_uid1');
+
+      await collectionInstance.save({
+        docId: 'm1',
+        title: 'Saved Under Scoped Key',
+        category: 'General',
+      });
+      expect(mockSyncService.upsertCachedEntry).toHaveBeenLastCalledWith(
+        'members_admin_uid1',
+        'docId',
+        expect.objectContaining({ docId: 'm1', title: 'Saved Under Scoped Key' }),
+      );
+
+      await collectionInstance.update('m1', { title: 'Updated Under Scoped Key' });
+      expect(mockSyncService.upsertCachedEntry).toHaveBeenLastCalledWith(
+        'members_admin_uid1',
+        'docId',
+        expect.objectContaining({ docId: 'm1', title: 'Updated Under Scoped Key' }),
+      );
+
+      await collectionInstance.delete('m1');
+      expect(mockSyncService.deleteCachedEntry).toHaveBeenLastCalledWith(
+        'members_admin_uid1',
+        'docId',
+        'm1',
+      );
+
+      collectionInstance.stopRealtimeSync();
+      expect(stopDeltaWatcher).toHaveBeenLastCalledWith('members_admin_uid1');
+    });
   });
 });

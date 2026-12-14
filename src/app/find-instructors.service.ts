@@ -7,7 +7,7 @@
  * modified or deleted instructors from Firestore in the background.
  */
 
-import { inject, Injectable } from '@angular/core';
+import { inject, Injectable, OnDestroy } from '@angular/core';
 import {
   InstructorPublicData,
   Member,
@@ -17,6 +17,8 @@ import {
 import { SyncedCollection } from './synced-collection';
 import { IncrementalSyncService } from './incremental-sync.service';
 import { NetworkStateService } from './network-state.service';
+
+export const INSTRUCTORS_FOREGROUND_SYNC_COOLDOWN_MS = 15_000;
 
 export function sortInstructors(a: InstructorPublicData, b: InstructorPublicData): number {
   return (
@@ -29,9 +31,13 @@ export function sortInstructors(a: InstructorPublicData, b: InstructorPublicData
 @Injectable({
   providedIn: 'root',
 })
-export class FindInstructorsService {
+export class FindInstructorsService implements OnDestroy {
   private syncService = inject(IncrementalSyncService);
   private networkState = inject(NetworkStateService);
+  private unregisterOnline: (() => void) | null = null;
+  private visibilityListener: (() => void) | null = null;
+  private pageShowListener: ((event: PageTransitionEvent) => void) | null = null;
+  private lastForegroundSyncAt = 0;
 
   public instructors = new SyncedCollection<'instructorId', InstructorPublicData>({
     collectionPath: 'instructors',
@@ -49,6 +55,7 @@ export class FindInstructorsService {
     ],
     docConverter: firestoreDocToInstructorPublicData,
     sortFn: sortInstructors,
+    enableRealtimeTail: true,
     syncService: this.syncService,
   });
 
@@ -57,7 +64,55 @@ export class FindInstructorsService {
     void this.updateInstructorsSync();
 
     // Re-sync automatically when connectivity returns (e.g. if opened offline).
-    this.networkState.registerOnlineHandler(() => this.updateInstructorsSync());
+    this.unregisterOnline = this.networkState.registerOnlineHandler(() =>
+      this.updateInstructorsSync(),
+    );
+
+    if (typeof document !== 'undefined') {
+      this.visibilityListener = () => {
+        if (document.visibilityState === 'visible') {
+          void this.resumeSync();
+        }
+      };
+      document.addEventListener('visibilitychange', this.visibilityListener);
+    }
+
+    if (typeof window !== 'undefined') {
+      this.pageShowListener = (event: PageTransitionEvent) => {
+        if (event.persisted) {
+          void this.resumeSync(true);
+        }
+      };
+      window.addEventListener('pageshow', this.pageShowListener);
+    }
+  }
+
+  ngOnDestroy(): void {
+    this.unregisterOnline?.();
+    this.unregisterOnline = null;
+    if (this.visibilityListener && typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.visibilityListener);
+      this.visibilityListener = null;
+    }
+    if (this.pageShowListener && typeof window !== 'undefined') {
+      window.removeEventListener('pageshow', this.pageShowListener);
+      this.pageShowListener = null;
+    }
+    this.instructors.stopRealtimeSync();
+  }
+
+  async resumeSync(force = false): Promise<void> {
+    const now = Date.now();
+    const needsRetry = Boolean(
+      this.syncService.hasPendingServerSync?.('public_instructors') ||
+        (typeof this.syncService.isDeltaWatcherHealthy === 'function' &&
+          !this.syncService.isDeltaWatcherHealthy('public_instructors')),
+    );
+    if (!force && !needsRetry && now - this.lastForegroundSyncAt < INSTRUCTORS_FOREGROUND_SYNC_COOLDOWN_MS) {
+      return;
+    }
+    this.lastForegroundSyncAt = now;
+    await this.updateInstructorsSync();
   }
 
   async updateInstructorsSync(forceFullRefresh = false): Promise<void> {

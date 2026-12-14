@@ -1,4 +1,4 @@
-import { ApplicationRef, effect, inject, Injectable, signal, WritableSignal } from '@angular/core';
+import { ApplicationRef, effect, inject, Injectable, OnDestroy, signal, WritableSignal } from '@angular/core';
 import { FirebaseApp } from 'firebase/app';
 import {
   Auth,
@@ -116,7 +116,7 @@ export const EMAIL_FOR_SIGN_IN_KEY = 'ilc-email-for-sign-in';
 @Injectable({
   providedIn: 'root',
 })
-export class FirebaseStateService {
+export class FirebaseStateService implements OnDestroy {
   public app = inject(FIREBASE_APP);
   public functions: Functions;
   private auth: Auth;
@@ -185,6 +185,11 @@ export class FirebaseStateService {
 
   private db: Firestore;
   private unsubscribeFromMember: Unsubscribe | null = null;
+  private memberSnapshotErrored = false;
+  private lastUserDetailsRefreshAt = 0;
+  private unregisterOnline: (() => void) | null = null;
+  private visibilityListener: (() => void) | null = null;
+  private pageShowListener: ((event: PageTransitionEvent) => void) | null = null;
   private googleLoginAttemptId = 0;
   private isRestoredFromCache = false;
 
@@ -220,13 +225,31 @@ export class FirebaseStateService {
     this.completeEmailLinkSignInIfPresent();
 
     // When coming back online, refresh user details in background
-    this.networkState.registerOnlineHandler(async () => {
+    this.unregisterOnline = this.networkState.registerOnlineHandler(async () => {
       const currentUser = this.auth.currentUser;
       if (currentUser && this.loginStatus() === LoginStatus.SignedIn) {
         console.log('FirebaseStateService: Online event, refreshing user details in background...');
         await this.fetchUserDetails(currentUser, { backgroundRefresh: true });
       }
     });
+
+    if (typeof document !== 'undefined') {
+      this.visibilityListener = () => {
+        if (document.visibilityState === 'visible') {
+          this.handleAppForegroundResume();
+        }
+      };
+      document.addEventListener('visibilitychange', this.visibilityListener);
+    }
+
+    if (typeof window !== 'undefined') {
+      this.pageShowListener = (event: PageTransitionEvent) => {
+        if (event.persisted) {
+          this.handleAppForegroundResume(true);
+        }
+      };
+      window.addEventListener('pageshow', this.pageShowListener);
+    }
 
     // Eagerly restore last active user from IndexedDB for instant offline readiness
     this.idb.get<string>(LAST_ACTIVE_USER_UID_KEY).then(async (lastUid) => {
@@ -487,6 +510,7 @@ export class FirebaseStateService {
     await this.idb.set(LAST_ACTIVE_USER_UID_KEY, user.uid);
 
     // From now on, listen to changes to the member document.
+    this.lastUserDetailsRefreshAt = Date.now();
     this.setupMemberSnapshotListener();
     } finally {
       this.isCompletingEmailLink.set(false);
@@ -568,11 +592,47 @@ export class FirebaseStateService {
     }
   }
 
+  ngOnDestroy(): void {
+    this.unregisterOnline?.();
+    this.unregisterOnline = null;
+    if (this.visibilityListener && typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.visibilityListener);
+      this.visibilityListener = null;
+    }
+    if (this.pageShowListener && typeof window !== 'undefined') {
+      window.removeEventListener('pageshow', this.pageShowListener);
+      this.pageShowListener = null;
+    }
+    if (this.unsubscribeFromMember) {
+      this.unsubscribeFromMember();
+      this.unsubscribeFromMember = null;
+    }
+  }
+
+  private handleAppForegroundResume(force = false): void {
+    const currentUser = this.auth.currentUser;
+    if (!currentUser || this.loginStatus() !== LoginStatus.SignedIn) {
+      return;
+    }
+    if (this.memberSnapshotErrored || !this.unsubscribeFromMember) {
+      this.setupMemberSnapshotListener();
+    }
+    const staleThresholdMs = 5 * 60_000;
+    if (
+      force ||
+      this.memberSnapshotErrored ||
+      Date.now() - this.lastUserDetailsRefreshAt > staleThresholdMs
+    ) {
+      void this.fetchUserDetails(currentUser, { backgroundRefresh: true });
+    }
+  }
+
   private setupMemberSnapshotListener() {
     if (this.unsubscribeFromMember) {
       this.unsubscribeFromMember();
       this.unsubscribeFromMember = null;
     }
+    this.memberSnapshotErrored = false;
 
     const currentUserDetails = this.user();
     if (!currentUserDetails || !currentUserDetails.member.docId) return;
@@ -591,6 +651,7 @@ export class FirebaseStateService {
       return onSnapshot(
         memberDocRef,
         (docSnap) => {
+          this.memberSnapshotErrored = false;
           if (!docSnap.exists()) {
             const activeDocId = this.user()?.member.docId;
             if (docId === activeDocId) {
@@ -624,9 +685,11 @@ export class FirebaseStateService {
           }
         },
         (error) => {
+          this.memberSnapshotErrored = true;
           console.error('Error in member snapshot listener:', error);
           // We DON'T sign out here yet, just log it.
           // If it's a permission error, it might be transient or a rule change.
+          // The listener will automatically re-attach on foreground resume or reconnect.
         },
       );
     });

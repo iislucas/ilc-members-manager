@@ -389,7 +389,7 @@ export const submitProposedEvent = onCall(
           if (isAuthorized) {
             await prodRef.update({
               eventDocId: docRef.id,
-              lastUpdated: new Date().toISOString(),
+              lastUpdated: FieldValue.serverTimestamp(),
             });
           } else {
             logger.warn(`Caller ${member.memberId} unauthorized to re-link product ${data.productId} from event ${existingEventDocId}`);

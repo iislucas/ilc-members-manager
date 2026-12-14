@@ -9,12 +9,13 @@
  * 4. Automatic cache persistence and in-memory signal updates.
  */
 
-import { inject, Injectable, signal, computed } from '@angular/core';
+import { inject, Injectable, OnDestroy, signal, computed } from '@angular/core';
 import {
   collection,
   DocumentData,
   DocumentReference,
   getDocs,
+  getDocsFromServer,
   getFirestore,
   onSnapshot,
   orderBy,
@@ -128,12 +129,28 @@ export interface SyncCollectionConfig<
   additionalFilter?: (item: T) => boolean;
   queryConstraints?: QueryConstraint[];
   forceFullRefresh?: boolean;
+  /**
+   * When true, attaches a lightweight live `onSnapshot` delta tail listener
+   * (`lastUpdated >= cursor`) and tombstone listener after syncing so changes
+   * made on other devices push immediately into memory and IndexedDB.
+   */
+  enableRealtimeTail?: boolean;
+}
+
+interface DeltaWatcherEntry {
+  cacheKey: string;
+  collectionPath: string;
+  targetSet: object;
+  unsubDelta: Unsubscribe | null;
+  unsubTombstones: Unsubscribe | null;
+  errored: boolean;
+  dispose: () => void;
 }
 
 @Injectable({
   providedIn: 'root',
 })
-export class IncrementalSyncService {
+export class IncrementalSyncService implements OnDestroy {
   private app = inject(FIREBASE_APP);
   private db = getFirestore(this.app);
   private idb = inject(IdbStorageService);
@@ -151,6 +168,100 @@ export class IncrementalSyncService {
   // Tracks which cacheKey backs each SearchableSet so repeated loadCachedData calls
   // for the same key never overwrite live in-memory state.
   private loadedCacheKeyBySet = new WeakMap<object, string>();
+  // Epoch ms of the most recent server-confirmed sync per cacheKey.
+  private lastServerSyncAt = new Map<string, number>();
+  // Cache keys whose last sync failed or returned `fromCache: true` and must retry once online.
+  private pendingServerRetry = new Set<string>();
+  // Active live delta tail listeners keyed by cacheKey.
+  private deltaWatchers = new Map<string, DeltaWatcherEntry>();
+
+  ngOnDestroy(): void {
+    this.stopAllDeltaWatchers();
+  }
+
+  /**
+   * Returns true if the given cacheKey (or any cacheKey when omitted) failed to reach
+   * the Firestore server on its last sync or had its live delta watcher error out.
+   */
+  hasPendingServerSync(cacheKey?: string): boolean {
+    if (cacheKey) {
+      return this.pendingServerRetry.has(cacheKey);
+    }
+    return this.pendingServerRetry.size > 0;
+  }
+
+  /**
+   * Returns epoch ms of the most recent server-confirmed sync for `cacheKey` (or 0 if none).
+   */
+  getLastServerSyncAt(cacheKey: string): number {
+    return this.lastServerSyncAt.get(cacheKey) ?? 0;
+  }
+
+  /**
+   * Returns true if a live delta tail watcher is currently attached and healthy for `cacheKey`.
+   */
+  isDeltaWatcherHealthy(cacheKey: string): boolean {
+    const entry = this.deltaWatchers.get(cacheKey);
+    return Boolean(entry && !entry.errored && entry.unsubDelta);
+  }
+
+  /**
+   * Stops and removes the live delta tail watcher for a specific cacheKey.
+   */
+  stopDeltaWatcher(cacheKey: string): void {
+    const existing = this.deltaWatchers.get(cacheKey);
+    if (existing) {
+      this.deltaWatchers.delete(cacheKey);
+      existing.dispose();
+    }
+  }
+
+  /**
+   * Stops all active live delta tail watchers.
+   */
+  stopAllDeltaWatchers(): void {
+    for (const entry of this.deltaWatchers.values()) {
+      entry.dispose();
+    }
+    this.deltaWatchers.clear();
+  }
+
+  private async fetchQueryFromServer(firestoreQuery: Query<DocumentData>) {
+    let serverFetch: typeof getDocsFromServer | undefined;
+    try {
+      serverFetch = getDocsFromServer;
+    } catch {
+      // Partial unit-test mocks of `firebase/firestore` may only stub `getDocs`.
+      serverFetch = undefined;
+    }
+    if (typeof serverFetch === 'function') {
+      return await serverFetch(firestoreQuery);
+    }
+    return await getDocs(firestoreQuery);
+  }
+
+  private isOfflineOrNetworkError(err: unknown): boolean {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return true;
+    }
+    const code = String((err as { code?: string } | null | undefined)?.code ?? '').toLowerCase();
+    if (
+      code === 'unavailable' ||
+      code === 'firestore/unavailable' ||
+      code === 'deadline-exceeded' ||
+      code === 'firestore/deadline-exceeded' ||
+      code === 'aborted' ||
+      code === 'firestore/aborted'
+    ) {
+      return true;
+    }
+    const msg = String((err as { message?: string } | null | undefined)?.message ?? '').toLowerCase();
+    return (
+      msg.includes('client is offline') ||
+      msg.includes('failed to get document because the client is offline') ||
+      msg.includes('network')
+    );
+  }
 
   private getVersion(cacheKey: string): number {
     return this.keyVersions.get(cacheKey) ?? 0;
@@ -545,14 +656,18 @@ export class IncrementalSyncService {
       });
 
       if (forceFullRefresh || !isCurrentCacheBundle(startBundle) || !startBundle.lastSyncTimestamp) {
-        await this.performFullSyncInternal(config, startVersion);
+        const confirmedCursor = await this.performFullSyncInternal(config, startVersion);
+        if (config.enableRealtimeTail && confirmedCursor !== null) {
+          this.ensureDeltaWatcher(config, confirmedCursor || new Date().toISOString());
+        }
         return;
       }
 
       const lastSyncIso = startBundle.lastSyncTimestamp;
       const lookbackTimestamp = this.toLookbackTimestamp(lastSyncIso);
 
-      // Phase 2 (unlocked network I/O): Query delta changes + tombstones with lookback window.
+      // Phase 2 (unlocked network I/O): Query delta changes + tombstones directly from server
+      // so stale persistentLocalCache never masks remote edits made on another device.
       const colRef = collection(this.db, collectionPath);
       const constraints: QueryConstraint[] = config.queryConstraints ? [...config.queryConstraints] : [];
       const deltaQuery = query(
@@ -562,22 +677,50 @@ export class IncrementalSyncService {
         orderBy('lastUpdated', 'asc'),
       );
 
+      let deltaError: unknown = null;
       const [deltaSnap, tombstoneResult] = await Promise.all([
-        getDocs(deltaQuery).catch((err) => {
-          console.warn(`[IncrementalSync] Delta query on ${collectionPath} failed, falling back to full sync:`, err);
+        this.fetchQueryFromServer(deltaQuery).catch((err) => {
+          deltaError = err;
           return null;
         }),
         this.fetchTombstones(collectionPath, lastSyncIso),
       ]);
 
       if (!deltaSnap) {
-        await this.performFullSyncInternal(config, startVersion);
+        if (this.isOfflineOrNetworkError(deltaError)) {
+          this.pendingServerRetry.add(cacheKey);
+          console.warn(
+            `[IncrementalSync] Server unreachable during delta sync on ${collectionPath}; keeping cached entries and scheduling retry:`,
+            deltaError,
+          );
+          if (config.enableRealtimeTail) {
+            this.ensureDeltaWatcher(config, lastSyncIso);
+          }
+          return;
+        }
+        console.warn(
+          `[IncrementalSync] Delta query on ${collectionPath} failed, falling back to full sync:`,
+          deltaError,
+        );
+        const confirmedCursor = await this.performFullSyncInternal(config, startVersion);
+        if (config.enableRealtimeTail && confirmedCursor !== null) {
+          this.ensureDeltaWatcher(config, confirmedCursor || new Date().toISOString());
+        }
         return;
       }
 
       const deltaFromCache = Boolean(
         (deltaSnap as { metadata?: { fromCache?: boolean } }).metadata?.fromCache,
       );
+      const serverConfirmed = !deltaFromCache && tombstoneResult.serverConfirmed;
+      if (serverConfirmed) {
+        this.pendingServerRetry.delete(cacheKey);
+        this.lastServerSyncAt.set(cacheKey, Date.now());
+      } else {
+        this.pendingServerRetry.add(cacheKey);
+      }
+
+      let committedCursorIso = lastSyncIso;
 
       // Phase 3 (locked): Commit iff no local mutation/clear occurred while network I/O was in flight.
       await this.withKeyLock(cacheKey, async () => {
@@ -642,6 +785,7 @@ export class IncrementalSyncService {
         this.loadedCacheKeyBySet.set(targetSet, cacheKey);
 
         if (!deltaFromCache) {
+          committedCursorIso = maxLastUpdated;
           await this.idb.set(cacheKey, {
             schemaVersion: CACHE_SCHEMA_VERSION,
             entries: sorted,
@@ -649,7 +793,12 @@ export class IncrementalSyncService {
           });
         }
       });
+
+      if (config.enableRealtimeTail) {
+        this.ensureDeltaWatcher(config, committedCursorIso);
+      }
     } catch (err: unknown) {
+      this.pendingServerRetry.add(cacheKey);
       console.warn(`[IncrementalSync] Network error syncing ${collectionPath}:`, err);
       if (targetSet.entries().length > 0) {
         console.log(`[IncrementalSync] Retaining ${targetSet.entries().length} cached entries for ${collectionPath} during offline mode.`);
@@ -676,7 +825,7 @@ export class IncrementalSyncService {
   private async performFullSyncInternal<ID extends string, T extends { [key in ID]: string }>(
     config: SyncCollectionConfig<ID, T>,
     startVersion: number,
-  ): Promise<void> {
+  ): Promise<string | null> {
     const {
       cacheKey,
       collectionPath,
@@ -690,10 +839,19 @@ export class IncrementalSyncService {
     const colRef = collection(this.db, collectionPath);
     const constraints: QueryConstraint[] = config.queryConstraints ? [...config.queryConstraints] : [];
     const baseQuery = constraints.length > 0 ? query(colRef, ...constraints) : colRef;
-    const snap = await getDocs(baseQuery);
+    const snap = await this.fetchQueryFromServer(baseQuery);
     const fromCache = Boolean(
       (snap as { metadata?: { fromCache?: boolean } }).metadata?.fromCache,
     );
+
+    if (fromCache) {
+      this.pendingServerRetry.add(cacheKey);
+    } else {
+      this.pendingServerRetry.delete(cacheKey);
+      this.lastServerSyncAt.set(cacheKey, Date.now());
+    }
+
+    let confirmedCursor: string | null = null;
 
     await this.withKeyLock(cacheKey, async () => {
       if (this.getVersion(cacheKey) !== startVersion) {
@@ -729,6 +887,7 @@ export class IncrementalSyncService {
 
       const confirmedTimestamp =
         maxLastUpdated === new Date(0).toISOString() ? '' : maxLastUpdated;
+      confirmedCursor = confirmedTimestamp;
 
       await this.idb.set(cacheKey, {
         schemaVersion: CACHE_SCHEMA_VERSION,
@@ -736,6 +895,297 @@ export class IncrementalSyncService {
         lastSyncTimestamp: confirmedTimestamp,
       });
     });
+
+    return confirmedCursor;
+  }
+
+  /**
+   * Attaches a lightweight live `onSnapshot` tail listener on `lastUpdated >= cursor`
+   * (plus matching deletion tombstones) so edits made on another device arrive in real
+   * time and update both the in-memory SearchableSet and IndexedDB cache.
+   */
+  private ensureDeltaWatcher<ID extends string, T extends { [key in ID]: string }>(
+    config: SyncCollectionConfig<ID, T>,
+    cursorIso: string,
+  ): void {
+    let subscribe: typeof onSnapshot | undefined;
+    try {
+      subscribe = onSnapshot;
+    } catch {
+      subscribe = undefined;
+    }
+    if (typeof subscribe !== 'function') {
+      return;
+    }
+
+    const {
+      cacheKey,
+      collectionPath,
+      idField,
+      targetSet,
+      docConverter,
+      sortFn,
+      additionalFilter,
+      forceFullRefresh,
+    } = config;
+
+    const existing = this.deltaWatchers.get(cacheKey);
+    if (
+      existing &&
+      !existing.errored &&
+      !forceFullRefresh &&
+      existing.collectionPath === collectionPath &&
+      existing.targetSet === targetSet
+    ) {
+      return;
+    }
+
+    if (existing) {
+      this.stopDeltaWatcher(cacheKey);
+    }
+
+    let disposed = false;
+    let isFirstDeltaEmission = true;
+    const lookbackTimestamp = this.toLookbackTimestamp(cursorIso);
+
+    const colRef = collection(this.db, collectionPath);
+    const constraints: QueryConstraint[] = config.queryConstraints ? [...config.queryConstraints] : [];
+    const tailQuery = query(
+      colRef,
+      ...constraints,
+      where('lastUpdated', '>=', lookbackTimestamp),
+      orderBy('lastUpdated', 'asc'),
+    );
+
+    const watcherEntry: DeltaWatcherEntry = {
+      cacheKey,
+      collectionPath,
+      targetSet,
+      unsubDelta: null,
+      unsubTombstones: null,
+      errored: false,
+      dispose: () => {
+        disposed = true;
+        try {
+          watcherEntry.unsubDelta?.();
+        } catch {
+          // Ignore unsubscribe errors
+        }
+        try {
+          watcherEntry.unsubTombstones?.();
+        } catch {
+          // Ignore unsubscribe errors
+        }
+        watcherEntry.unsubDelta = null;
+        watcherEntry.unsubTombstones = null;
+      },
+    };
+
+    const handleDeltaSnapshot = (snap: {
+      empty: boolean;
+      metadata?: { fromCache?: boolean };
+      docs: GenericFsDoc[];
+      docChanges?: () => Array<{ type: string; doc: GenericFsDoc }>;
+    }) => {
+      if (disposed) return;
+
+      const fromCache = Boolean(snap.metadata?.fromCache);
+      const firstEmission = isFirstDeltaEmission;
+      isFirstDeltaEmission = false;
+
+      if (fromCache && snap.empty) {
+        return;
+      }
+
+      const docsToMerge =
+        !firstEmission && typeof snap.docChanges === 'function'
+          ? snap
+              .docChanges()
+              .filter((c) => c.type === 'added' || c.type === 'modified')
+              .map((c) => c.doc)
+          : snap.docs;
+
+      if (docsToMerge.length === 0) {
+        if (!fromCache) {
+          this.pendingServerRetry.delete(cacheKey);
+          this.lastServerSyncAt.set(cacheKey, Date.now());
+        }
+        return;
+      }
+
+      // Skip purely cached echoes unless server-confirmed so stale SDK cache never overwrites newer state.
+      if (fromCache) {
+        return;
+      }
+
+      void this.withKeyLock(cacheKey, async () => {
+        if (disposed) return;
+
+        const bundle = await this.idb.get<CachedCollectionBundle<T>>(cacheKey);
+        const baseEntries =
+          isCurrentCacheBundle(bundle) && Array.isArray(bundle.entries)
+            ? bundle.entries
+            : targetSet.entries();
+        let maxLastUpdated =
+          (isCurrentCacheBundle(bundle) && bundle.lastSyncTimestamp) || cursorIso;
+
+        const map = new Map<string, T>();
+        for (const item of baseEntries) {
+          if (!additionalFilter || additionalFilter(item)) {
+            map.set(item[idField], item);
+          }
+        }
+
+        for (const d of docsToMerge) {
+          const item = docConverter(d);
+          const key = item[idField];
+          const docId = this.extractDocId(item) || d.id;
+
+          this.removeExistingByDocId(map, idField, docId, key);
+          if (!additionalFilter || additionalFilter(item)) {
+            map.set(key, item);
+          } else {
+            map.delete(key);
+          }
+
+          const itemTime = (item as unknown as { lastUpdated?: string }).lastUpdated;
+          if (itemTime && itemTime > maxLastUpdated) {
+            maxLastUpdated = itemTime;
+          }
+        }
+
+        const mergedEntries = Array.from(map.values());
+        const sorted = sortFn ? mergedEntries.sort(sortFn) : mergedEntries;
+
+        targetSet.setEntries(sorted);
+        this.loadedCacheKeyBySet.set(targetSet, cacheKey);
+
+        this.bumpVersion(cacheKey);
+        await this.idb.set(cacheKey, {
+          schemaVersion: CACHE_SCHEMA_VERSION,
+          entries: sorted,
+          lastSyncTimestamp: maxLastUpdated,
+        });
+        this.pendingServerRetry.delete(cacheKey);
+        this.lastServerSyncAt.set(cacheKey, Date.now());
+      });
+    };
+
+    try {
+      watcherEntry.unsubDelta = onSnapshot(
+        tailQuery,
+        handleDeltaSnapshot as never,
+        (err) => {
+          if (disposed) return;
+          console.warn(
+            `[IncrementalSync] Live delta tail listener errored on ${collectionPath}:`,
+            err,
+          );
+          watcherEntry.errored = true;
+          this.pendingServerRetry.add(cacheKey);
+        },
+      );
+    } catch (err) {
+      console.warn(
+        `[IncrementalSync] Could not attach live delta tail listener on ${collectionPath}:`,
+        err,
+      );
+      watcherEntry.errored = true;
+      return;
+    }
+
+    // Attach lightweight tombstone tail listener so remote deletions propagate live too.
+    try {
+      const simpleName = collectionPath.split('/').pop() || collectionPath;
+      const tombstonesRef = collection(this.db, `system/deletions/${simpleName}`);
+      const tombstonesQuery = query(
+        tombstonesRef,
+        where('deletedAt', '>=', lookbackTimestamp),
+      );
+      watcherEntry.unsubTombstones = onSnapshot(
+        tombstonesQuery,
+        (snap: {
+          empty: boolean;
+          metadata?: { fromCache?: boolean };
+          docs: Array<{ id: string; data?: () => { deletedAt?: unknown } }>;
+        }) => {
+          if (disposed || snap.empty || snap.metadata?.fromCache) {
+            return;
+          }
+          const deletedIds: string[] = [];
+          let maxDeletedAt = '';
+          for (const d of snap.docs) {
+            deletedIds.push(d.id);
+            const data = typeof d.data === 'function' ? d.data() : undefined;
+            if (data?.deletedAt) {
+              const deletedIso = normalizeLastUpdated(data.deletedAt);
+              if (deletedIso > maxDeletedAt) {
+                maxDeletedAt = deletedIso;
+              }
+            }
+          }
+          if (deletedIds.length === 0) return;
+
+          void this.withKeyLock(cacheKey, async () => {
+            if (disposed) return;
+            const bundle = await this.idb.get<CachedCollectionBundle<T>>(cacheKey);
+            const baseEntries =
+              isCurrentCacheBundle(bundle) && Array.isArray(bundle.entries)
+                ? bundle.entries
+                : targetSet.entries();
+            let maxLastUpdated =
+              (isCurrentCacheBundle(bundle) && bundle.lastSyncTimestamp) || cursorIso;
+
+            const map = new Map<string, T>();
+            for (const item of baseEntries) {
+              map.set(item[idField], item);
+            }
+
+            let changed = false;
+            for (const deletedDocId of deletedIds) {
+              const beforeSize = map.size;
+              map.delete(deletedDocId);
+              this.removeExistingByDocId(map, idField, deletedDocId);
+              if (map.size !== beforeSize) {
+                changed = true;
+              }
+            }
+
+            if (maxDeletedAt && maxDeletedAt > maxLastUpdated) {
+              maxLastUpdated = maxDeletedAt;
+            }
+
+            if (!changed && maxLastUpdated === bundle?.lastSyncTimestamp) {
+              return;
+            }
+
+            const sorted = sortFn
+              ? Array.from(map.values()).sort(sortFn)
+              : Array.from(map.values());
+            targetSet.setEntries(sorted);
+            this.loadedCacheKeyBySet.set(targetSet, cacheKey);
+
+            this.bumpVersion(cacheKey);
+            await this.idb.set(cacheKey, {
+              schemaVersion: CACHE_SCHEMA_VERSION,
+              entries: sorted,
+              lastSyncTimestamp: maxLastUpdated,
+            });
+          });
+        },
+        (err) => {
+          if (disposed) return;
+          console.warn(
+            `[IncrementalSync] Live tombstone listener errored on ${collectionPath}:`,
+            err,
+          );
+        },
+      );
+    } catch {
+      // Tombstone listener is best-effort; delta sync still reconciles tombstones on resume.
+    }
+
+    this.deltaWatchers.set(cacheKey, watcherEntry);
   }
 
   /**
@@ -744,7 +1194,7 @@ export class IncrementalSyncService {
   private async fetchTombstones(
     collectionPath: string,
     sinceIso: string,
-  ): Promise<{ ids: string[]; maxDeletedAt: string }> {
+  ): Promise<{ ids: string[]; maxDeletedAt: string; serverConfirmed: boolean }> {
     try {
       const lookbackTimestamp = this.toLookbackTimestamp(sinceIso);
 
@@ -754,7 +1204,10 @@ export class IncrementalSyncService {
         tombstonesRef,
         where('deletedAt', '>=', lookbackTimestamp),
       );
-      const snap = await getDocs(q);
+      const snap = await this.fetchQueryFromServer(q);
+      const fromCache = Boolean(
+        (snap as { metadata?: { fromCache?: boolean } }).metadata?.fromCache,
+      );
       let maxDeletedAt = '';
       const ids: string[] = [];
       for (const d of snap.docs) {
@@ -769,9 +1222,9 @@ export class IncrementalSyncService {
           }
         }
       }
-      return { ids, maxDeletedAt };
+      return { ids, maxDeletedAt, serverConfirmed: !fromCache };
     } catch {
-      return { ids: [], maxDeletedAt: '' };
+      return { ids: [], maxDeletedAt: '', serverConfirmed: false };
     }
   }
 
@@ -884,6 +1337,9 @@ export class IncrementalSyncService {
    * Clears local cache for a specific collection.
    */
   async clearCache(cacheKey: string): Promise<void> {
+    this.stopDeltaWatcher(cacheKey);
+    this.lastServerSyncAt.delete(cacheKey);
+    this.pendingServerRetry.delete(cacheKey);
     await this.withKeyLock(cacheKey, async () => {
       this.bumpVersion(cacheKey);
       await this.idb.delete(cacheKey);
