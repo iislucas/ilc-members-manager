@@ -21,6 +21,7 @@ import { SheetOrderView } from './sheet-order-view/sheet-order-view';
 import { StripeOrderView } from './stripe-order-view/stripe-order-view';
 import { RefundVodOrderModalComponent } from './refund-vod-order-modal/refund-vod-order-modal';
 import { FormsModule } from '@angular/forms';
+import { NetworkStateService } from '../network-state.service';
 
 @Component({
   selector: 'app-order-view',
@@ -43,6 +44,7 @@ export class OrderView {
   protected readonly OrderStatus = OrderStatus;
   protected readonly StripePaymentStatus = StripePaymentStatus;
   private dataService = inject(DataManagerService);
+  private networkState = inject(NetworkStateService);
   public routingService = inject(RoutingService<AppPathPatterns>);
 
   public orderId = this.routingService.signals[Views.OrderView].pathVars['orderId'];
@@ -53,6 +55,8 @@ export class OrderView {
   public reprocessing = signal(false);
   public notesInput = signal<string | undefined>(undefined);
   public savingNotes = signal(false);
+  public notesError = signal<string | null>(null);
+  public notesSaveTimeoutMs = 10_000;
   public menuOpen = signal(false);
   public refundModalOpen = signal(false);
   public refundNotice = signal<string | null>(null);
@@ -125,6 +129,7 @@ export class OrderView {
   async fetchOrder(id: string) {
     this.loading.set(true);
     this.error.set(null);
+    this.notesError.set(null);
     try {
       const result = await this.dataService.getOrderByIdOrRef(id);
       if (result) {
@@ -169,22 +174,76 @@ export class OrderView {
 
   onNotesInput(value: string) {
     this.notesInput.set(value);
+    if (this.notesError()) {
+      this.notesError.set(null);
+    }
+  }
+
+  private isCurrentlyOffline(): boolean {
+    if (this.networkState.isOffline()) return true;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
+    return false;
   }
 
   async saveNotes() {
     const o = this.order();
-    if (!o) return;
+    if (!o || this.savingNotes()) return;
     const notes = this.notesInput() ?? '';
 
+    this.notesError.set(null);
+
+    if (this.isCurrentlyOffline()) {
+      this.notesError.set(
+        'Could not save notes. You appear to be offline — please check your internet connection and try again.',
+      );
+      return;
+    }
+
     this.savingNotes.set(true);
+    let timeoutId: ReturnType<typeof setTimeout> | undefined;
+    let offlineListener: (() => void) | undefined;
     try {
-      await this.dataService.updateOrderNotes(o.docId, notes);
-      // Refresh order and reset input tracking
-      await this.fetchOrder(this.orderId());
+      const savePromise = this.dataService.updateOrderNotes(o.docId, notes);
+      // Avoid unhandled rejection if the underlying Firestore write fails after timeout.
+      savePromise.catch(() => undefined);
+
+      const abortPromise = new Promise<never>((_, reject) => {
+        timeoutId = setTimeout(() => {
+          reject(new Error('NETWORK_TIMEOUT'));
+        }, this.notesSaveTimeoutMs);
+        if (typeof window !== 'undefined') {
+          offlineListener = () => reject(new Error('NETWORK_OFFLINE'));
+          window.addEventListener('offline', offlineListener, { once: true });
+        }
+      });
+
+      await Promise.race([savePromise, abortPromise]);
+
+      this.order.update((prev) => (prev ? { ...prev, ilcAppNotes: notes } : prev));
       this.notesInput.set(undefined);
     } catch (e: unknown) {
-      alert(`Error saving notes: ${(e as Error).message}`);
+      const rawMsg = e instanceof Error ? e.message : String(e || '');
+      const isNetworkIssue =
+        rawMsg === 'NETWORK_TIMEOUT' ||
+        rawMsg === 'NETWORK_OFFLINE' ||
+        this.isCurrentlyOffline() ||
+        /offline|network|unavailable|failed to fetch|timed out/i.test(rawMsg);
+      if (isNetworkIssue) {
+        this.notesError.set(
+          'Could not save notes. You may not be connected to the internet — please check your connection and try again.',
+        );
+      } else {
+        this.notesError.set(
+          rawMsg
+            ? `Could not save notes: ${rawMsg}`
+            : 'Could not save notes. Please try again.',
+        );
+      }
     } finally {
+      if (timeoutId !== undefined) clearTimeout(timeoutId);
+      if (offlineListener && typeof window !== 'undefined') {
+        window.removeEventListener('offline', offlineListener);
+      }
       this.savingNotes.set(false);
     }
   }
