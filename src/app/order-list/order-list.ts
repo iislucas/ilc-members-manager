@@ -18,6 +18,7 @@ import { AppPathPatterns, Views } from '../app.config';
 import { IconComponent } from '../icons/icon.component';
 import { SpinnerComponent } from '../spinner/spinner.component';
 import { RefundVodOrderModalComponent } from '../order-view/refund-vod-order-modal/refund-vod-order-modal';
+import { PasswordSetupComponent } from '../inline-auth/password-setup.component';
 
 export enum SearchMode {
   Recent = 'recent',
@@ -78,9 +79,12 @@ function compareOrdersByDefault(a: Order, b: Order): number {
 @Component({
   selector: 'app-order-list',
   standalone: true,
-  imports: [CommonModule, FormsModule, IconComponent, SpinnerComponent, RefundVodOrderModalComponent],
+  imports: [CommonModule, FormsModule, IconComponent, SpinnerComponent, RefundVodOrderModalComponent, PasswordSetupComponent],
   templateUrl: './order-list.html',
   styleUrl: './order-list.scss',
+  host: {
+    '(window:resize)': 'closeRowMenu()',
+  },
 })
 export class OrderList {
   protected readonly OrderKind = OrderKind;
@@ -151,6 +155,13 @@ export class OrderList {
   public syncing = signal(false);
   public menuOpen = signal(false);
   public openMenuId = signal<string | null>(null);
+  public rowMenuStyle = signal<{
+    top?: string;
+    bottom?: string;
+    right?: string;
+    left?: string;
+    maxHeight?: string;
+  }>({});
 
   private initialised = false;
 
@@ -233,13 +244,56 @@ export class OrderList {
     }
   }
 
+  closeRowMenu() {
+    if (this.openMenuId() !== null) {
+      this.openMenuId.set(null);
+    }
+  }
+
   toggleOrderMenu(docId: string, event: Event) {
     event.stopPropagation();
     if (this.openMenuId() === docId) {
       this.openMenuId.set(null);
-    } else {
-      this.openMenuId.set(docId);
+      return;
     }
+
+    const trigger = event.currentTarget as HTMLElement | null;
+    const rect = trigger?.getBoundingClientRect();
+    const estimatedMenuHeight = 260;
+    const margin = 8;
+    const gap = 4;
+    const viewportH = typeof window !== 'undefined' ? window.innerHeight : 800;
+    const viewportW = typeof window !== 'undefined' ? window.innerWidth : 1024;
+
+    if (rect && (rect.width > 0 || rect.height > 0)) {
+      const spaceBelow = viewportH - rect.bottom - gap - margin;
+      const spaceAbove = rect.top - gap - margin;
+      const openUpward = spaceBelow < estimatedMenuHeight && spaceAbove > spaceBelow;
+      const right = Math.max(margin, Math.round(viewportW - rect.right));
+      const maxHeight = Math.max(120, Math.floor(openUpward ? spaceAbove : spaceBelow));
+
+      this.rowMenuStyle.set(
+        openUpward
+          ? {
+              top: 'auto',
+              bottom: `${Math.max(margin, Math.round(viewportH - rect.top + gap))}px`,
+              right: `${right}px`,
+              left: 'auto',
+              maxHeight: `${maxHeight}px`,
+            }
+          : {
+              top: `${Math.max(margin, Math.round(rect.bottom + gap))}px`,
+              bottom: 'auto',
+              right: `${right}px`,
+              left: 'auto',
+              maxHeight: `${maxHeight}px`,
+            },
+      );
+    } else {
+      this.rowMenuStyle.set({});
+    }
+
+    this.openMenuId.set(docId);
   }
 
   async markAsFulfilled(order: Order, event: Event) {

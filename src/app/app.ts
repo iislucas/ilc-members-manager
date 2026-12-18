@@ -147,6 +147,7 @@ const VIEWS_WITH_OWN_PASSWORD_SETUP: ReadonlySet<Views> = new Set([
   Views.InstructorAttendance,
   Views.SchoolQrCodes,
   Views.InstructorQrCodes,
+  Views.ManageOrders,
 ]);
 
 @Component({

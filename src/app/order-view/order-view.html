@@ -168,6 +168,20 @@
               {{ savingNotes() ? "Saving..." : "Save Notes" }}
             </button>
           }
+          @if (notesError(); as notesErr) {
+            <div class="notes-error-banner" role="alert">
+              <app-icon name="error"></app-icon>
+              <span>{{ notesErr }}</span>
+              <button
+                type="button"
+                class="icon-only-button dismiss-notes-error"
+                (click)="notesError.set(null)"
+                aria-label="Dismiss error"
+              >
+                <app-icon name="close" width="16px" height="16px"></app-icon>
+              </button>
+            </div>
+          }
         </div>
 
         <div class="divider"></div>

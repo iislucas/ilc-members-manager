@@ -265,6 +265,35 @@
     .save-notes-btn {
       margin-top: 0.75rem;
     }
+
+    .notes-error-banner {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      margin-top: 0.75rem;
+      padding: 0.65rem 0.85rem;
+      background-color: #ffebee;
+      border: 1px solid #ef9a9a;
+      border-left: 4px solid #c62828;
+      border-radius: 4px;
+      color: #b71c1c;
+      font-size: 0.9rem;
+      line-height: 1.4;
+
+      span {
+        flex: 1;
+      }
+
+      app-icon {
+        flex-shrink: 0;
+        color: #c62828;
+      }
+
+      .dismiss-notes-error {
+        flex-shrink: 0;
+        color: #b71c1c;
+      }
+    }
   }
 
   .error-msg {

@@ -2,6 +2,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
 import { vi } from 'vitest';
 import { DataManagerService } from '../data-manager.service';
+import { FirebaseStateService, createFirebaseStateServiceMock } from '../firebase-state.service';
 import { RoutingService } from '../routing.service';
 import { OrderList, SearchMode } from './order-list';
 import { Order, OrderKind, OrderStatus } from '../../../functions/src/data-model/orders';
@@ -100,6 +101,7 @@ describe('OrderList', () => {
       providers: [
         { provide: DataManagerService, useValue: mockDataManager },
         { provide: RoutingService, useValue: mockRoutingService },
+        { provide: FirebaseStateService, useValue: createFirebaseStateServiceMock() },
       ],
     }).compileComponents();
 
@@ -113,6 +115,54 @@ describe('OrderList', () => {
     expect(component).toBeTruthy();
     expect(component.searchMode()).toBe(SearchMode.Recent);
     expect(mockDataManager.getRecentOrders).toHaveBeenCalled();
+  });
+
+  it('renders search mode pill tabs inside header-extension-tabs at the top of the page', async () => {
+    await createComponent();
+    fixture.detectChanges();
+    const container = fixture.nativeElement.querySelector('.order-list-container') as HTMLElement;
+    expect(container.firstElementChild?.classList.contains('header-extension-tabs')).toBe(true);
+    const tabs = Array.from(
+      container.querySelectorAll('.header-extension-tabs .pill-tab'),
+    ).map((el) => (el as HTMLElement).textContent?.trim());
+    expect(tabs).toEqual(['Recently Updated', 'Term', 'Order Date']);
+  });
+
+  it('positions row ... action menu with fixed viewport coordinates so it is not clipped by the table', async () => {
+    await createComponent();
+    fixture.detectChanges();
+
+    const triggerBtn = fixture.nativeElement.querySelector(
+      '.inline-menu-container button',
+    ) as HTMLButtonElement;
+    expect(triggerBtn).not.toBeNull();
+
+    vi.spyOn(triggerBtn, 'getBoundingClientRect').mockReturnValue({
+      top: 180,
+      bottom: 210,
+      left: 720,
+      right: 750,
+      width: 30,
+      height: 30,
+      x: 720,
+      y: 180,
+      toJSON: () => ({}),
+    } as DOMRect);
+
+    triggerBtn.click();
+    fixture.detectChanges();
+
+    expect(component.openMenuId()).toBe(mockOrder.docId);
+    const menuEl = fixture.nativeElement.querySelector('.row-action-menu') as HTMLElement;
+    expect(menuEl).not.toBeNull();
+    expect(component.rowMenuStyle().top).toBe('214px');
+    expect(component.rowMenuStyle().bottom).toBe('auto');
+
+    // Close on table scroll
+    const resultsTable = fixture.nativeElement.querySelector('.results-table') as HTMLElement;
+    resultsTable.dispatchEvent(new Event('scroll'));
+    fixture.detectChanges();
+    expect(component.openMenuId()).toBeNull();
   });
 
   it('should initialize with orderId URL param, switch to Term mode, and perform search', async () => {

@@ -1,12 +1,16 @@
 <div class="order-list-container">
-    <div class="input-group">
-      <div class="pill-tabs search-mode-tabs">
-        <button class="pill-tab" data-label="Recently Updated" [class.active]="searchMode() === SearchMode.Recent" (click)="setSearchMode(SearchMode.Recent)">Recently Updated</button>
-        <button class="pill-tab" data-label="Term" [class.active]="searchMode() === SearchMode.Term" (click)="setSearchMode(SearchMode.Term)">Term</button>
-        <button class="pill-tab" data-label="Order Date" [class.active]="searchMode() === SearchMode.Date" (click)="setSearchMode(SearchMode.Date)">Order Date</button>
-      </div>
+  <div class="header-extension-tabs">
+    <div class="pill-tabs search-mode-tabs">
+      <button class="pill-tab" data-label="Recently Updated" [class.active]="searchMode() === SearchMode.Recent" (click)="setSearchMode(SearchMode.Recent)">Recently Updated</button>
+      <button class="pill-tab" data-label="Term" [class.active]="searchMode() === SearchMode.Term" (click)="setSearchMode(SearchMode.Term)">Term</button>
+      <button class="pill-tab" data-label="Order Date" [class.active]="searchMode() === SearchMode.Date" (click)="setSearchMode(SearchMode.Date)">Order Date</button>
+    </div>
+  </div>
 
-      <div class="sort-controls">
+  <app-password-setup [framed]="true" />
+
+  <div class="input-group">
+    <div class="sort-controls">
         <label class="sort-label" for="sort-field-select">Sort:</label>
         <select
           id="sort-field-select"
@@ -192,7 +196,7 @@
   } @else if (!searched() && orders().length === 0) {
     <div class="no-results">No recent orders found.</div>
   } @else if (orders().length > 0) {
-    <div class="results-table">
+    <div class="results-table" (scroll)="closeRowMenu()">
       <table>
         <thead>
           <tr>
@@ -325,8 +329,16 @@
                     <app-icon name="more_vert" width="1.2em" height="1.2em"></app-icon>
                   </button>
                   @if (openMenuId() === order.docId) {
-                    <div class="menu-overlay transparent" (click)="openMenuId.set(null); $event.stopPropagation()"></div>
-                    <div class="menu right-aligned">
+                    <div class="menu-overlay transparent" (click)="closeRowMenu(); $event.stopPropagation()"></div>
+                    <div
+                      class="menu right-aligned row-action-menu"
+                      [style.top]="rowMenuStyle().top"
+                      [style.bottom]="rowMenuStyle().bottom"
+                      [style.right]="rowMenuStyle().right"
+                      [style.left]="rowMenuStyle().left"
+                      [style.max-height]="rowMenuStyle().maxHeight"
+                      (click)="$event.stopPropagation()"
+                    >
                       <div class="menu-item" (click)="viewOrder(order)">
                         <app-icon name="visibility"></app-icon> <span>View details</span>
                       </div>
