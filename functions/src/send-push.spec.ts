@@ -25,6 +25,7 @@ import {
   sendWebPushForNotification,
   resolveNotificationPushUrl,
   shouldPushSupportNotificationUpdate,
+  shouldPushOnNotificationCreated,
 } from './send-push';
 import { NotificationKind } from './data-model/notifications';
 
@@ -222,6 +223,33 @@ describe('shouldPushSupportNotificationUpdate', () => {
         { kind: NotificationKind.BlogPost, createdAt: 't2', markdown: 'm2', dismissed: false },
       ),
     ).toBe(false);
+  });
+});
+
+describe('shouldPushOnNotificationCreated', () => {
+  it('returns false when notification is created already dismissed or is SchoolChatMessage', () => {
+    expect(
+      shouldPushOnNotificationCreated({
+        kind: NotificationKind.OrderNeedsAttention,
+        dismissed: true,
+      }),
+    ).toBe(false);
+    expect(
+      shouldPushOnNotificationCreated({
+        kind: NotificationKind.SchoolChatMessage,
+        dismissed: false,
+      }),
+    ).toBe(false);
+    expect(shouldPushOnNotificationCreated(undefined)).toBe(false);
+  });
+
+  it('returns true for unread non-chat notifications', () => {
+    expect(
+      shouldPushOnNotificationCreated({
+        kind: NotificationKind.OrderNeedsAttention,
+        dismissed: false,
+      }),
+    ).toBe(true);
   });
 });
 

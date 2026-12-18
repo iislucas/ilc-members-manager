@@ -2136,6 +2136,106 @@ export class NotificationService implements OnDestroy {
     await updateDoc(notifRef, { dismissed: true });
   }
 
+  /**
+   * Marks an admin notification as done/read across all active admin accounts.
+   * For admins who already have the notification doc, updates `dismissed: true`.
+   * For admins who have not logged in yet (no doc yet for deterministic admin
+   * catch-up notifications), writes a pre-dismissed doc so catch-up sync will
+   * not re-surface it as unread when they next sign in.
+   */
+  public async dismissNotificationForAll(
+    notification: MemberNotification,
+  ): Promise<number> {
+    const user = this.firebaseService.user();
+    if (!user?.isAdmin || !user.member?.docId) return 0;
+
+    const adminMemberDocIds = new Set<string>([user.member.docId]);
+    const aclSnap = await getDocs(
+      query(collection(this.db, 'acl'), where('isAdmin', '==', true)),
+    );
+    aclSnap.docs.forEach((d) => {
+      const data = d.data() as { memberDocIds?: string[] } | undefined;
+      for (const mId of data?.memberDocIds || []) {
+        if (mId) adminMemberDocIds.add(mId);
+      }
+    });
+
+    const dataObj = notification.data as { threadId?: string } | undefined;
+    const isSupportNotif =
+      notification.kind === NotificationKind.SupportThreadNew ||
+      notification.kind === NotificationKind.SupportThreadAssigned ||
+      notification.kind === NotificationKind.SupportThreadMemberReplied;
+    const secondaryDocIds: string[] = [];
+    if (isSupportNotif && dataObj?.threadId) {
+      for (const candidate of [
+        `${dataObj.threadId}_support`,
+        `${dataObj.threadId}_support_new`,
+      ]) {
+        if (candidate !== notification.docId) {
+          secondaryDocIds.push(candidate);
+        }
+      }
+    }
+
+    const batch = writeBatch(this.db);
+    let updatedAdmins = 0;
+
+    await Promise.all(
+      Array.from(adminMemberDocIds).map(async (memberDocId) => {
+        let touchedForAdmin = false;
+        const primaryRef = doc(
+          this.db,
+          'members',
+          memberDocId,
+          'notifications',
+          notification.docId,
+        );
+        const primarySnap = await getDoc(primaryRef);
+        if (primarySnap.exists()) {
+          const existing = primarySnap.data() as { dismissed?: boolean } | undefined;
+          if (existing?.dismissed !== true) {
+            batch.update(primaryRef, { dismissed: true });
+            touchedForAdmin = true;
+          }
+        } else {
+          batch.set(primaryRef, {
+            ...notification,
+            docId: notification.docId,
+            dismissed: true,
+          });
+          touchedForAdmin = true;
+        }
+
+        for (const secondaryId of secondaryDocIds) {
+          const secRef = doc(
+            this.db,
+            'members',
+            memberDocId,
+            'notifications',
+            secondaryId,
+          );
+          const secSnap = await getDoc(secRef);
+          if (secSnap.exists()) {
+            const existing = secSnap.data() as { dismissed?: boolean } | undefined;
+            if (existing?.dismissed !== true) {
+              batch.update(secRef, { dismissed: true });
+              touchedForAdmin = true;
+            }
+          }
+        }
+
+        if (touchedForAdmin) {
+          updatedAdmins++;
+        }
+      }),
+    );
+
+    if (updatedAdmins > 0) {
+      await batch.commit();
+    }
+    return updatedAdmins;
+  }
+
   // Re-surfaces a previously dismissed notification on the home feed. In the
   // unified model, "read" === dismissed, so this marks the notification unread.
   public async markUnread(notificationId: string): Promise<void> {

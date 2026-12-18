@@ -215,6 +215,27 @@ export function shouldPushSupportNotificationUpdate(
   );
 }
 
+/**
+ * Returns true when a newly created notification document should trigger a
+ * background Web Push alert. Pre-dismissed docs (e.g. written when an admin
+ * marks an alert as done for all admins) and SchoolChatMessage docs (dispatched
+ * directly by onSchoolChatMessageCreated) are skipped.
+ */
+export function shouldPushOnNotificationCreated(
+  notification: Partial<MemberNotification> | undefined,
+): boolean {
+  if (!notification || !notification.kind) {
+    return false;
+  }
+  if (notification.dismissed === true) {
+    return false;
+  }
+  if (notification.kind === NotificationKind.SchoolChatMessage) {
+    return false;
+  }
+  return true;
+}
+
 export const sendPushOnNotification = onDocumentCreated(
   {
     document: 'members/{memberDocId}/notifications/{notifId}',
@@ -225,10 +246,7 @@ export const sendPushOnNotification = onDocumentCreated(
     if (!snap) return;
 
     const notification = snap.data() as MemberNotification;
-    // SchoolChatMessage pushes are dispatched directly by onSchoolChatMessageCreated
-    // with per-channel title/tag/URL so updates to the single live channel
-    // notification also trigger a push without duplicating the initial message.
-    if (notification.kind === NotificationKind.SchoolChatMessage) {
+    if (!shouldPushOnNotificationCreated(notification)) {
       return;
     }
 
