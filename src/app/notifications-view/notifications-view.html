@@ -70,7 +70,11 @@
     </div>
     <div class="header-actions">
       @if (unreadCount() > 0) {
-        <button class="subtle-button" (click)="onMarkAllRead()">
+        <button
+          class="subtle-button"
+          (click)="onMarkAllRead()"
+          title="Marks all notifications as read for you only"
+        >
           <app-icon name="check" width="18px" height="18px"></app-icon>
           Mark all read
         </button>
@@ -82,7 +86,30 @@
     </div>
   </div>
 
+  @if (actionNotice(); as notice) {
+    <div class="action-notice-banner" role="status">
+      <app-icon name="done_all" width="18px" height="18px"></app-icon>
+      <span>{{ notice }}</span>
+      <button
+        type="button"
+        class="dismiss-notice-btn"
+        (click)="dismissActionNotice()"
+        aria-label="Dismiss notice"
+      >
+        <app-icon name="close" width="16px" height="16px"></app-icon>
+      </button>
+    </div>
+  }
+
   @if (filteredNotifications().length > 0) {
+    <p class="actions-legend">
+      <app-icon name="check" width="14px" height="14px"></app-icon>
+      <span>
+        Marks as read/done for you only.@if (isAdmin()) { Use
+        <app-icon name="more_vert" width="14px" height="14px"></app-icon> on
+        admin items to mark as done for all.}
+      </span>
+    </p>
     <div class="notifications-list">
       @for (n of filteredNotifications(); track n.docId) {
         <ng-container
@@ -231,38 +258,123 @@
           View grading
         </a>
       }
+      @if (confirmingDeleteId() === n.docId) {
+        <div class="delete-confirm-bar" role="alert">
+          <span class="confirm-prompt">Delete permanently?</span>
+          <div class="confirm-buttons">
+            <button type="button" class="delete-button" (click)="confirmDelete(n.docId)">
+              Delete
+            </button>
+            <button type="button" class="subtle-button" (click)="cancelDelete()">Cancel</button>
+          </div>
+        </div>
+      }
     </div>
     <div class="notification-actions">
-      @if (confirmingDeleteId() === n.docId) {
-        <span class="confirm-prompt">Delete permanently?</span>
-        <button class="delete-button" (click)="confirmDelete(n.docId)">
-          Delete
-        </button>
-        <button class="subtle-button" (click)="cancelDelete()">Cancel</button>
-      } @else {
-        @if (n.dismissed) {
-          <button
-            class="icon-only-button"
-            (click)="onMarkUnread(n.docId)"
-            title="Mark as unread"
-          >
-            <app-icon name="visibility" width="18px" height="18px"></app-icon>
-          </button>
-        } @else {
-          <button
-            class="icon-only-button"
-            (click)="onMarkRead(n.docId)"
-            title="Mark as read"
-          >
-            <app-icon name="check" width="18px" height="18px"></app-icon>
-          </button>
-        }
+      <div class="card-menu-container">
         <button
-          class="delete-button icon-only-button"
-          (click)="requestDelete(n.docId)"
-          title="Delete permanently"
+          type="button"
+          class="icon-only-button card-more-btn"
+          (click)="toggleMenu(n.docId, $event)"
+          [attr.aria-expanded]="openMenuId() === n.docId"
+          aria-haspopup="menu"
+          aria-label="Notification actions"
+          title="More actions"
         >
-          <app-icon name="trash" width="18px" height="18px"></app-icon>
+          <app-icon name="more_vert" width="18px" height="18px"></app-icon>
+        </button>
+        @if (openMenuId() === n.docId) {
+          <div
+            class="menu-overlay transparent card-menu-overlay"
+            (click)="closeMenu(); $event.stopPropagation()"
+          ></div>
+          <div
+            class="card-action-menu"
+            role="menu"
+            [style.top]="menuStyle().top"
+            [style.bottom]="menuStyle().bottom"
+            [style.right]="menuStyle().right"
+            [style.left]="menuStyle().left"
+            [style.max-height]="menuStyle().maxHeight"
+            (click)="$event.stopPropagation()"
+          >
+            @if (n.dismissed) {
+              <button
+                type="button"
+                class="card-menu-item"
+                role="menuitem"
+                (click)="onMarkUnread(n.docId)"
+              >
+                <app-icon name="visibility" width="18px" height="18px"></app-icon>
+                <span class="menu-item-text">
+                  <span class="menu-item-title">Mark as unread</span>
+                  <span class="menu-item-sub">Only for you</span>
+                </span>
+              </button>
+            } @else {
+              <button
+                type="button"
+                class="card-menu-item"
+                role="menuitem"
+                (click)="onMarkRead(n.docId)"
+              >
+                <app-icon name="check" width="18px" height="18px"></app-icon>
+                <span class="menu-item-text">
+                  <span class="menu-item-title">Mark as not needing my attention</span>
+                  <span class="menu-item-sub">Marks as read/done for you only</span>
+                </span>
+              </button>
+            }
+            @if (canMarkDoneForAll(n)) {
+              <button
+                type="button"
+                class="card-menu-item"
+                role="menuitem"
+                (click)="onMarkDoneForAll(n)"
+              >
+                <app-icon name="done_all" width="18px" height="18px"></app-icon>
+                <span class="menu-item-text">
+                  <span class="menu-item-title">Mark as done for all</span>
+                  <span class="menu-item-sub">Clears this alert for all admins</span>
+                </span>
+              </button>
+            }
+            <div class="card-menu-divider"></div>
+            <button
+              type="button"
+              class="card-menu-item danger"
+              role="menuitem"
+              (click)="requestDelete(n.docId)"
+            >
+              <app-icon name="trash" width="18px" height="18px"></app-icon>
+              <span class="menu-item-text">
+                <span class="menu-item-title">Delete</span>
+                <span class="menu-item-sub">Remove from your list</span>
+              </span>
+            </button>
+          </div>
+        }
+      </div>
+
+      @if (n.dismissed) {
+        <button
+          type="button"
+          class="icon-only-button quick-status-btn"
+          (click)="onMarkUnread(n.docId)"
+          title="Mark as unread (only for you)"
+          aria-label="Mark as unread (only for you)"
+        >
+          <app-icon name="visibility" width="18px" height="18px"></app-icon>
+        </button>
+      } @else {
+        <button
+          type="button"
+          class="icon-only-button quick-status-btn"
+          (click)="onMarkRead(n.docId)"
+          title="Mark as not needing my attention (only for you)"
+          aria-label="Mark as not needing my attention (only for you)"
+        >
+          <app-icon name="check" width="18px" height="18px"></app-icon>
         </button>
       }
     </div>

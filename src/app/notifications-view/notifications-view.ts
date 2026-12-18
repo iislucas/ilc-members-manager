@@ -27,6 +27,7 @@ import {
   notificationStyle,
 } from '../../../functions/src/data-model/notifications';
 import { NotificationService } from '../notification.service';
+import { FirebaseStateService } from '../firebase-state.service';
 import { RoutingService } from '../routing.service';
 import { AppPathPatterns, Views } from '../app.config';
 import { IconComponent } from '../icons/icon.component';
@@ -44,19 +45,40 @@ const DEFAULT_FILTER: NotificationFilter = 'all';
   templateUrl: './notifications-view.html',
   styleUrl: './notifications-view.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: {
+    '(window:resize)': 'closeMenu()',
+    '(window:scroll)': 'closeMenu()',
+  },
 })
 export class NotificationsViewComponent implements OnDestroy {
   private notificationService = inject(NotificationService);
+  private firebaseService = inject(FirebaseStateService);
   private routingService: RoutingService<AppPathPatterns> = inject(RoutingService);
 
   // Id of the notification awaiting delete confirmation (inline two-step).
   confirmingDeleteId = signal<string | null>(null);
 
+  // Id of the notification whose "..." actions dropdown is currently open.
+  openMenuId = signal<string | null>(null);
+  menuStyle = signal<{
+    top?: string;
+    bottom?: string;
+    right?: string;
+    left?: string;
+    maxHeight?: string;
+  }>({});
+
   // Set of notification IDs currently undergoing the delete collapse animation.
   protected deletingIds = signal<Set<string>>(new Set());
 
+  // Brief confirmation notice (e.g. after marking an admin item done for all).
+  actionNotice = signal<string | null>(null);
+  private noticeTimer: ReturnType<typeof setTimeout> | null = null;
+
   protected syncError = this.notificationService.syncError;
   protected settingsHref = this.routingService.hrefForView(Views.UserNotificationSettings);
+
+  isAdmin = computed(() => Boolean(this.firebaseService.user()?.isAdmin));
 
   protected onDismissError() {
     this.notificationService.dismissSyncError();
@@ -67,6 +89,10 @@ export class NotificationsViewComponent implements OnDestroy {
   }
 
   ngOnDestroy() {
+    if (this.noticeTimer !== null) {
+      clearTimeout(this.noticeTimer);
+      this.noticeTimer = null;
+    }
     this.notificationService.unsubscribeFromAllNotifications();
   }
 
@@ -131,8 +157,83 @@ export class NotificationsViewComponent implements OnDestroy {
     return notificationAudience(n);
   }
 
+  canMarkDoneForAll(n: MemberNotification): boolean {
+    return this.isAdmin() && this.audienceOf(n) === NotificationAudience.Admin;
+  }
+
   setFilter(filter: NotificationFilter) {
     this.routingService.signals[Views.Notifications].urlParams.filter.set(filter);
+  }
+
+  closeMenu() {
+    if (this.openMenuId() !== null) {
+      this.openMenuId.set(null);
+    }
+  }
+
+  toggleMenu(id: string, event: Event) {
+    event.stopPropagation();
+    if (this.openMenuId() === id) {
+      this.openMenuId.set(null);
+      return;
+    }
+
+    const trigger = event.currentTarget as HTMLElement | null;
+    const rect = trigger?.getBoundingClientRect();
+    const estimatedMenuHeight = 220;
+    const margin = 8;
+    const gap = 4;
+    const viewportH = typeof window !== 'undefined' ? window.innerHeight : 800;
+    const viewportW = typeof window !== 'undefined' ? window.innerWidth : 1024;
+
+    if (rect && (rect.width > 0 || rect.height > 0)) {
+      const spaceBelow = viewportH - rect.bottom - gap - margin;
+      const spaceAbove = rect.top - gap - margin;
+      const openUpward = spaceBelow < estimatedMenuHeight && spaceAbove > spaceBelow;
+      const right = Math.max(margin, Math.round(viewportW - rect.right));
+      const maxHeight = Math.max(120, Math.floor(openUpward ? spaceAbove : spaceBelow));
+
+      this.menuStyle.set(
+        openUpward
+          ? {
+              top: 'auto',
+              bottom: `${Math.max(margin, Math.round(viewportH - rect.top + gap))}px`,
+              right: `${right}px`,
+              left: 'auto',
+              maxHeight: `${maxHeight}px`,
+            }
+          : {
+              top: `${Math.max(margin, Math.round(rect.bottom + gap))}px`,
+              bottom: 'auto',
+              right: `${right}px`,
+              left: 'auto',
+              maxHeight: `${maxHeight}px`,
+            },
+      );
+    } else {
+      this.menuStyle.set({});
+    }
+
+    this.openMenuId.set(id);
+  }
+
+  private showActionNotice(message: string) {
+    if (this.noticeTimer !== null) {
+      clearTimeout(this.noticeTimer);
+    }
+    this.actionNotice.set(message);
+    this.noticeTimer = setTimeout(() => {
+      this.actionNotice.set(null);
+      this.noticeTimer = null;
+    }, 4000);
+  }
+
+  dismissActionNotice() {
+    if (this.noticeTimer !== null) {
+      clearTimeout(this.noticeTimer);
+      this.noticeTimer = null;
+    }
+    this.actionNotice.set(null);
   }
 
   // A notification relates to a grading whenever its data carries a
@@ -159,6 +260,7 @@ export class NotificationsViewComponent implements OnDestroy {
   }
 
   async onMarkRead(id: string) {
+    this.closeMenu();
     try {
       await this.notificationService.dismissNotification(id);
     } catch (e) {
@@ -166,7 +268,19 @@ export class NotificationsViewComponent implements OnDestroy {
     }
   }
 
+  async onMarkDoneForAll(n: MemberNotification) {
+    this.closeMenu();
+    if (!this.canMarkDoneForAll(n)) return;
+    try {
+      await this.notificationService.dismissNotificationForAll(n);
+      this.showActionNotice('Marked as done for all admins.');
+    } catch (e) {
+      console.error('Failed to mark notification done for all admins', e);
+    }
+  }
+
   async onMarkUnread(id: string) {
+    this.closeMenu();
     try {
       await this.notificationService.markUnread(id);
     } catch (e) {
@@ -183,6 +297,7 @@ export class NotificationsViewComponent implements OnDestroy {
   }
 
   requestDelete(id: string) {
+    this.closeMenu();
     this.confirmingDeleteId.set(id);
   }
 

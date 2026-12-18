@@ -1412,4 +1412,94 @@ describe('NotificationService', () => {
       ).toBe(false);
     });
   });
+
+  describe('dismissNotificationForAll', () => {
+    it('returns 0 when the signed-in user is not an admin', async () => {
+      mockFirebaseService.user.set({
+        isAdmin: false,
+        member: { docId: 'mem-1', emails: ['user@example.com'] },
+      } as any);
+
+      const notif: MemberNotification = {
+        docId: 'ord1_order_issue',
+        kind: NotificationKind.OrderNeedsAttention,
+        markdown: 'Order issue',
+        createdAt: '2026-12-18T10:00:00Z',
+        dismissed: false,
+        data: { orderDocId: 'ord1', status: OrderStatus.Error, issues: [] },
+      };
+
+      const count = await service.dismissNotificationForAll(notif);
+      expect(count).toBe(0);
+    });
+
+    it('dismisses across all active admins, pre-dismisses missing docs, and clears legacy support alias', async () => {
+      mockFirebaseService.user.set({
+        isAdmin: true,
+        member: { docId: 'admin-1', emails: ['a1@example.com'] },
+      } as any);
+
+      const getDocsMock = getDocs as unknown as ReturnType<typeof vi.fn>;
+      const getDocMock = getDoc as unknown as ReturnType<typeof vi.fn>;
+      getDocsMock.mockReset();
+      getDocMock.mockReset();
+
+      const refPath = (ref: any) => (ref?.__doc ? ref.__doc.slice(1).join('/') : '');
+
+      // /acl query returns 3 admin memberDocIds across 2 ACL entries
+      getDocsMock.mockResolvedValueOnce({
+        docs: [
+          { id: 'a1@example.com', data: () => ({ isAdmin: true, memberDocIds: ['admin-1'] }) },
+          { id: 'a2@example.com', data: () => ({ isAdmin: true, memberDocIds: ['admin-2', 'admin-3'] }) },
+        ],
+      });
+
+      // admin-1: primary exists (unread), legacy alias does not exist
+      // admin-2: primary already dismissed, legacy alias exists (unread)
+      // admin-3: primary does not exist, legacy alias does not exist
+      getDocMock.mockImplementation(async (ref: any) => {
+        const path = refPath(ref);
+        if (path === 'members/admin-1/notifications/thr1_support') {
+          return { exists: () => true, data: () => ({ dismissed: false }) };
+        }
+        if (path === 'members/admin-2/notifications/thr1_support') {
+          return { exists: () => true, data: () => ({ dismissed: true }) };
+        }
+        if (path === 'members/admin-2/notifications/thr1_support_new') {
+          return { exists: () => true, data: () => ({ dismissed: false }) };
+        }
+        return { exists: () => false, data: () => undefined };
+      });
+
+      const updates: Array<{ path: string; patch: any }> = [];
+      const sets: Array<{ path: string; data: any }> = [];
+      const commitMock = vi.fn().mockResolvedValue(undefined);
+      (writeBatch as unknown as ReturnType<typeof vi.fn>).mockReturnValue({
+        update: (ref: any, patch: any) => updates.push({ path: refPath(ref), patch }),
+        set: (ref: any, data: any) => sets.push({ path: refPath(ref), data }),
+        commit: commitMock,
+      });
+
+      const notif: MemberNotification = {
+        docId: 'thr1_support',
+        kind: NotificationKind.SupportThreadNew,
+        markdown: 'New support message',
+        createdAt: '2026-12-18T10:00:00Z',
+        dismissed: false,
+        audience: 'admin' as any,
+        data: { threadId: 'thr1', subject: 'Order #62071' },
+      };
+
+      const count = await service.dismissNotificationForAll(notif);
+      expect(count).toBe(3);
+      expect(commitMock).toHaveBeenCalledTimes(1);
+      expect(updates).toEqual([
+        { path: 'members/admin-1/notifications/thr1_support', patch: { dismissed: true } },
+        { path: 'members/admin-2/notifications/thr1_support_new', patch: { dismissed: true } },
+      ]);
+      expect(sets).toHaveLength(1);
+      expect(sets[0].path).toBe('members/admin-3/notifications/thr1_support');
+      expect(sets[0].data.dismissed).toBe(true);
+    });
+  });
 });

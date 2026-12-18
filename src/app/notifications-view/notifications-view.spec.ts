@@ -46,6 +46,7 @@ describe('NotificationsViewComponent', () => {
       subscribeToAllNotifications: vi.fn(),
       unsubscribeFromAllNotifications: vi.fn(),
       dismissNotification: vi.fn().mockResolvedValue(undefined),
+      dismissNotificationForAll: vi.fn().mockResolvedValue(2),
       markUnread: vi.fn().mockResolvedValue(undefined),
       deleteNotification: vi.fn().mockResolvedValue(undefined),
       dismissAll: vi.fn().mockResolvedValue(undefined),
@@ -206,5 +207,64 @@ describe('NotificationsViewComponent', () => {
     const dismissBtn = banner.querySelector('.dismiss-error-btn') as HTMLButtonElement;
     dismissBtn.click();
     expect(mockNotificationService.dismissSyncError).toHaveBeenCalled();
+  });
+
+  it('renders a ... menu button above the quick tick button and clarifies per-user read behavior', () => {
+    const legend = fixture.nativeElement.querySelector('.actions-legend');
+    expect(legend?.textContent).toContain('Marks as read/done for you only');
+
+    const actions = fixture.nativeElement.querySelector('.notification-card .notification-actions') as HTMLElement;
+    const moreBtn = actions.querySelector('.card-more-btn') as HTMLButtonElement;
+    const quickBtn = actions.querySelector('.quick-status-btn') as HTMLButtonElement;
+    expect(moreBtn).toBeTruthy();
+    expect(quickBtn).toBeTruthy();
+    expect(quickBtn.getAttribute('title')).toContain('only for you');
+    expect(moreBtn.compareDocumentPosition(quickBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('shows Mark as done for all in the ... menu only for admins on admin-audience notifications', async () => {
+    const firebaseState = TestBed.inject(FirebaseStateService) as any;
+    const adminNotif: MemberNotification = {
+      docId: 'thr_admin_1_support',
+      markdown: 'New support message: Order #62071',
+      createdAt: '2026-12-16T22:04:00Z',
+      dismissed: false,
+      kind: NotificationKind.SupportThreadNew,
+      data: { threadId: 'thr_admin_1', subject: 'Order #62071' },
+    };
+    mockNotificationService.allNotifications.set([adminNotif, unreadNotif]);
+    firebaseState.user.set({ isAdmin: true, member: { docId: 'admin-1' } });
+    fixture.detectChanges();
+
+    // Open ... menu on admin notification (first card)
+    const moreBtns = fixture.nativeElement.querySelectorAll('.card-more-btn') as NodeListOf<HTMLButtonElement>;
+    moreBtns[0].click();
+    fixture.detectChanges();
+
+    const adminMenu = fixture.nativeElement.querySelector('.card-action-menu') as HTMLElement;
+    expect(adminMenu).toBeTruthy();
+    expect(adminMenu.textContent).toContain('Mark as not needing my attention');
+    expect(adminMenu.textContent).toContain('Mark as done for all');
+    expect(adminMenu.textContent).toContain('Delete');
+
+    // Click "Mark as done for all"
+    const doneForAllBtn = Array.from(adminMenu.querySelectorAll('.card-menu-item')).find((el) =>
+      el.textContent?.includes('Mark as done for all'),
+    ) as HTMLButtonElement;
+    doneForAllBtn.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(mockNotificationService.dismissNotificationForAll).toHaveBeenCalledWith(adminNotif);
+    expect(component.openMenuId()).toBeNull();
+    expect(component.actionNotice()).toContain('Marked as done for all admins');
+
+    // Open ... menu on personal ('you') notification (second card): no "Mark as done for all"
+    moreBtns[1].click();
+    fixture.detectChanges();
+    const personalMenu = fixture.nativeElement.querySelector('.card-action-menu') as HTMLElement;
+    expect(personalMenu.textContent).toContain('Mark as not needing my attention');
+    expect(personalMenu.textContent).not.toContain('Mark as done for all');
+    expect(personalMenu.textContent).toContain('Delete');
   });
 });
