@@ -58,7 +58,12 @@ import { Order, firestoreDocToOrder, OrderFsDoc, SquareSpaceOrder, SquareSpaceLi
 import { School, initSchool, SchoolFsDoc, firestoreDocToSchool } from '../../functions/src/data-model/schools';
 import { Counters } from '../../functions/src/data-model/system';
 import { VideoItem, VideoSeries, groupVideosIntoSeries, getVideoSeriesGroupingKey, firestoreDocToVideoItem, initVideoItem, VideoGrant, firestoreDocToVideoGrant, VideoProgress, firestoreDocToVideoProgress, VodStatus, VodAccessTier, GrantVideoAccessRequest, GrantVideoAccessResponse, SystemTagsDoc, SystemVideoTagsDoc, VideoTagMeta, initVideoTagMeta, TagItem, VideoTimeRange, MemberVideoTimeRanges, firestoreDocToMemberVideoTimeRanges, MemberVideoTimeRangesFsDoc } from '../../functions/src/data-model/vod';
-import { RefundVodOrderRequest, RefundVodOrderResult } from '../../functions/src/stripe-types';
+import {
+  RefundStripeOrderRequest,
+  RefundStripeOrderResult,
+  RefundVodOrderRequest,
+  RefundVodOrderResult,
+} from '../../functions/src/stripe-types';
 import { getStorage, ref as storageRef, deleteObject } from 'firebase/storage';
 import { FirebaseStateService, LoginStatus, UserDetails } from './firebase-state.service';
 import { countryCodeList, CountryCode, CountryCodesDoc } from './country-codes';
@@ -3497,6 +3502,31 @@ export class DataManagerService implements OnDestroy {
       }
     } catch (refreshErr) {
       console.warn('Failed to refresh order cache after VOD refund:', refreshErr);
+    }
+    return result.data;
+  }
+
+  /**
+   * Issues a full or partial Stripe refund (with optional line-item customization
+   * and issuer audit tracking) for any paid Stripe order and updates local caches.
+   */
+  async refundStripeOrder(
+    req: RefundStripeOrderRequest,
+  ): Promise<RefundStripeOrderResult> {
+    const fn = httpsCallable<RefundStripeOrderRequest, RefundStripeOrderResult>(
+      this.functions,
+      'refundStripeOrder',
+    );
+    const result = await fn(req);
+    try {
+      const snap = await getDoc(doc(this.db, 'orders', req.orderDocId));
+      if (snap.exists()) {
+        const refreshed = firestoreDocToOrder(snap);
+        this.orders.upsert(refreshed);
+        await this.syncService.upsertCachedEntry('admin_orders', 'docId', refreshed);
+      }
+    } catch (refreshErr) {
+      console.warn('Failed to refresh order cache after Stripe refund:', refreshErr);
     }
     return result.data;
   }

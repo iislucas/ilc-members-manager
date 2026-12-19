@@ -42,6 +42,7 @@ import { MemberGradingsComponent } from './member-gradings/member-gradings';
 import { ClassVideoLibraryComponent } from './class-video-library/class-video-library';
 import { OrderList } from './order-list/order-list';
 import { OrderView } from './order-view/order-view';
+import { OrderRefundComponent } from './order-view/order-refund/order-refund';
 import { HeaderComponent, Breadcrumb } from './header/header.component';
 import { MemberViewComponent } from './member-view/member-view';
 import { MemberCreateComponent } from './member-create/member-create';
@@ -187,6 +188,7 @@ const VIEWS_WITH_OWN_PASSWORD_SETUP: ReadonlySet<Views> = new Set([
     MemberVideoGrantsComponent,
     OrderList,
     OrderView,
+    OrderRefundComponent,
     HeaderComponent,
     MemberViewComponent,
     MemberCreateComponent,

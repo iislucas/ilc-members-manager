@@ -19,6 +19,8 @@
     <div class="value">
       @if (isRefunded()) {
         <span class="refunded-pill">REFUNDED</span>
+      } @else if (isPartiallyRefunded()) {
+        <span class="partial-refund-pill">PARTIALLY REFUNDED</span>
       } @else {
         {{ order().paymentStatus || "—" }}
       }
@@ -33,26 +35,39 @@
     <div class="value">{{ order().mode || "—" }}</div>
   </div>
 
-  @if (isRefunded()) {
+  @if (hasAnyRefund()) {
     <div class="field span-2">
-      <label>Refund Details</label>
+      <label>
+        Refund History ({{ refundHistory().length || 1 }}) — Total Refunded: {{ formattedRefundAmount() }}
+      </label>
       <div class="value refund-details-box">
-        <div><strong>Refunded Amount:</strong> {{ formattedRefundAmount() }}</div>
-        @if (order().refundId) {
-          <div class="small"><strong>Stripe Refund ID:</strong> {{ order().refundId }}</div>
-        }
-        @if (order().refundedAt) {
-          <div class="small"><strong>Refunded At:</strong> {{ order().refundedAt | date: "medium" }}</div>
-        }
-        @if (order().refundedByEmail) {
-          <div class="small"><strong>Refunded By:</strong> {{ order().refundedByEmail }}</div>
-        }
-        @if (order().refundReason) {
-          <div class="small"><strong>Reason:</strong> {{ order().refundReason }}</div>
-        }
-        @if (order().revokedVideoGrantIds && order().revokedVideoGrantIds!.length > 0) {
-          <div class="small">
-            <strong>Revoked Video Grants:</strong> {{ order().revokedVideoGrantIds!.join(', ') }}
+        @for (rec of refundHistory(); track rec.refundId + '-' + $index) {
+          <div class="refund-record-entry">
+            <div class="refund-record-header">
+              <strong>{{ formatLineAmount(rec.amount, rec.currency) }}</strong>
+              <span class="small">{{ rec.refundedAt | date: "medium" }}</span>
+            </div>
+            <div class="small"><strong>Issued By:</strong> {{ formatIssuer(rec) }}</div>
+            <div class="small"><strong>Stripe Refund ID:</strong> {{ rec.refundId }}</div>
+            @if (rec.reason) {
+              <div class="small"><strong>Reason:</strong> {{ rec.reason }}</div>
+            }
+            @if (rec.items && rec.items.length > 0) {
+              <div class="small">
+                <strong>Items:</strong>
+                @for (it of rec.items; track it.lineItemIndex; let last = $last) {
+                  {{ it.description }} ({{ formatLineAmount(it.amount, rec.currency) }})@if (!last) {, }
+                }
+              </div>
+            }
+            @if (rec.note) {
+              <div class="small"><strong>Note:</strong> {{ rec.note }}</div>
+            }
+            @if (rec.revokedVideoGrantIds && rec.revokedVideoGrantIds.length > 0) {
+              <div class="small">
+                <strong>Revoked Video Grants:</strong> {{ rec.revokedVideoGrantIds.join(', ') }}
+              </div>
+            }
           </div>
         }
       </div>
@@ -65,8 +80,16 @@
       @if (order().lineItems.length > 0) {
         <ul class="line-items">
           @for (item of order().lineItems; track $index) {
+            @let refundedLineAmt = lineItemRefundedAmount($index);
             <li>
-              <span class="desc">{{ item.description || item.priceId || "Item" }}</span>
+              <span class="desc">
+                {{ item.description || item.priceId || "Item" }}
+                @if (refundedLineAmt > 0) {
+                  <span class="line-refund-badge">
+                    Refunded {{ formatLineAmount(refundedLineAmt, item.currency) }}
+                  </span>
+                }
+              </span>
               <span class="qty">×{{ item.quantity ?? 1 }}</span>
               <span class="amount">{{ formatLineAmount(item.amountTotal, item.currency) }}</span>
             </li>

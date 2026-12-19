@@ -438,3 +438,51 @@ export interface RefundVodOrderResult {
   revokedVideoGrantIds: string[];
   alreadyRefundedInStripe: boolean;
 }
+
+export interface RefundOrderLineItemInput {
+  lineItemIndex: number;
+  /** Amount to refund for this line item in minor currency units (e.g. cents). */
+  amount: number;
+}
+
+export interface RefundStripeOrderRequest {
+  orderDocId: string;
+  /** Optional explicit total amount in minor units (cents). If omitted, derived from items or remaining balance. */
+  amount?: number;
+  /** Optional itemized breakdown of line items being refunded (for partial/per-item refunds). */
+  items?: RefundOrderLineItemInput[];
+  reason?: StripeRefundReason;
+  note?: string;
+  /** Defaults to false: only revokes VideoGrants linked to this order when explicitly requested. */
+  revokeVideoAccess?: boolean;
+  /** Optional client-generated idempotency token so retries of one refund are safe while allowing sequential partial refunds. */
+  idempotencyToken?: string;
+}
+
+export interface RefundStripeOrderResult {
+  success: boolean;
+  orderDocId: string;
+  refundId: string;
+  /** Amount refunded in this transaction (minor units). */
+  refundedAmount: number;
+  /** Cumulative amount refunded across all refunds on this order (minor units). */
+  totalRefundedAmount: number;
+  remainingRefundableAmount: number;
+  isFullyRefunded: boolean;
+  currency: string;
+  refundedAt: string;
+  issuedByEmail: string;
+  issuedByUid?: string;
+  issuedByName?: string;
+  items: Array<{
+    lineItemIndex: number;
+    description: string;
+    quantity?: number | null;
+    amount: number;
+    originalAmount?: number;
+    priceId?: string | null;
+    productId?: string | null;
+  }>;
+  revokedVideoGrantIds: string[];
+  alreadyRefundedInStripe: boolean;
+}

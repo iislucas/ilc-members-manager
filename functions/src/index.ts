@@ -203,6 +203,10 @@ lazy(
   () => require('./vod/refund-vod-order') as typeof import('./vod/refund-vod-order'),
   'refundVodStripeOrder',
 );
+lazy(
+  () => require('./orders/refund-stripe-order') as typeof import('./orders/refund-stripe-order'),
+  'refundStripeOrder',
+);
 
 lazyAll(() => require('./event-digest-scheduler') as typeof import('./event-digest-scheduler'), [
   'sendWeeklyEventDigest',

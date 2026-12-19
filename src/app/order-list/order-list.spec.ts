@@ -78,6 +78,9 @@ describe('OrderList', () => {
 
     mockRoutingService = {
       navigateTo: vi.fn(),
+      hrefForView: vi.fn((_view: string, params?: Record<string, string>) =>
+        `/order-view/${params?.['orderId'] || ''}/refund`,
+      ),
       signals: {
         manageOrders: {
           urlParams: {
@@ -212,5 +215,30 @@ describe('OrderList', () => {
       }),
     );
     expect(component.rawOrders()).toEqual([mockOrder]);
+  });
+
+  it('shows Refund order... in the row ... menu for paid Stripe orders and navigates to refund page', async () => {
+    await createComponent();
+    const gradingOrder: any = {
+      ...mockOrder,
+      docId: 'Hg1a5eU9G27LOsf2SEbT',
+      paymentStatus: 'paid',
+      paymentIntentId: 'pi_123',
+      metadata: { orderType: 'grading' },
+    };
+    component.rawOrders.set([gradingOrder]);
+    component.openMenuId.set('Hg1a5eU9G27LOsf2SEbT');
+    fixture.detectChanges();
+
+    const refundLink = fixture.nativeElement.querySelector(
+      '.row-action-menu a.menu-item.danger',
+    ) as HTMLAnchorElement;
+    expect(refundLink).toBeTruthy();
+    expect(refundLink.textContent).toContain('Refund order...');
+
+    refundLink.click();
+    expect(mockRoutingService.navigateTo).toHaveBeenCalledWith(
+      'order-view/Hg1a5eU9G27LOsf2SEbT/refund',
+    );
   });
 });

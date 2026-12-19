@@ -411,6 +411,7 @@ export class MemberOrderViewComponent {
       case 'pending':
         return 'status-pending';
       case 'refunded':
+      case 'partially_refunded':
         return 'status-refunded';
       default:
         return 'status-default';
