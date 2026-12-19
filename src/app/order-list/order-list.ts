@@ -8,16 +8,13 @@ import {
   OrderKind,
   OrderStatus,
   SquarespaceFulfillmentStatus,
-  StripeOrder,
   StripePaymentStatus,
-  isRefundableVodStripeOrder,
+  isRefundableStripeOrder,
 } from '../../../functions/src/data-model/orders';
-import { RefundVodOrderResult } from '../../../functions/src/stripe-types';
 import { RoutingService } from '../routing.service';
 import { AppPathPatterns, Views } from '../app.config';
 import { IconComponent } from '../icons/icon.component';
 import { SpinnerComponent } from '../spinner/spinner.component';
-import { RefundVodOrderModalComponent } from '../order-view/refund-vod-order-modal/refund-vod-order-modal';
 import { PasswordSetupComponent } from '../inline-auth/password-setup.component';
 
 export enum SearchMode {
@@ -79,7 +76,7 @@ function compareOrdersByDefault(a: Order, b: Order): number {
 @Component({
   selector: 'app-order-list',
   standalone: true,
-  imports: [CommonModule, FormsModule, IconComponent, SpinnerComponent, RefundVodOrderModalComponent, PasswordSetupComponent],
+  imports: [CommonModule, FormsModule, IconComponent, SpinnerComponent, PasswordSetupComponent],
   templateUrl: './order-list.html',
   styleUrl: './order-list.scss',
   host: {
@@ -92,12 +89,10 @@ export class OrderList {
   protected readonly SquarespaceFulfillmentStatus = SquarespaceFulfillmentStatus;
   protected readonly StripePaymentStatus = StripePaymentStatus;
   protected readonly SearchMode = SearchMode;
-  protected readonly isRefundableVodStripeOrder = isRefundableVodStripeOrder;
+  protected readonly isRefundableStripeOrder = isRefundableStripeOrder;
   private dataService = inject(DataManagerService);
   private routingService: RoutingService<AppPathPatterns> = inject(RoutingService<AppPathPatterns>);
   private orderSignals = this.routingService.signals[Views.ManageOrders];
-
-  public refundTargetOrder = signal<StripeOrder | null>(null);
 
   public searchMode = signal<SearchMode>(SearchMode.Recent);
   public searchField = signal<SearchField>('email');
@@ -342,37 +337,16 @@ export class OrderList {
     this.rawOrders.update(orders => orders.map(o => o.docId === updatedOrder.docId ? updatedOrder : o));
   }
 
-  openRefundModal(order: Order, event: Event) {
-    event.stopPropagation();
-    this.openMenuId.set(null);
-    if (!isRefundableVodStripeOrder(order)) return;
-    this.refundTargetOrder.set(order);
+  refundOrderUrl(order: Order): string {
+    return this.routingService.hrefForView(Views.OrderRefund, { orderId: order.docId });
   }
 
-  async onOrderRefunded(result: RefundVodOrderResult) {
-    this.refundTargetOrder.set(null);
-    const refreshed = await this.dataService.getOrderByIdOrRef(result.orderDocId);
-    if (refreshed) {
-      this.rawOrders.update((orders) =>
-        orders.map((o) => (o.docId === refreshed.docId ? refreshed : o)),
-      );
-    } else {
-      this.rawOrders.update((orders) =>
-        orders.map((o) =>
-          o.docId === result.orderDocId && o.ilcAppOrderKind === OrderKind.Stripe
-            ? {
-                ...o,
-                paymentStatus: StripePaymentStatus.Refunded,
-                refundId: result.refundId,
-                refundedAt: result.refundedAt,
-                refundedAmount: result.refundedAmount,
-                revokedVideoGrantIds: result.revokedVideoGrantIds,
-                ilcAppOrderStatus: OrderStatus.Processed,
-              }
-            : o,
-        ),
-      );
-    }
+  openRefundPage(order: Order, event: Event) {
+    event.preventDefault();
+    event.stopPropagation();
+    this.openMenuId.set(null);
+    if (!isRefundableStripeOrder(order)) return;
+    this.routingService.navigateTo(`order-view/${order.docId}/refund`);
   }
 
   async setSearchMode(mode: SearchMode) {

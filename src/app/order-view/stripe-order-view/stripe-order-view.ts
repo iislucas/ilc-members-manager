@@ -2,7 +2,11 @@ import { Component, computed, input } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import {
   StripeOrder,
+  StripeOrderRefundRecord,
   StripePaymentStatus,
+  getStripeOrderRefundedAmount,
+  getStripeOrderRefundedAmountForLineItem,
+  getStripeOrderRemainingRefundableAmount,
 } from '../../../../functions/src/data-model/orders';
 
 @Component({
@@ -41,21 +45,74 @@ export class StripeOrderView {
     return `${amount} ${o.currency.toUpperCase()}`;
   });
 
+  totalRefundedCents = computed(() => getStripeOrderRefundedAmount(this.order()));
+  remainingRefundableCents = computed(() =>
+    getStripeOrderRemainingRefundableAmount(this.order()),
+  );
+
+  isPartiallyRefunded = computed(() => {
+    const o = this.order();
+    if (o.paymentStatus === StripePaymentStatus.PartiallyRefunded) return true;
+    return this.totalRefundedCents() > 0 && this.remainingRefundableCents() > 0;
+  });
+
   isRefunded = computed(() => {
     const o = this.order();
-    return o.paymentStatus === StripePaymentStatus.Refunded || Boolean(o.refundId);
+    if (this.isPartiallyRefunded()) return false;
+    return (
+      o.paymentStatus === StripePaymentStatus.Refunded ||
+      (this.totalRefundedCents() > 0 && this.remainingRefundableCents() === 0)
+    );
+  });
+
+  hasAnyRefund = computed(
+    () => this.isRefunded() || this.isPartiallyRefunded(),
+  );
+
+  refundHistory = computed<StripeOrderRefundRecord[]>(() => {
+    const o = this.order();
+    if (Array.isArray(o.refunds) && o.refunds.length > 0) {
+      return [...o.refunds].reverse();
+    }
+    if (o.refundId) {
+      return [
+        {
+          refundId: o.refundId,
+          amount: o.refundedAmount ?? o.amountTotal ?? 0,
+          currency: (o.currency || 'usd').toLowerCase(),
+          refundedAt: o.refundedAt || o.lastUpdated,
+          issuedByEmail: o.refundedByEmail || 'admin',
+          issuedByUid: o.refundedByUid,
+          issuedByName: o.refundedByName,
+          reason: o.refundReason,
+          revokedVideoGrantIds: o.revokedVideoGrantIds,
+        },
+      ];
+    }
+    return [];
   });
 
   formattedRefundAmount = computed(() => {
     const o = this.order();
-    const amount = o.refundedAmount ?? o.amountTotal;
-    if (amount == null || !o.currency) {
+    const amount = this.totalRefundedCents();
+    if (!amount || !o.currency) {
       return '—';
     }
     return `${(amount / 100).toFixed(2)} ${o.currency.toUpperCase()}`;
   });
 
   formatLineAmount(amount: number, currency: string): string {
-    return `${(amount / 100).toFixed(2)} ${currency.toUpperCase()}`;
+    return `${(amount / 100).toFixed(2)} ${(currency || 'usd').toUpperCase()}`;
+  }
+
+  lineItemRefundedAmount(index: number): number {
+    return getStripeOrderRefundedAmountForLineItem(this.order(), index);
+  }
+
+  formatIssuer(rec: StripeOrderRefundRecord): string {
+    if (rec.issuedByName && rec.issuedByEmail) {
+      return `${rec.issuedByName} (${rec.issuedByEmail})`;
+    }
+    return rec.issuedByName || rec.issuedByEmail || 'Admin';
   }
 }

@@ -42,16 +42,11 @@
           </div>
           @if (isRefundedStripeOrder()) {
             <div class="refunded-tag">Refunded</div>
+          } @else if (isPartiallyRefundedStripeOrder()) {
+            <div class="partially-refunded-tag">Partially Refunded</div>
           }
         </div>
       </div>
-
-      @if (refundNotice()) {
-        <div class="refund-notice-banner" role="status">
-          <app-icon name="check"></app-icon>
-          <span>{{ refundNotice() }}</span>
-        </div>
-      }
 
       <div class="details-section">
         <div class="info-row">
@@ -117,14 +112,16 @@
                     <div class="menu-item" (click)="setOrderStatus(OrderStatus.Ignore); menuOpen.set(false)">
                       <app-icon name="close"></app-icon> <span>Mark as ignored</span>
                     </div>
-                    @if (canRefundVodOrder()) {
+                    @if (canRefundOrder()) {
                       <div class="menu-divider"></div>
-                      <div
+                      <a
                         class="menu-item danger"
-                        (click)="openRefundModal(); menuOpen.set(false)"
+                        [href]="refundPageUrl()"
+                        (click)="openRefundPage($event)"
                       >
-                        <app-icon name="undo"></app-icon> <span>Refund video order...</span>
-                      </div>
+                        <app-icon name="undo"></app-icon>
+                        <span>{{ isPartiallyRefundedStripeOrder() ? "Refund remaining items..." : "Refund order..." }}</span>
+                      </a>
                     }
                   </div>
                 }
@@ -201,13 +198,5 @@
         }
       </div>
     </div>
-
-    @if (refundModalOpen() && refundableStripeOrder(); as refundTarget) {
-      <app-refund-vod-order-modal
-        [order]="refundTarget"
-        (closed)="refundModalOpen.set(false)"
-        (refunded)="onOrderRefunded($event)"
-      ></app-refund-vod-order-modal>
-    }
   }
 </div>

@@ -19,7 +19,18 @@ describe('OrderView', () => {
       imports: [OrderView],
       providers: [
         provideNavigationTreeStub(),
-        { provide: RoutingService, useValue: { navigateTo: vi.fn(), hrefWithParams: vi.fn().mockReturnValue('#/orders'), matchedPatternId: signal(''), signals: { [Views.OrderView]: { pathVars: { orderId: signal('123') } } } } },
+        {
+          provide: RoutingService,
+          useValue: {
+            navigateTo: vi.fn(),
+            hrefWithParams: vi.fn().mockReturnValue('#/orders'),
+            hrefForView: vi.fn((view: string, params?: Record<string, string>) =>
+              view === Views.OrderRefund ? `/order-view/${params?.['orderId'] || ''}/refund` : '/orders',
+            ),
+            matchedPatternId: signal(''),
+            signals: { [Views.OrderView]: { pathVars: { orderId: signal('123') } } },
+          },
+        },
         { provide: FirebaseStateService, useValue: createFirebaseStateServiceMock() },
         { provide: DataManagerService, useValue: { loadingState: signal('loaded'), getOrderByIdOrRef: vi.fn() } }
       ]
@@ -69,11 +80,12 @@ describe('OrderView', () => {
     expect(titleLoadedSpy).toHaveBeenCalledWith('Order #REF123 - 2026-01-01 - John Doe');
   });
 
-  it('shows Refund video order in the ... menu only for paid one-time Stripe VOD orders', async () => {
+  it('shows Refund order in the ... menu for paid Stripe grading orders and navigates to dedicated refund page', async () => {
     const dataManagerService = TestBed.inject(DataManagerService);
-    const vodOrder = {
-      docId: 'ord_vod_1',
-      lastUpdated: '2026-10-20T13:39:04.000Z',
+    const routingService = TestBed.inject(RoutingService);
+    const gradingOrder = {
+      docId: 'Hg1a5eU9G27LOsf2SEbT',
+      lastUpdated: '2026-12-14T09:33:38.000Z',
       ilcAppOrderKind: 'stripe',
       ilcAppOrderStatus: 'processed',
       stripeOrderType: 'checkout',
@@ -84,54 +96,66 @@ describe('OrderView', () => {
       status: 'complete',
       paymentStatus: 'paid',
       customerEmail: 'student@example.com',
-      customerName: 'Test Student',
-      amountTotal: 4999,
+      customerName: 'Tom-Tom Steiner',
+      amountTotal: 33000,
       currency: 'usd',
-      created: '2026-10-20T13:39:04.000Z',
-      metadata: { orderType: 'vod', videoId: 'vid_1' },
+      created: '2026-12-14T09:33:38.000Z',
+      metadata: { orderType: 'grading', gradingLevels: 'Student 3,Application 1,Student 4' },
       lineItems: [
         {
           productId: 'prod_1',
           priceId: 'price_1',
-          description: 'Part 2: Offering Hands',
+          description: 'GRADING : Student Level 3',
           quantity: 1,
-          amountTotal: 4999,
+          amountTotal: 8000,
           currency: 'usd',
         },
       ],
     };
-    (dataManagerService.getOrderByIdOrRef as any).mockResolvedValue(vodOrder);
+    (dataManagerService.getOrderByIdOrRef as any).mockResolvedValue(gradingOrder);
 
-    await component.fetchOrder('ord_vod_1');
+    await component.fetchOrder('Hg1a5eU9G27LOsf2SEbT');
     component.menuOpen.set(true);
     fixture.detectChanges();
 
-    expect(component.canRefundVodOrder()).toBe(true);
-    expect(fixture.nativeElement.textContent).toContain('Refund video order...');
+    expect(component.canRefundOrder()).toBe(true);
+    expect(fixture.nativeElement.textContent).toContain('Refund order...');
 
-    // Once refunded, refund action disappears and Refunded badge appears
+    const refundLink = fixture.nativeElement.querySelector('a.menu-item.danger') as HTMLAnchorElement;
+    expect(refundLink).toBeTruthy();
+    refundLink.click();
+    expect(routingService.navigateTo).toHaveBeenCalledWith('order-view/Hg1a5eU9G27LOsf2SEbT/refund');
+
+    // Partially refunded still allows refunding remaining items and shows Partially Refunded tag
     (dataManagerService.getOrderByIdOrRef as any).mockResolvedValue({
-      ...vodOrder,
-      paymentStatus: 'refunded',
-      refundId: 're_123',
-      refundedAmount: 4999,
+      ...gradingOrder,
+      paymentStatus: 'partially_refunded',
+      refundId: 're_part_1',
+      refundedAmount: 8000,
     });
-    await component.onOrderRefunded({
-      success: true,
-      orderDocId: 'ord_vod_1',
-      refundId: 're_123',
-      refundedAmount: 4999,
-      currency: 'usd',
-      refundedAt: '2026-12-07T08:00:00.000Z',
-      revokedVideoGrantIds: ['vid_1'],
-      alreadyRefundedInStripe: false,
-    });
+    await component.fetchOrder('Hg1a5eU9G27LOsf2SEbT');
+    component.menuOpen.set(true);
     fixture.detectChanges();
 
-    expect(component.canRefundVodOrder()).toBe(false);
+    expect(component.canRefundOrder()).toBe(true);
+    expect(component.isPartiallyRefundedStripeOrder()).toBe(true);
+    expect(fixture.nativeElement.textContent).toContain('Partially Refunded');
+    expect(fixture.nativeElement.textContent).toContain('Refund remaining items...');
+
+    // Fully refunded hides refund action and shows Refunded tag
+    (dataManagerService.getOrderByIdOrRef as any).mockResolvedValue({
+      ...gradingOrder,
+      paymentStatus: 'refunded',
+      refundId: 're_full_2',
+      refundedAmount: 33000,
+    });
+    await component.fetchOrder('Hg1a5eU9G27LOsf2SEbT');
+    component.menuOpen.set(true);
+    fixture.detectChanges();
+
+    expect(component.canRefundOrder()).toBe(false);
     expect(component.isRefundedStripeOrder()).toBe(true);
-    expect(component.refundNotice()).toContain('Refunded 49.99 USD via Stripe (re_123)');
-    expect(fixture.nativeElement.textContent).not.toContain('Refund video order...');
+    expect(fixture.nativeElement.textContent).not.toContain('Refund order...');
   });
 
   describe('saveNotes', () => {

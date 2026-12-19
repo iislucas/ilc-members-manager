@@ -7,11 +7,11 @@ import {
   OrderKind,
   SquarespaceFulfillmentStatus,
   SquareSpaceOrder,
-  StripeOrder,
   StripePaymentStatus,
-  isRefundableVodStripeOrder,
+  getStripeOrderRefundedAmount,
+  getStripeOrderRemainingRefundableAmount,
+  isRefundableStripeOrder,
 } from '../../../functions/src/data-model/orders';
-import { RefundVodOrderResult } from '../../../functions/src/stripe-types';
 import { RoutingService } from '../routing.service';
 import { AppPathPatterns, Views } from '../app.config';
 import { IconComponent } from '../icons/icon.component';
@@ -19,7 +19,6 @@ import { SpinnerComponent } from '../spinner/spinner.component';
 import { SquarespaceOrderView } from './squarespace-order-view/squarespace-order-view';
 import { SheetOrderView } from './sheet-order-view/sheet-order-view';
 import { StripeOrderView } from './stripe-order-view/stripe-order-view';
-import { RefundVodOrderModalComponent } from './refund-vod-order-modal/refund-vod-order-modal';
 import { FormsModule } from '@angular/forms';
 import { NetworkStateService } from '../network-state.service';
 
@@ -33,7 +32,6 @@ import { NetworkStateService } from '../network-state.service';
     SquarespaceOrderView,
     SheetOrderView,
     StripeOrderView,
-    RefundVodOrderModalComponent,
     FormsModule,
   ],
   templateUrl: './order-view.html',
@@ -43,6 +41,7 @@ export class OrderView {
   protected readonly OrderKind = OrderKind;
   protected readonly OrderStatus = OrderStatus;
   protected readonly StripePaymentStatus = StripePaymentStatus;
+  protected readonly Views = Views;
   private dataService = inject(DataManagerService);
   private networkState = inject(NetworkStateService);
   public routingService = inject(RoutingService<AppPathPatterns>);
@@ -58,23 +57,32 @@ export class OrderView {
   public notesError = signal<string | null>(null);
   public notesSaveTimeoutMs = 10_000;
   public menuOpen = signal(false);
-  public refundModalOpen = signal(false);
-  public refundNotice = signal<string | null>(null);
 
-  public canRefundVodOrder = computed(() =>
-    isRefundableVodStripeOrder(this.order()),
-  );
+  public canRefundOrder = computed(() => isRefundableStripeOrder(this.order()));
 
-  public refundableStripeOrder = computed<StripeOrder | null>(() => {
+  public refundPageUrl = computed(() => {
     const o = this.order();
-    return isRefundableVodStripeOrder(o) ? o : null;
+    if (!o || !isRefundableStripeOrder(o)) return '';
+    return this.routingService.hrefForView(Views.OrderRefund, { orderId: o.docId });
+  });
+
+  public isPartiallyRefundedStripeOrder = computed(() => {
+    const o = this.order();
+    if (!o || o.ilcAppOrderKind !== OrderKind.Stripe) return false;
+    if (o.paymentStatus === StripePaymentStatus.PartiallyRefunded) return true;
+    const refunded = getStripeOrderRefundedAmount(o);
+    const remaining = getStripeOrderRemainingRefundableAmount(o);
+    return refunded > 0 && remaining > 0;
   });
 
   public isRefundedStripeOrder = computed(() => {
     const o = this.order();
+    if (!o || o.ilcAppOrderKind !== OrderKind.Stripe) return false;
+    if (this.isPartiallyRefundedStripeOrder()) return false;
     return (
-      o?.ilcAppOrderKind === OrderKind.Stripe &&
-      (o.paymentStatus === StripePaymentStatus.Refunded || Boolean(o.refundId))
+      o.paymentStatus === StripePaymentStatus.Refunded ||
+      (getStripeOrderRefundedAmount(o) > 0 &&
+        getStripeOrderRemainingRefundableAmount(o) === 0)
     );
   });
 
@@ -291,25 +299,12 @@ export class OrderView {
     }
   }
 
-  openRefundModal() {
-    if (!this.canRefundVodOrder()) return;
-    this.refundNotice.set(null);
-    this.refundModalOpen.set(true);
-  }
-
-  async onOrderRefunded(result: RefundVodOrderResult) {
-    this.refundModalOpen.set(false);
-    const amount = `${(result.refundedAmount / 100).toFixed(2)} ${result.currency.toUpperCase()}`;
-    const revokedSuffix =
-      result.revokedVideoGrantIds.length > 0
-        ? ` Revoked ${result.revokedVideoGrantIds.length} video grant(s).`
-        : '';
-    this.refundNotice.set(
-      result.alreadyRefundedInStripe
-        ? `Synced existing Stripe refund (${result.refundId}) for ${amount}.${revokedSuffix}`
-        : `Refunded ${amount} via Stripe (${result.refundId}).${revokedSuffix}`,
-    );
-    this.notesInput.set(undefined);
-    await this.fetchOrder(this.orderId());
+  openRefundPage(event: Event) {
+    event.preventDefault();
+    event.stopPropagation();
+    this.menuOpen.set(false);
+    const o = this.order();
+    if (!o || !isRefundableStripeOrder(o)) return;
+    this.routingService.navigateTo(`order-view/${o.docId}/refund`);
   }
 }

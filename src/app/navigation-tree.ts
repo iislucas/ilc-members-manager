@@ -91,7 +91,9 @@ export class NavigationTreeService {
       if (!view || (!EVENT_VIEWS.has(view) && !EVENT_ANCESTOR_TITLE_VIEWS.has(view))) {
         this.loadedEventTitle.set(null);
       }
-      if (view !== Views.OrderView && view !== Views.MyOrderView) this.loadedOrderTitle.set(null);
+      if (view !== Views.OrderView && view !== Views.OrderRefund && view !== Views.MyOrderView) {
+        this.loadedOrderTitle.set(null);
+      }
       if (!view || !SCHOOL_TITLE_VIEWS.has(view)) this.loadedSchoolTitle.set(null);
       if (view !== Views.GradingView) this.loadedGradingTitle.set(null);
       if (view !== Views.InstructorView) this.loadedInstructorTitle.set(null);
@@ -377,6 +379,7 @@ export class NavigationTreeService {
       view === Views.GradingView ||
       view === Views.ManageOrders ||
       view === Views.OrderView ||
+      view === Views.OrderRefund ||
       view === Views.ManageEvents ||
       view === Views.ManageEventView ||
       view === Views.ManageEventEdit ||
@@ -578,6 +581,17 @@ export class NavigationTreeService {
       // --- Orders, support, articles, settings ---
       case Views.OrderView:
         return [this.node(Views.ManageOrders, 'Orders')];
+      case Views.OrderRefund: {
+        const orderId = this.routing.signals[Views.OrderRefund].pathVars['orderId']();
+        return [
+          this.node(Views.ManageOrders, 'Orders'),
+          this.node(
+            Views.OrderView,
+            this.loadedOrderTitle() || 'Order Details',
+            orderId ? { orderId } : undefined,
+          ),
+        ];
+      }
       case Views.MySupportThread: {
         const rollout = this.featureFlags?.supportChatRollout() ?? null;
         return [
@@ -1142,6 +1156,8 @@ export class NavigationTreeService {
       case Views.OrderView:
       case Views.MyOrderView:
         return this.loadedOrderTitle() || 'Order Details';
+      case Views.OrderRefund:
+        return 'Refund';
       case Views.MembersAreaPost:
       case Views.InstructorsAreaPost:
       case Views.ArticlesPost:

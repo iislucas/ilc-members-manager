@@ -1,0 +1,461 @@
+<div class="order-refund-container">
+  <div class="top-nav">
+    <a class="back-link" [href]="orderDetailUrl()">
+      <app-icon name="arrow_back" width="18px" height="18px"></app-icon>
+      <span>Back to Order Details</span>
+    </a>
+  </div>
+
+  @if (loading() && !order()) {
+    <div class="loading-state">
+      <app-spinner>Loading order details...</app-spinner>
+    </div>
+  } @else if (loadError()) {
+    <div class="error-banner" role="alert">
+      <app-icon name="error"></app-icon>
+      <span>{{ loadError() }}</span>
+    </div>
+  } @else if (order(); as rawOrder) {
+    @if (stripeOrder(); as o) {
+      <!-- Order Summary Header -->
+      <section class="refund-card summary-card">
+        <div class="summary-header">
+          <div>
+            <div class="summary-eyebrow">
+              <span class="kind-pill">Stripe {{ o.stripeOrderType }}</span>
+              @if (o.paymentStatus === StripePaymentStatus.Refunded) {
+                <span class="status-pill refunded">Fully Refunded</span>
+              } @else if (o.paymentStatus === StripePaymentStatus.PartiallyRefunded) {
+                <span class="status-pill partial">Partially Refunded</span>
+              } @else if (o.paymentStatus === StripePaymentStatus.Paid) {
+                <span class="status-pill paid">Paid</span>
+              }
+            </div>
+            <h1>Refund Order</h1>
+            <p class="customer-line">
+              <strong>{{ o.customerName || "(No name)" }}</strong>
+              @if (o.customerEmail) {
+                <span> · {{ o.customerEmail }}</span>
+              }
+              @if (o.created) {
+                <span> · {{ o.created | date: "medium" }}</span>
+              }
+            </p>
+            <p class="order-id-line">
+              Order ID: <code>{{ o.docId }}</code>
+              @if (o.paymentIntentId) {
+                · Payment Intent: <code>{{ o.paymentIntentId }}</code>
+              }
+            </p>
+          </div>
+
+          <div class="balance-summary">
+            <div class="balance-stat">
+              <span class="stat-label">Original Paid</span>
+              <span class="stat-value">{{ formatAmount(totalOrderCents(), o.currency) }}</span>
+            </div>
+            @if (alreadyRefundedCents() > 0) {
+              <div class="balance-stat refunded-stat">
+                <span class="stat-label">Already Refunded</span>
+                <span class="stat-value">−{{ formatAmount(alreadyRefundedCents(), o.currency) }}</span>
+              </div>
+            }
+            <div class="balance-stat remaining-stat">
+              <span class="stat-label">Remaining Refundable</span>
+              <span class="stat-value">{{ formatAmount(remainingRefundableCents(), o.currency) }}</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      @if (lastResult(); as res) {
+        <div class="success-banner" role="status">
+          <app-icon name="check_circle"></app-icon>
+          <div class="banner-body">
+            <strong>
+              {{ res.alreadyRefundedInStripe ? "Synced Stripe Refund" : "Refund Issued" }}:
+              {{ formatAmount(res.refundedAmount, res.currency) }}
+            </strong>
+            <div class="banner-sub">
+              Stripe Refund ID: <code>{{ res.refundId }}</code> · Issued by
+              {{ res.issuedByName ? res.issuedByName + " (" + res.issuedByEmail + ")" : res.issuedByEmail }}
+              @if (res.remainingRefundableAmount > 0) {
+                · Remaining refundable: {{ formatAmount(res.remainingRefundableAmount, res.currency) }}
+              } @else {
+                · Order is now fully refunded.
+              }
+            </div>
+          </div>
+        </div>
+      }
+
+      @if (canRefund()) {
+        <!-- Item & Amount Selection Card -->
+        <section class="refund-card">
+          <div class="section-header-row">
+            <div>
+              <h2>1. Select Items &amp; Refund Amount</h2>
+              <p class="section-subtitle">
+                Choose specific items to refund (and customize any item's amount), or enter a custom total.
+              </p>
+            </div>
+            @if (hasPositiveLineItems()) {
+              <div class="pill-tabs mode-tabs" role="tablist" aria-label="Refund selection mode">
+                <button
+                  type="button"
+                  role="tab"
+                  class="pill-tab"
+                  data-label="By Line Item"
+                  [class.active]="refundMode() === 'items'"
+                  [attr.aria-selected]="refundMode() === 'items'"
+                  [disabled]="submitting()"
+                  (click)="setRefundMode('items')"
+                >
+                  By Line Item
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  class="pill-tab"
+                  data-label="Custom Amount"
+                  [class.active]="refundMode() === 'custom'"
+                  [attr.aria-selected]="refundMode() === 'custom'"
+                  [disabled]="submitting()"
+                  (click)="setRefundMode('custom')"
+                >
+                  Custom Amount
+                </button>
+              </div>
+            }
+          </div>
+
+          @if (refundMode() === 'items' && hasPositiveLineItems()) {
+            <div class="item-selection-toolbar">
+              <button
+                type="button"
+                class="subtle-button small-btn"
+                [disabled]="submitting()"
+                (click)="selectAllRemainingItems()"
+              >
+                Select All Remaining
+              </button>
+              <button
+                type="button"
+                class="subtle-button small-btn"
+                [disabled]="submitting() || selectedLineItemRows().length === 0"
+                (click)="clearItemSelection()"
+              >
+                Clear Selection
+              </button>
+            </div>
+
+            <div class="line-items-list">
+              @for (row of lineItemRows(); track row.index) {
+                <div
+                  class="line-item-row"
+                  [class.selected]="row.selected"
+                  [class.fully-refunded]="row.isFullyRefunded"
+                >
+                  <label class="line-item-check">
+                    <input
+                      type="checkbox"
+                      [checked]="row.selected"
+                      [disabled]="row.isFullyRefunded || submitting()"
+                      (change)="toggleLineItem(row.index, $any($event.target).checked)"
+                    />
+                    <div class="line-item-info">
+                      <div class="line-item-title-row">
+                        <span class="line-item-desc">{{ row.item.description || row.item.priceId || ("Item #" + (row.index + 1)) }}</span>
+                        <span class="line-item-qty">×{{ row.item.quantity ?? 1 }}</span>
+                        @if (row.isFullyRefunded) {
+                          <span class="item-status-pill refunded">Fully refunded</span>
+                        } @else if (row.alreadyRefunded > 0) {
+                          <span class="item-status-pill partial">
+                            Refunded {{ formatAmount(row.alreadyRefunded, row.item.currency) }}
+                          </span>
+                        }
+                      </div>
+                      <div class="line-item-meta">
+                        Original: {{ formatAmount(row.originalAmount, row.item.currency) }}
+                        @if (!row.isFullyRefunded && row.alreadyRefunded > 0) {
+                          · Remaining: {{ formatAmount(row.remainingAmount, row.item.currency) }}
+                        }
+                      </div>
+                    </div>
+                  </label>
+
+                  <div class="line-item-amount-box">
+                    @if (!row.isFullyRefunded) {
+                      <label class="amount-input-wrap" [attr.aria-label]="'Refund amount for ' + (row.item.description || 'item')">
+                        <span class="currency-prefix">{{ currency() }}</span>
+                        <input
+                          type="text"
+                          inputmode="decimal"
+                          class="amount-input"
+                          [value]="row.amountInput"
+                          [disabled]="!row.selected || submitting()"
+                          (input)="updateLineItemAmount(row.index, $any($event.target).value)"
+                        />
+                      </label>
+                      @if (row.error) {
+                        <div class="field-error">{{ row.error }}</div>
+                      }
+                    } @else {
+                      <span class="muted-amount">—</span>
+                    }
+                  </div>
+                </div>
+              }
+            </div>
+          } @else {
+            <div class="custom-amount-panel">
+              <label for="customRefundAmount">Refund Amount ({{ currency() }})</label>
+              <div class="custom-amount-row">
+                <div class="amount-input-wrap large">
+                  <span class="currency-prefix">{{ currency() }}</span>
+                  <input
+                    id="customRefundAmount"
+                    type="text"
+                    inputmode="decimal"
+                    class="amount-input"
+                    placeholder="0.00"
+                    [value]="customAmountInput()"
+                    [disabled]="submitting()"
+                    (input)="onCustomAmountChange($any($event.target).value)"
+                  />
+                </div>
+                <button
+                  type="button"
+                  class="subtle-button"
+                  [disabled]="submitting()"
+                  (click)="fillFullRemainingCustomAmount()"
+                >
+                  Full Remaining ({{ formatAmount(remainingRefundableCents(), o.currency) }})
+                </button>
+              </div>
+              @if (customAmountError(); as err) {
+                <div class="field-error">{{ err }}</div>
+              }
+              <p class="helper-text">
+                Use custom amount for partial goodwill credits, fee adjustments, or non-itemized refunds.
+              </p>
+            </div>
+          }
+
+          <div class="refund-total-bar">
+            <div class="total-bar-left">
+              @if (refundMode() === 'items') {
+                <span>
+                  Selected: <strong>{{ selectedLineItemRows().length }}</strong> of {{ lineItemRows().length }} item(s)
+                </span>
+              } @else {
+                <span>Custom refund amount</span>
+              }
+              <span class="remaining-after">
+                · Remaining after this refund: <strong>{{ formatAmount(remainingAfterRefundCents(), o.currency) }}</strong>
+              </span>
+            </div>
+            <div class="total-bar-amount">
+              <span class="total-label">This Refund:</span>
+              <span class="total-value">{{ formatAmount(refundTotalCents(), o.currency) }}</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- Refund Details, Issuer Audit & Optional Effects Card -->
+        <section class="refund-card">
+          <h2>2. Refund Details &amp; Audit Info</h2>
+
+          <div class="form-grid">
+            <div class="form-field">
+              <label>Issued By (Recorded in Audit Log)</label>
+              <div class="issuer-readonly-box">
+                <app-icon name="person" width="18px" height="18px"></app-icon>
+                <span>{{ currentIssuerLabel() }}</span>
+              </div>
+            </div>
+
+            <div class="form-field">
+              <label for="refundReason">Stripe Refund Reason</label>
+              <select
+                id="refundReason"
+                [ngModel]="reason()"
+                (ngModelChange)="reason.set($event)"
+                [disabled]="submitting()"
+              >
+                <option value="requested_by_customer">Requested by customer</option>
+                <option value="duplicate">Duplicate payment</option>
+                <option value="fraudulent">Fraudulent</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-field">
+            <label for="refundAdminNote">Admin Note (optional)</label>
+            <textarea
+              id="refundAdminNote"
+              rows="3"
+              maxlength="500"
+              placeholder="e.g. Refunding Student Level 3 grading fee (duplicate payment)..."
+              [ngModel]="note()"
+              (ngModelChange)="note.set($event)"
+              [disabled]="submitting()"
+            ></textarea>
+          </div>
+
+          @if (isVodOrder()) {
+            <div class="option-box">
+              <label class="checkbox-option">
+                <input
+                  type="checkbox"
+                  [checked]="revokeVideoAccess()"
+                  [disabled]="submitting()"
+                  (change)="revokeVideoAccess.set($any($event.target).checked)"
+                />
+                <span>
+                  <strong>Also revoke Video on Demand access granted by this order</strong>
+                  <small>
+                    Unchecked by default so duplicate purchases do not accidentally remove active access.
+                  </small>
+                </span>
+              </label>
+            </div>
+          }
+
+          @if (isGradingOrder()) {
+            <div class="context-note-box">
+              <app-icon name="info" width="18px" height="18px"></app-icon>
+              <div>
+                Refunding this payment does <strong>not</strong> automatically delete or alter the member's
+                grading records (passed or pending gradings remain untouched).
+                @if (linkedMemberUrl(); as memberUrl) {
+                  <a [href]="memberUrl">Open member profile</a> to review gradings separately if needed.
+                }
+              </div>
+            </div>
+          }
+
+          @if (isEventOrder()) {
+            <div class="context-note-box">
+              <app-icon name="info" width="18px" height="18px"></app-icon>
+              <div>
+                Refunding this payment via Stripe does <strong>not</strong> automatically cancel the attendee's
+                event registration record.
+              </div>
+            </div>
+          }
+
+          @if (submitError(); as err) {
+            <div class="error-banner" role="alert">
+              <app-icon name="error"></app-icon>
+              <span>{{ err }}</span>
+            </div>
+          }
+
+          @if (submitting()) {
+            <app-activity-bar label="Issuing Stripe refund..."></app-activity-bar>
+          }
+
+          <div class="action-bar">
+            <a class="subtle-button" [href]="orderDetailUrl()">Cancel</a>
+            <button
+              type="button"
+              class="danger-button"
+              [disabled]="!canSubmit()"
+              (click)="submitRefund()"
+            >
+              <app-icon name="undo" width="18px" height="18px"></app-icon>
+              <span>
+                @if (submitting()) {
+                  Issuing Refund...
+                } @else if (refundTotalCents() > 0) {
+                  Issue Refund ({{ formatAmount(refundTotalCents(), o.currency) }})
+                } @else {
+                  Issue Refund
+                }
+              </span>
+            </button>
+          </div>
+        </section>
+      } @else {
+        <section class="refund-card not-refundable-card">
+          <app-icon name="info" width="24px" height="24px"></app-icon>
+          <div>
+            @if (o.paymentStatus === StripePaymentStatus.Refunded || remainingRefundableCents() === 0) {
+              <h3>Order Fully Refunded</h3>
+              <p>The entire paid amount on this order has already been refunded.</p>
+            } @else {
+              <h3>Not Refundable</h3>
+              <p>
+                This Stripe order cannot be refunded from the portal (status:
+                <strong>{{ o.paymentStatus || "unknown" }}</strong>, type:
+                <strong>{{ o.stripeOrderType }}</strong>).
+              </p>
+            }
+          </div>
+        </section>
+      }
+
+      <!-- Refund History Card -->
+      @if (refundHistory().length > 0) {
+        <section class="refund-card history-card">
+          <h2>Refund History ({{ refundHistory().length }})</h2>
+          <div class="history-list">
+            @for (rec of refundHistory(); track rec.refundId + '-' + $index) {
+              <div class="history-entry">
+                <div class="history-entry-top">
+                  <div class="history-amount">
+                    {{ formatAmount(rec.amount, rec.currency) }}
+                    @if (rec.alreadyRefundedInStripe) {
+                      <span class="synced-pill">Synced from Stripe</span>
+                    }
+                  </div>
+                  <div class="history-date">{{ rec.refundedAt | date: "medium" }}</div>
+                </div>
+                <div class="history-meta-grid">
+                  <div><strong>Issued by:</strong> {{ formatIssuer(rec) }}</div>
+                  <div><strong>Stripe Refund ID:</strong> <code>{{ rec.refundId }}</code></div>
+                  @if (rec.reason) {
+                    <div><strong>Reason:</strong> {{ formatReason(rec.reason) }}</div>
+                  }
+                </div>
+                @if (rec.items && rec.items.length > 0) {
+                  <div class="history-items">
+                    <strong>Refunded Items:</strong>
+                    <ul>
+                      @for (it of rec.items; track it.lineItemIndex) {
+                        <li>
+                          <span>{{ it.description }}</span>
+                          <span class="history-item-amt">{{ formatAmount(it.amount, rec.currency) }}</span>
+                        </li>
+                      }
+                    </ul>
+                  </div>
+                }
+                @if (rec.note) {
+                  <div class="history-note"><strong>Note:</strong> {{ rec.note }}</div>
+                }
+                @if (rec.revokedVideoGrantIds && rec.revokedVideoGrantIds.length > 0) {
+                  <div class="history-note">
+                    <strong>Revoked Video Grants:</strong> {{ rec.revokedVideoGrantIds.join(", ") }}
+                  </div>
+                }
+              </div>
+            }
+          </div>
+        </section>
+      }
+    } @else {
+      <section class="refund-card not-refundable-card">
+        <app-icon name="info" width="24px" height="24px"></app-icon>
+        <div>
+          <h3>Stripe Orders Only</h3>
+          <p>
+            In-portal refunds are only supported for Stripe orders. Legacy or Squarespace orders must
+            be refunded through their original payment processor.
+          </p>
+        </div>
+      </section>
+    }
+  }
+</div>

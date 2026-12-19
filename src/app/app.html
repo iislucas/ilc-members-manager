@@ -1169,6 +1169,15 @@
             <div></div>
           }
         }
+        @case (Views.OrderRefund) {
+          @defer {
+            <app-order-refund (titleLoaded)="onOrderTitleLoaded($event)"></app-order-refund>
+          } @loading (minimum 150ms) {
+            <app-spinner class="view-loading">Loading refund page...</app-spinner>
+          } @placeholder {
+            <div></div>
+          }
+        }
         @case (Views.MyMaterials) {
           @defer (prefetch on idle) {
             <app-my-materials></app-my-materials>

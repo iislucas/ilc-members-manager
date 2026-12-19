@@ -158,6 +158,7 @@ export enum StripePaymentStatus {
   NoPaymentRequired = 'no_payment_required',
   Paid = 'paid',
   Unpaid = 'unpaid',
+  PartiallyRefunded = 'partially_refunded',
   Refunded = 'refunded',
 }
 
@@ -172,6 +173,32 @@ export interface StripeOrderLineItem {
   // Total for this line in the currency's minor unit (e.g. cents).
   amountTotal: number;
   currency: string;
+}
+
+export interface StripeOrderRefundItem {
+  lineItemIndex: number;
+  description: string;
+  quantity?: number | null;
+  // Amount refunded for this line item in minor units (e.g. cents).
+  amount: number;
+  originalAmount?: number;
+  priceId?: string | null;
+  productId?: string | null;
+}
+
+export interface StripeOrderRefundRecord {
+  refundId: string;
+  amount: number; // minor unit (e.g. cents)
+  currency: string;
+  refundedAt: string; // ISO timestamp
+  issuedByEmail: string;
+  issuedByUid?: string;
+  issuedByName?: string;
+  reason?: string;
+  note?: string;
+  items?: StripeOrderRefundItem[];
+  revokedVideoGrantIds?: string[];
+  alreadyRefundedInStripe?: boolean;
 }
 
 // Firestore path: /orders/{doc-id}
@@ -215,24 +242,97 @@ export type StripeOrder = BaseOrder & {
   clientReferenceId?: string | null;
   receiptUrl?: string;
   lineItems: StripeOrderLineItem[];
-  // Refund metadata populated when an admin refunds this Stripe order.
+  // Refund summary metadata (populated on single or multi-refund orders).
   refundId?: string;
-  refundedAt?: string; // ISO timestamp
-  refundedAmount?: number; // minor unit (e.g. cents)
+  refundedAt?: string; // ISO timestamp of most recent refund
+  refundedAmount?: number; // cumulative minor unit refunded across all refunds
   refundedByEmail?: string;
+  refundedByUid?: string;
+  refundedByName?: string;
   refundReason?: string;
   revokedVideoGrantIds?: string[];
+  // Chronological audit log of every refund issued on this Stripe order.
+  refunds?: StripeOrderRefundRecord[];
 };
 
 export type Order = SheetsImportOrder | SquareSpaceOrder | StripeOrder;
 
 /**
- * Returns true if the order is a paid, non-refunded one-time Stripe checkout
- * order for a Video on Demand (VOD) video or series that can be refunded from
- * the Orders UI. Excludes subscriptions and event registrations (even when
- * event registrations bundle video access).
+ * Returns the cumulative amount (in minor units, e.g. cents) already refunded
+ * on a Stripe order across its refund history or legacy single-refund fields.
  */
-export function isRefundableVodStripeOrder(
+export function getStripeOrderRefundedAmount(
+  order: StripeOrder | null | undefined,
+): number {
+  if (!order) return 0;
+  const fromRecords = Array.isArray(order.refunds)
+    ? order.refunds.reduce((sum, r) => sum + (typeof r.amount === 'number' ? r.amount : 0), 0)
+    : 0;
+  const fromSummary =
+    typeof order.refundedAmount === 'number' && order.refundedAmount > 0
+      ? order.refundedAmount
+      : 0;
+  if (fromRecords > 0 || fromSummary > 0) {
+    return Math.max(fromRecords, fromSummary);
+  }
+  if (order.paymentStatus === StripePaymentStatus.Refunded || Boolean(order.refundId)) {
+    return typeof order.amountTotal === 'number' && order.amountTotal > 0
+      ? order.amountTotal
+      : 0;
+  }
+  return 0;
+}
+
+/**
+ * Returns the remaining refundable amount (in minor units) on a Stripe order.
+ */
+export function getStripeOrderRemainingRefundableAmount(
+  order: StripeOrder | null | undefined,
+): number {
+  if (!order || typeof order.amountTotal !== 'number' || order.amountTotal <= 0) {
+    return 0;
+  }
+  return Math.max(0, order.amountTotal - getStripeOrderRefundedAmount(order));
+}
+
+/**
+ * Returns the cumulative amount (in minor units) already refunded for a
+ * specific line item index on a Stripe order.
+ */
+export function getStripeOrderRefundedAmountForLineItem(
+  order: StripeOrder | null | undefined,
+  lineItemIndex: number,
+): number {
+  if (!order || lineItemIndex < 0 || lineItemIndex >= (order.lineItems?.length ?? 0)) {
+    return 0;
+  }
+  const lineItem = order.lineItems[lineItemIndex];
+  const lineTotal = typeof lineItem?.amountTotal === 'number' ? lineItem.amountTotal : 0;
+  if (Array.isArray(order.refunds) && order.refunds.length > 0) {
+    const itemSum = order.refunds.reduce((sum, rec) => {
+      if (!Array.isArray(rec.items)) return sum;
+      return (
+        sum +
+        rec.items
+          .filter((item) => item.lineItemIndex === lineItemIndex)
+          .reduce((itemAcc, item) => itemAcc + (typeof item.amount === 'number' ? item.amount : 0), 0)
+      );
+    }, 0);
+    if (itemSum > 0) {
+      return Math.min(lineTotal, itemSum);
+    }
+  }
+  if (getStripeOrderRemainingRefundableAmount(order) === 0 && getStripeOrderRefundedAmount(order) > 0) {
+    return lineTotal;
+  }
+  return 0;
+}
+
+/**
+ * Returns true if the Stripe order has a Video on Demand (VOD) video or series
+ * purchase (excluding event registrations).
+ */
+export function isVodStripeOrder(
   order: Order | null | undefined,
 ): order is StripeOrder {
   if (!order || order.ilcAppOrderKind !== OrderKind.Stripe) {
@@ -244,16 +344,6 @@ export function isRefundableVodStripeOrder(
   if (order.mode === StripeCheckoutMode.Subscription) {
     return false;
   }
-  if (order.paymentStatus !== StripePaymentStatus.Paid || Boolean(order.refundId)) {
-    return false;
-  }
-  if (typeof order.amountTotal !== 'number' || order.amountTotal <= 0) {
-    return false;
-  }
-  if (!order.paymentIntentId && !order.checkoutSessionId) {
-    return false;
-  }
-
   const meta = order.metadata || {};
   const metaOrderType = (meta['orderType'] || '').toLowerCase();
   const metaCategory = (meta['category'] || '').toLowerCase();
@@ -279,6 +369,52 @@ export function isRefundableVodStripeOrder(
       prod.startsWith('prod_vod')
     );
   });
+}
+
+/**
+ * Returns true if the order is a paid (or partially refunded) Stripe order with
+ * a positive remaining refundable balance and a resolvable Stripe payment reference.
+ */
+export function isRefundableStripeOrder(
+  order: Order | null | undefined,
+): order is StripeOrder {
+  if (!order || order.ilcAppOrderKind !== OrderKind.Stripe) {
+    return false;
+  }
+  if (order.stripeOrderType === StripeOrderType.Cancellation) {
+    return false;
+  }
+  if (
+    order.paymentStatus !== StripePaymentStatus.Paid &&
+    order.paymentStatus !== StripePaymentStatus.PartiallyRefunded
+  ) {
+    return false;
+  }
+  if (getStripeOrderRemainingRefundableAmount(order) <= 0) {
+    return false;
+  }
+  return Boolean(order.paymentIntentId || order.checkoutSessionId || order.invoiceId);
+}
+
+/**
+ * Returns true if the order is a paid, non-refunded one-time Stripe checkout
+ * order for a Video on Demand (VOD) video or series that can be refunded from
+ * the Orders UI. Excludes subscriptions and event registrations (even when
+ * event registrations bundle video access).
+ */
+export function isRefundableVodStripeOrder(
+  order: Order | null | undefined,
+): order is StripeOrder {
+  if (!isVodStripeOrder(order)) {
+    return false;
+  }
+  if (order.paymentStatus !== StripePaymentStatus.Paid || Boolean(order.refundId)) {
+    return false;
+  }
+  if (typeof order.amountTotal !== 'number' || order.amountTotal <= 0) {
+    return false;
+  }
+  return Boolean(order.paymentIntentId || order.checkoutSessionId);
 }
 
 export type SheetsImportOrderFsDoc = Omit<SheetsImportOrder, 'lastUpdated' | 'docId'> & {
@@ -389,6 +525,7 @@ export enum MemberOrderPaymentStatus {
   Paid = 'paid',
   Unpaid = 'unpaid',
   NoPaymentRequired = 'no_payment_required',
+  PartiallyRefunded = 'partially_refunded',
   Refunded = 'refunded',
 }
 
