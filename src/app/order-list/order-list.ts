@@ -1,7 +1,7 @@
 import { Component, computed, effect, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { DataManagerService } from '../data-manager.service';
+import { DataManagerService, orderSortDate } from '../data-manager.service';
 import {
   Order,
   SquareSpaceOrder,
@@ -48,6 +48,8 @@ const VALID_SEARCH_FIELDS: SearchField[] = [
   'memberDocId',
 ];
 
+const RECENT_ORDERS_LIMIT = 50;
+
 function getOrderRank(order: Order): number {
   if (order.ilcAppOrderStatus === OrderStatus.Error) {
     return 1;
@@ -71,6 +73,53 @@ function compareOrdersByDefault(a: Order, b: Order): number {
     return rA - rB;
   }
   return (b.lastUpdated || '').localeCompare(a.lastUpdated || '');
+}
+
+function matchesOrderTerm(o: Order, field: SearchField, termLower: string): boolean {
+  const recO = o as Record<string, unknown>;
+  if (field === 'email' || field === 'customerEmail') {
+    const ce = (('customerEmail' in o && typeof o.customerEmail === 'string' ? o.customerEmail : '') || '').toLowerCase();
+    const em = (('email' in o && typeof o.email === 'string' ? o.email : '') || '').toLowerCase();
+    return ce.includes(termLower) || em.includes(termLower);
+  }
+  if (field === 'memberDocId') {
+    const mid = (('ilcAppMemberDocId' in o && typeof o.ilcAppMemberDocId === 'string' ? o.ilcAppMemberDocId : '') || '').toLowerCase();
+    return mid === termLower;
+  }
+  if (field === 'orderNumber') {
+    const on = ('orderNumber' in o && typeof o.orderNumber === 'string' ? o.orderNumber : '') || '';
+    return on.toLowerCase().includes(termLower);
+  }
+  if (field === 'referenceNumber') {
+    const rn = ('referenceNumber' in o && typeof o.referenceNumber === 'string' ? o.referenceNumber : '') || '';
+    return rn.toLowerCase().includes(termLower);
+  }
+  if (field === 'orderId') {
+    const id = ('id' in o && typeof o.id === 'string' ? o.id : '') || '';
+    const on = ('orderNumber' in o && typeof o.orderNumber === 'string' ? o.orderNumber : '') || '';
+    const rn = ('referenceNumber' in o && typeof o.referenceNumber === 'string' ? o.referenceNumber : '') || '';
+    return (
+      o.docId.toLowerCase().includes(termLower) ||
+      id.toLowerCase().includes(termLower) ||
+      on.toLowerCase().includes(termLower) ||
+      rn.toLowerCase().includes(termLower)
+    );
+  }
+  if (field === 'docId') {
+    return o.docId.toLowerCase().includes(termLower);
+  }
+  if (field === 'id') {
+    const id = ('id' in o && typeof o.id === 'string' ? o.id : '') || '';
+    return id.toLowerCase().includes(termLower) || o.docId.toLowerCase().includes(termLower);
+  }
+  if (field === 'lastName' || field === 'billingAddress.lastName') {
+    const ln = (('lastName' in o && typeof o.lastName === 'string' ? o.lastName : '') ||
+      ('billingAddress' in o && o.billingAddress && typeof o.billingAddress === 'object' && 'lastName' in o.billingAddress
+        ? String((o.billingAddress as Record<string, unknown>)['lastName'] || '')
+        : '')).toLowerCase();
+    return ln.includes(termLower);
+  }
+  return String(recO[field] || '').toLowerCase().includes(termLower);
 }
 
 @Component({
@@ -106,37 +155,60 @@ export class OrderList {
   public kindFilter = signal<string>('');
   public filterMenuOpen = signal(false);
 
-  public rawOrders = signal<Order[]>([]);
+  public loading = computed(
+    () => this.dataService.orders.loading() && this.dataService.orders.entries().length === 0,
+  );
+  public searched = computed(() => {
+    const mode = this.searchMode();
+    if (mode === SearchMode.Term) return Boolean(this.searchTerm().trim());
+    if (mode === SearchMode.Date) return Boolean(this.startDate() || this.endDate());
+    return false;
+  });
+
   public orders = computed(() => {
-    const raw = this.rawOrders();
-    const field = this.sortField();
-    const dir = this.sortDirection();
+    const all = this.dataService.orders.entries();
+    const mode = this.searchMode();
+    const field = this.searchField();
+    const term = this.searchTerm().trim().toLowerCase();
+    const start = this.startDate();
+    const end = this.endDate();
     const status = this.statusFilter();
     const kind = this.kindFilter();
+    const sortField = this.sortField();
+    const dir = this.sortDirection();
 
-    let filtered = raw;
+    let filtered = all;
     if (status) {
-      filtered = raw.filter((o) => o.ilcAppOrderStatus === status);
+      filtered = filtered.filter((o) => o.ilcAppOrderStatus === status);
     }
     if (kind === 'squarespace') {
-      filtered = filtered.filter(
-        (o) =>
-          o.ilcAppOrderKind ===
-          OrderKind.Squarespace
-      );
+      filtered = filtered.filter((o) => o.ilcAppOrderKind === OrderKind.Squarespace);
+    }
+
+    if (mode === SearchMode.Term && term) {
+      filtered = filtered.filter((o) => matchesOrderTerm(o, field, term));
+    } else if (mode === SearchMode.Date && (start || end)) {
+      filtered = filtered.filter((o) => {
+        const orderDate = orderSortDate(o);
+        if (start && (!orderDate || orderDate < start)) return false;
+        if (end && (!orderDate || orderDate > end + 'T23:59:59.999Z')) return false;
+        return true;
+      });
+    } else {
+      filtered = filtered.slice(0, RECENT_ORDERS_LIMIT);
     }
 
     const mul = dir === 'asc' ? 1 : -1;
 
     return [...filtered].sort((a, b) => {
-      if (field === 'default') {
+      if (sortField === 'default') {
         const res = compareOrdersByDefault(a, b);
         return dir === 'asc' ? -res : res;
       }
-      if (field === 'date') {
+      if (sortField === 'date') {
         return mul * (a.lastUpdated || '').localeCompare(b.lastUpdated || '');
       }
-      if (field === 'status') {
+      if (sortField === 'status') {
         const sA = a.ilcAppOrderStatus || '';
         const sB = b.ilcAppOrderStatus || '';
         if (sA !== sB) return mul * sA.localeCompare(sB);
@@ -145,8 +217,7 @@ export class OrderList {
       return 0;
     });
   });
-  public loading = signal(false);
-  public searched = signal(false); // Indicates if A search was performed, although by default we also load recent.
+
   public syncing = signal(false);
   public menuOpen = signal(false);
   public openMenuId = signal<string | null>(null);
@@ -161,7 +232,7 @@ export class OrderList {
   private initialised = false;
 
   constructor() {
-    // Read URL params on init and trigger the appropriate search.
+    // Read URL params once on init to hydrate filter signals.
     effect(() => {
       const urlOrderId = this.orderSignals.urlParams.orderId?.();
       const urlMode = this.orderSignals.urlParams.searchMode() as SearchMode;
@@ -174,7 +245,6 @@ export class OrderList {
       const urlStatus = this.orderSignals.urlParams.status();
       const urlKind = this.orderSignals.urlParams.kind();
 
-      // Only apply URL → local signals on first run.
       if (this.initialised) return;
       this.initialised = true;
 
@@ -196,14 +266,6 @@ export class OrderList {
       this.sortDirection.set((urlSortDir === 'asc' || urlSortDir === 'desc') ? urlSortDir : 'desc');
       this.statusFilter.set(urlStatus || '');
       this.kindFilter.set(urlKind || '');
-
-      if (mode === SearchMode.Term && effectiveTerm) {
-        this.search();
-      } else if (mode === SearchMode.Date && (urlStart || urlEnd)) {
-        this.search();
-      } else {
-        this.loadRecentOrders();
-      }
     });
   }
 
@@ -221,22 +283,7 @@ export class OrderList {
   }
 
   public onFilterChange() {
-    this.onFilterChangeSilently();
-    this.triggerFilterLoad();
-  }
-
-  private onFilterChangeSilently() {
     this.syncUrlParams();
-  }
-
-  private triggerFilterLoad() {
-    if (this.searchMode() === 'term' && this.searchTerm()) {
-      this.search();
-    } else if (this.searchMode() === 'date' && (this.startDate() || this.endDate())) {
-      this.search();
-    } else {
-      this.loadRecentOrders();
-    }
   }
 
   closeRowMenu() {
@@ -309,7 +356,6 @@ export class OrderList {
         lineItems,
       };
       await this.dataService.updateOrder(order.docId, updatedOrder);
-      this.rawOrders.update(orders => orders.map(o => o.docId === updatedOrder.docId ? updatedOrder : o));
     }
   }
 
@@ -318,7 +364,6 @@ export class OrderList {
     this.openMenuId.set(null);
     const updatedOrder = { ...order, ilcAppOrderStatus: OrderStatus.Processed, ilcAppOrderIssues: [] };
     await this.dataService.updateOrder(order.docId, updatedOrder);
-    this.rawOrders.update(orders => orders.map(o => o.docId === updatedOrder.docId ? updatedOrder : o));
   }
 
   async markAsIgnored(order: Order, event: Event) {
@@ -326,7 +371,6 @@ export class OrderList {
     this.openMenuId.set(null);
     const updatedOrder = { ...order, ilcAppOrderStatus: OrderStatus.Ignore, ilcAppOrderIssues: [] };
     await this.dataService.updateOrder(order.docId, updatedOrder);
-    this.rawOrders.update(orders => orders.map(o => o.docId === updatedOrder.docId ? updatedOrder : o));
   }
 
   async markAsTodo(order: Order, event: Event) {
@@ -334,7 +378,6 @@ export class OrderList {
     this.openMenuId.set(null);
     const updatedOrder = { ...order, ilcAppOrderStatus: OrderStatus.NeedsManualProcessing };
     await this.dataService.updateOrder(order.docId, updatedOrder);
-    this.rawOrders.update(orders => orders.map(o => o.docId === updatedOrder.docId ? updatedOrder : o));
   }
 
   refundOrderUrl(order: Order): string {
@@ -349,21 +392,14 @@ export class OrderList {
     this.routingService.navigateTo(`order-view/${order.docId}/refund`);
   }
 
-  async setSearchMode(mode: SearchMode) {
+  setSearchMode(mode: SearchMode) {
     this.searchMode.set(mode);
     if (mode === SearchMode.Recent) {
       this.searchTerm.set('');
       this.startDate.set('');
       this.endDate.set('');
-      this.searched.set(false);
-      this.syncUrlParams();
-      await this.loadRecentOrders();
-    } else if (mode === SearchMode.Date) {
-      this.syncUrlParams();
-      await this.search();
-    } else {
-      this.syncUrlParams();
     }
+    this.syncUrlParams();
   }
 
   toggleMenu() {
@@ -380,7 +416,7 @@ export class OrderList {
     this.menuOpen.set(false);
     try {
       await this.dataService.syncSquarespaceOrders();
-      await this.loadRecentOrders();
+      await this.dataService.updateOrdersSync();
     } catch (e) {
       console.error('Error manual syncing:', e);
       alert('Error triggering sync: ' + e);
@@ -389,66 +425,8 @@ export class OrderList {
     }
   }
 
-  async loadRecentOrders() {
-    this.loading.set(true);
-    try {
-      const results = await this.dataService.getRecentOrders(50, this.statusFilter(), this.kindFilter());
-      this.rawOrders.set(results);
-    } catch (e) {
-      console.error(e);
-    } finally {
-      this.loading.set(false);
-    }
-  }
-
-  async search() {
-    const mode = this.searchMode();
-    const field = this.searchField();
-    const term = this.searchTerm().trim();
-    const start = this.startDate();
-    const end = this.endDate();
-
-    if (mode === 'recent') {
-      this.searched.set(false);
-      this.syncUrlParams();
-      await this.loadRecentOrders();
-      return;
-    }
-    if (mode === 'term' && !term) {
-      this.searched.set(false);
-      this.syncUrlParams();
-      await this.loadRecentOrders();
-      return;
-    }
-
-    this.loading.set(true);
-    this.searched.set(true);
+  search() {
     this.syncUrlParams();
-    try {
-      let results: Order[] = [];
-      if (mode === 'term') {
-        results = await this.dataService.searchOrders({
-          kind: 'term',
-          searchField: field,
-          term,
-          statusFilter: this.statusFilter(),
-          kindFilter: this.kindFilter(),
-        });
-      } else {
-        results = await this.dataService.searchOrders({
-          kind: 'date',
-          startDate: start,
-          endDate: end,
-          statusFilter: this.statusFilter(),
-          kindFilter: this.kindFilter(),
-        });
-      }
-      this.rawOrders.set(results);
-    } catch (e) {
-      console.error(e);
-    } finally {
-      this.loading.set(false);
-    }
   }
 
   viewOrder(order: Order) {

@@ -18,7 +18,7 @@ import { AutocompleteComponent } from '../autocomplete/autocomplete';
 import { MemberSelectorComponent } from '../member-selector/member-selector';
 import { InstructorSelectorComponent } from '../instructor-selector/instructor-selector';
 import { FirebaseStateService } from '../firebase-state.service';
-import { DataManagerService, EventSearchCriteriaDateRange } from '../data-manager.service';
+import { DataManagerService } from '../data-manager.service';
 import { RoutingService } from '../routing.service';
 import { AppPathPatterns, Views } from '../app.config';
 
@@ -295,8 +295,6 @@ export class GradingListComponent {
     return AVAILABLE_GRADING_FILTERS.filter(f => !active.has(f.key));
   });
 
-  public termGradings = signal<Grading[] | null>(null);
-  public isLoadingTerm = signal(false);
   private initialised = false;
 
   isAddingGrading = signal(false);
@@ -348,12 +346,6 @@ export class GradingListComponent {
       if (activeKeys.length > 0) {
         this.activeFilterKeys.set(activeKeys);
         this.showAdvancedSearch.set(true);
-      }
-
-      if (docId || memId || instId || ordId) {
-        this.executeFirestoreTermSearch();
-      } else if (start || end) {
-        this.executeFirestoreDateSearch();
       }
     });
   }
@@ -420,7 +412,6 @@ export class GradingListComponent {
         this.filterFromDate.set('');
         this.filterToDate.set('');
         this.syncUrlParams();
-        this.recalculateSearchResults();
         break;
       case 'status':
         this.onStatusFilterChange('');
@@ -455,21 +446,6 @@ export class GradingListComponent {
     this.onFilterRemove(key);
   }
 
-  recalculateSearchResults() {
-    if (
-      this.filterStudentMemberDocId() ||
-      this.filterStudentMemberId() ||
-      this.filterOrderId() ||
-      this.filterInstructorId()
-    ) {
-      this.executeFirestoreTermSearch();
-    } else if (this.filterFromDate() || this.filterToDate()) {
-      this.executeFirestoreDateSearch();
-    } else {
-      this.termGradings.set(null);
-    }
-  }
-
   public syncUrlParams() {
     const signals = this.gradingSignals();
     signals.urlParams.q?.set(this.searchTerm());
@@ -483,103 +459,12 @@ export class GradingListComponent {
     signals.urlParams.unpaid?.set(this.filterUnpaidOnly() ? 'true' : '');
   }
 
-  async executeFirestoreTermSearch() {
-    const docId = this.filterStudentMemberDocId().trim();
-    const memId = this.filterStudentMemberId().trim();
-    const instId = this.filterInstructorId().trim();
-    const ordId = this.filterOrderId().trim();
-
-    if (!docId && !memId && !instId && !ordId) {
-      this.termGradings.set(null);
-      return;
-    }
-
-    this.isLoadingTerm.set(true);
-    try {
-      let results: Grading[] = [];
-      if (docId) {
-        results = await this.dataService.searchGradings({
-          kind: 'term',
-          searchField: 'studentMemberDocId',
-          term: docId,
-          statusFilter: this.filterStatus(),
-        });
-        // Fallback: if studentMemberDocId returned 0 results, also check studentMemberId if known
-        if (results.length === 0) {
-          const mem = this.dataService.members.get(docId);
-          if (mem && mem.memberId) {
-            results = await this.dataService.searchGradings({
-              kind: 'term',
-              searchField: 'studentMemberId',
-              term: mem.memberId,
-              statusFilter: this.filterStatus(),
-            });
-          }
-        }
-      } else if (memId) {
-        results = await this.dataService.searchGradings({
-          kind: 'term',
-          searchField: 'studentMemberId',
-          term: memId,
-          statusFilter: this.filterStatus(),
-        });
-      } else if (ordId) {
-        results = await this.dataService.searchGradings({
-          kind: 'term',
-          searchField: 'orderId',
-          term: ordId,
-          statusFilter: this.filterStatus(),
-        });
-      } else if (instId) {
-        results = await this.dataService.searchGradings({
-          kind: 'term',
-          searchField: 'gradingInstructorId',
-          term: instId,
-          statusFilter: this.filterStatus(),
-        });
-      }
-      this.termGradings.set(results);
-    } catch (err) {
-      console.error('Failed to search gradings by term:', err);
-      this.termGradings.set([]);
-    } finally {
-      this.isLoadingTerm.set(false);
-    }
-  }
-
-  async executeFirestoreDateSearch() {
-    const start = this.filterFromDate();
-    const end = this.filterToDate();
-    if (!start && !end) {
-      this.termGradings.set(null);
-      return;
-    }
-    this.isLoadingTerm.set(true);
-    try {
-      const results = await this.dataService.searchGradings({
-        kind: 'date',
-        startDate: start,
-        endDate: end,
-        statusFilter: this.filterStatus(),
-      });
-      this.termGradings.set(results);
-    } catch (err) {
-      console.error('Failed to search gradings by date:', err);
-      this.termGradings.set([]);
-    } finally {
-      this.isLoadingTerm.set(false);
-    }
-  }
-
   onStudentMemberDocIdChange(val: string) {
     this.filterStudentMemberDocId.set(val);
     this.syncUrlParams();
     this.limit.set(50);
     if (val.trim()) {
       this.ensureFilterActive('studentMemberDocId');
-      this.executeFirestoreTermSearch();
-    } else {
-      this.recalculateSearchResults();
     }
   }
 
@@ -589,9 +474,6 @@ export class GradingListComponent {
     this.limit.set(50);
     if (memberId.trim()) {
       this.ensureFilterActive('studentMemberId');
-      this.executeFirestoreTermSearch();
-    } else {
-      this.recalculateSearchResults();
     }
   }
 
@@ -601,9 +483,6 @@ export class GradingListComponent {
     this.limit.set(50);
     if (instructorId.trim()) {
       this.ensureFilterActive('instructorId');
-      this.executeFirestoreTermSearch();
-    } else {
-      this.recalculateSearchResults();
     }
   }
 
@@ -613,9 +492,6 @@ export class GradingListComponent {
     this.limit.set(50);
     if (val.trim()) {
       this.ensureFilterActive('orderId');
-      this.executeFirestoreTermSearch();
-    } else {
-      this.recalculateSearchResults();
     }
   }
 
@@ -625,9 +501,6 @@ export class GradingListComponent {
     this.limit.set(50);
     if (val || this.filterToDate()) {
       this.ensureFilterActive('dateRange');
-      this.executeFirestoreDateSearch();
-    } else {
-      this.recalculateSearchResults();
     }
   }
 
@@ -637,9 +510,6 @@ export class GradingListComponent {
     this.limit.set(50);
     if (val || this.filterFromDate()) {
       this.ensureFilterActive('dateRange');
-      this.executeFirestoreDateSearch();
-    } else {
-      this.recalculateSearchResults();
     }
   }
 
@@ -708,17 +578,13 @@ export class GradingListComponent {
 
   limit = signal(50);
 
-  // Events are loaded on demand (recent first) to power the event autocomplete
-  // filter. The grading itself only stores the linked event's doc ID.
+  // Mirror the globally synced events collection into a SearchableSet for the
+  // event autocomplete filter (stays live without one-shot queries).
   eventsSet = new SearchableSet<'docId', IlcEvent>(['title', 'location', 'start'], 'docId');
 
-  _loadEvents = effect(() => {
-    if (!this.showAdvancedSearch()) return;
-    if (this.eventsSet.entries().length > 0) return;
-    const criteria: EventSearchCriteriaDateRange = { kind: 'date' };
-    this.dataService.searchEvents(criteria).then((events) => {
-      this.eventsSet.setEntries(events);
-    });
+  _syncEvents = effect(() => {
+    const events = this.dataService.events?.entries() ?? [];
+    this.eventsSet.setEntries(events);
   });
 
   eventDisplayFns = {
@@ -751,12 +617,10 @@ export class GradingListComponent {
   );
 
   filteredByTab = computed<Grading[]>(() => {
-    let all: Grading[];
-    if (this.termGradings() !== null) {
-      all = this.termGradings()!;
-    } else {
-      all = this.searchSet.search(this.searchTerm());
-    }
+    const term = this.searchTerm().trim();
+    const all = term
+      ? this.searchSet.search(term)
+      : this.gradingSet().uniqueEntries();
 
     if (this.viewMode() !== 'instructor') return all;
 
@@ -786,7 +650,14 @@ export class GradingListComponent {
     const eventDocId = this.filterEventDocId();
 
     if (docId) {
-      results = results.filter(g => g.studentMemberDocId === docId);
+      // Legacy gradings created before `studentMemberDocId` existed only carry
+      // `studentMemberId`, so fall back to the member's `memberId` when
+      // `studentMemberDocId` is blank on a grading record.
+      const fallbackMemberId = this.dataService.members?.get(docId)?.memberId || '';
+      results = results.filter(g =>
+        g.studentMemberDocId === docId ||
+        (!g.studentMemberDocId && !!fallbackMemberId && g.studentMemberId === fallbackMemberId),
+      );
     }
     if (from) {
       results = results.filter(g => g.gradingEventDate >= from);
@@ -973,13 +844,9 @@ export class GradingListComponent {
       !gradingManagerIdsOf(grading).includes(myInstructorId);
   }
 
-  // "Show more" behaviour. In the admin view only the most recent page of
-  // gradings is subscribed, so pull the next page from Firestore and grow the
-  // display window in step. Other views have their whole set loaded already, so
-  // just lift the display limit.
+  // "Show more" grows the display window over the locally synced set.
   onShowMore() {
     if (this.viewMode() === 'all') {
-      this.dataService.loadMoreGradings();
       this.limit.update((n) => (n === Infinity ? n : n + 50));
     } else {
       this.limit.set(Infinity);
@@ -1032,24 +899,11 @@ export class GradingListComponent {
   }
 
   // Clicking an implicit-event heading filters the list to that date + instructor.
-  // Because the admin list is paginated (only the most recent gradings are
-  // loaded), first fetch the full set for that date/instructor from Firestore and
-  // merge it in, so a group at the bottom of the loaded window shows every member.
+  // Because `dataService.gradings` holds the full synced collection, every
+  // grading in the group is already present locally.
   onImplicitGroupClick(group: GradingDateInstructorGroup) {
     this.setGroupFilter(group.date, group.instructorId);
     this.limit.set(50);
-
-    const opts = this.viewMode() === 'instructor'
-      ? { instructorMemberDocId: this.user()?.member.docId }
-      : undefined;
-    this.dataService
-      .searchGradingsByDateAndInstructor(group.date, group.instructorId, opts)
-      .then((gradings) => {
-        for (const g of gradings) {
-          this.gradingSet().upsert(g);
-        }
-      })
-      .catch((err) => console.error('Failed to load implicit-event gradings:', err));
   }
 
   clearGroupFilter() {
@@ -1078,7 +932,6 @@ export class GradingListComponent {
     this.filterUnpaidOnly.set(false);
     this.activeFilterKeys.set([]);
     this.selectedFilterToAdd.set('');
-    this.termGradings.set(null);
     this.limit.set(50);
     this.syncUrlParams();
   }
@@ -1086,6 +939,47 @@ export class GradingListComponent {
   onNewGrading() {
     const grading = initGrading();
     grading.gradingPurchaseDate = new Date().toISOString().split('T')[0];
+
+    const studentDocId = this.filterStudentMemberDocId();
+    const studentMemberId = this.filterStudentMemberId();
+    if (studentDocId) {
+      grading.studentMemberDocId = studentDocId;
+      const member = this.dataService.members?.get(studentDocId);
+      if (member) {
+        grading.studentMemberId = member.memberId;
+        grading.studentName = member.name;
+        grading.schoolId = member.primarySchoolId || '';
+      }
+    } else if (studentMemberId) {
+      grading.studentMemberId = studentMemberId;
+      const member = this.dataService.members
+        ?.entries()
+        .find((m) => m.memberId === studentMemberId);
+      if (member) {
+        grading.studentMemberDocId = member.docId;
+        grading.studentName = member.name;
+        grading.schoolId = member.primarySchoolId || '';
+      }
+    }
+
+    const instructorId = this.filterInstructorId();
+    if (instructorId) {
+      grading.gradingInstructorId = instructorId;
+    }
+
+    const eventDocId = this.filterEventDocId();
+    if (eventDocId) {
+      grading.gradingEventDocId = eventDocId;
+      const event =
+        this.dataService.events?.get(eventDocId) ?? this.eventsSet.get(eventDocId);
+      if (event) {
+        grading.gradingEvent = event.title;
+        if (event.start) {
+          grading.gradingEventDate = event.start.substring(0, 10);
+        }
+      }
+    }
+
     this.newGrading.set(grading);
     this.isAddingGrading.set(true);
   }

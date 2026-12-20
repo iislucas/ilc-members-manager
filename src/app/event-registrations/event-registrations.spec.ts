@@ -19,10 +19,12 @@ import {
 } from '../../../functions/src/data-model/events';
 import { StripeService } from '../stripe.service';
 import { signal } from '@angular/core';
+import { LiveQueryHandle } from '../live-query';
 
 describe('EventRegistrationsComponent', () => {
   let component: EventRegistrationsComponent;
   let fixture: ComponentFixture<EventRegistrationsComponent>;
+  let registrationsSignal: ReturnType<typeof signal<EventRegistration[]>>;
 
   const mockEvent = {
     ...initEvent(),
@@ -90,7 +92,26 @@ describe('EventRegistrationsComponent', () => {
     },
   ];
 
+  const makeMockRegistrationsQuery = (): LiveQueryHandle<EventRegistration> => {
+    registrationsSignal = signal<EventRegistration[]>(
+      mockRegistrations.map((r) => ({ ...r })),
+    );
+    return {
+      entries: registrationsSignal.asReadonly(),
+      loading: signal(false).asReadonly(),
+      error: signal<string | null>(null).asReadonly(),
+      fromCache: signal(false).asReadonly(),
+      hasPendingWrites: signal(false).asReadonly(),
+      isHealthy: signal(true).asReadonly(),
+      syncNow: vi.fn(),
+      retry: vi.fn(),
+      mutateLocal: vi.fn((updater) => registrationsSignal.update(updater)),
+      destroy: vi.fn(),
+    };
+  };
+
   const mockProductService = {
+    createEventRegistrationsQuery: vi.fn(() => makeMockRegistrationsQuery()),
     getEventRegistrations: vi.fn().mockImplementation(async () =>
       mockRegistrations.map((r) => ({ ...r })),
     ),
@@ -295,7 +316,7 @@ describe('EventRegistrationsComponent', () => {
       paymentMethod: RegistrationPaymentMethod.Stripe,
       registeredAt: '2026-09-04T10:00:00.000Z',
     };
-    component.registrations.update((list) => [...list, depositReg]);
+    component.registrationsQuery.mutateLocal((list) => [...list, depositReg]);
     fixture.detectChanges();
 
     expect(component.isDepositPaid(depositReg)).toBe(true);
@@ -547,7 +568,7 @@ describe('EventRegistrationsComponent', () => {
 
   it('displays form question responses in table, filters by response text, and exports dynamic question columns to CSV', async () => {
     await component.loadData();
-    component.registrations.update((list) =>
+    component.registrationsQuery.mutateLocal((list) =>
       list.map((r) =>
         r.docId === 'reg-2'
           ? {
@@ -642,7 +663,7 @@ describe('EventRegistrationsComponent', () => {
       ...mockEvent,
       capacities: [{ id: 'hall', label: 'Main Hall', description: '', limit: 10 }],
     });
-    component.registrations.update((list) => [
+    component.registrationsQuery.mutateLocal((list) => [
       ...list,
       {
         ...initEventRegistration(),

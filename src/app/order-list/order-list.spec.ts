@@ -10,10 +10,11 @@ import { Order, OrderKind, OrderStatus } from '../../../functions/src/data-model
 describe('OrderList', () => {
   let component: OrderList;
   let fixture: ComponentFixture<OrderList>;
+  let ordersSignal: ReturnType<typeof signal<Order[]>>;
   let mockDataManager: {
-    orders: { loading: ReturnType<typeof signal>; entries: () => Order[] };
-    getRecentOrders: ReturnType<typeof vi.fn>;
-    searchOrders: ReturnType<typeof vi.fn>;
+    orders: { loading: ReturnType<typeof signal<boolean>>; entries: ReturnType<typeof signal<Order[]>> };
+    syncSquarespaceOrders: ReturnType<typeof vi.fn>;
+    updateOrdersSync: ReturnType<typeof vi.fn>;
   };
   let urlOrderIdSignal: ReturnType<typeof signal>;
   let urlSearchModeSignal: ReturnType<typeof signal>;
@@ -55,6 +56,7 @@ describe('OrderList', () => {
     searchMode?: string;
     searchField?: string;
     q?: string;
+    orders?: Order[];
   }) {
     urlOrderIdSignal = signal(options?.orderId || '');
     urlSearchModeSignal = signal(options?.searchMode || '');
@@ -67,13 +69,14 @@ describe('OrderList', () => {
     urlStatusSignal = signal('');
     urlKindSignal = signal('');
 
+    ordersSignal = signal<Order[]>(options?.orders ?? [mockOrder]);
     mockDataManager = {
       orders: {
         loading: signal(false),
-        entries: () => [],
+        entries: ordersSignal,
       },
-      getRecentOrders: vi.fn().mockResolvedValue([mockOrder]),
-      searchOrders: vi.fn().mockResolvedValue([mockOrder]),
+      syncSquarespaceOrders: vi.fn().mockResolvedValue(undefined),
+      updateOrdersSync: vi.fn().mockResolvedValue(undefined),
     };
 
     mockRoutingService = {
@@ -113,11 +116,11 @@ describe('OrderList', () => {
     await fixture.whenStable();
   }
 
-  it('should create and load recent orders by default when no search params provided', async () => {
+  it('should create and show recent orders reactively by default when no search params provided', async () => {
     await createComponent();
     expect(component).toBeTruthy();
     expect(component.searchMode()).toBe(SearchMode.Recent);
-    expect(mockDataManager.getRecentOrders).toHaveBeenCalled();
+    expect(component.orders()).toEqual([mockOrder]);
   });
 
   it('renders search mode pill tabs inside header-extension-tabs at the top of the page', async () => {
@@ -168,21 +171,20 @@ describe('OrderList', () => {
     expect(component.openMenuId()).toBeNull();
   });
 
-  it('should initialize with orderId URL param, switch to Term mode, and perform search', async () => {
-    await createComponent({ orderId: 'DQJCygchO8qG71QaEDPK' });
+  it('should initialize with orderId URL param, switch to Term mode, and filter orders reactively', async () => {
+    const otherOrder = {
+      ...mockOrder,
+      docId: 'OTHER_DOC',
+      customerEmail: 'other@example.com',
+    } as Order;
+    await createComponent({ orderId: 'DQJCygchO8qG71QaEDPK', orders: [mockOrder, otherOrder] });
     expect(component.searchMode()).toBe(SearchMode.Term);
     expect(component.searchField()).toBe('orderId');
     expect(component.searchTerm()).toBe('DQJCygchO8qG71QaEDPK');
-    expect(mockDataManager.searchOrders).toHaveBeenCalledWith(
-      expect.objectContaining({
-        kind: 'term',
-        searchField: 'orderId',
-        term: 'DQJCygchO8qG71QaEDPK',
-      }),
-    );
+    expect(component.orders()).toEqual([mockOrder]);
   });
 
-  it('should initialize with q and searchField=orderId without explicit searchMode, switch to Term mode, and perform search', async () => {
+  it('should initialize with q and searchField=orderId without explicit searchMode, switch to Term mode, and filter orders', async () => {
     await createComponent({
       q: 'DQJCygchO8qG71QaEDPK',
       searchField: 'orderId',
@@ -190,35 +192,24 @@ describe('OrderList', () => {
     expect(component.searchMode()).toBe(SearchMode.Term);
     expect(component.searchField()).toBe('orderId');
     expect(component.searchTerm()).toBe('DQJCygchO8qG71QaEDPK');
-    expect(mockDataManager.searchOrders).toHaveBeenCalledWith(
-      expect.objectContaining({
-        kind: 'term',
-        searchField: 'orderId',
-        term: 'DQJCygchO8qG71QaEDPK',
-      }),
-    );
+    expect(component.orders()).toEqual([mockOrder]);
   });
 
-  it('should perform search when searchField is manually set to orderId', async () => {
-    await createComponent();
+  it('updates filtered term results reactively when new orders arrive in dataService.orders', async () => {
+    await createComponent({ orders: [] });
     component.searchMode.set(SearchMode.Term);
     component.searchField.set('orderId');
     component.searchTerm.set('DQJCygchO8qG71QaEDPK');
+    component.search();
 
-    await component.search();
+    expect(component.orders()).toEqual([]);
 
-    expect(mockDataManager.searchOrders).toHaveBeenCalledWith(
-      expect.objectContaining({
-        kind: 'term',
-        searchField: 'orderId',
-        term: 'DQJCygchO8qG71QaEDPK',
-      }),
-    );
-    expect(component.rawOrders()).toEqual([mockOrder]);
+    // Live update arrives in SyncedCollection
+    ordersSignal.set([mockOrder]);
+    expect(component.orders()).toEqual([mockOrder]);
   });
 
   it('shows Refund order... in the row ... menu for paid Stripe orders and navigates to refund page', async () => {
-    await createComponent();
     const gradingOrder: any = {
       ...mockOrder,
       docId: 'Hg1a5eU9G27LOsf2SEbT',
@@ -226,7 +217,7 @@ describe('OrderList', () => {
       paymentIntentId: 'pi_123',
       metadata: { orderType: 'grading' },
     };
-    component.rawOrders.set([gradingOrder]);
+    await createComponent({ orders: [gradingOrder] });
     component.openMenuId.set('Hg1a5eU9G27LOsf2SEbT');
     fixture.detectChanges();
 

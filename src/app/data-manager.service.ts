@@ -3,6 +3,7 @@ import {
   effect,
   inject,
   Injectable,
+  Injector,
   linkedSignal,
   OnDestroy,
   signal,
@@ -70,6 +71,7 @@ import { countryCodeList, CountryCode, CountryCodesDoc } from './country-codes';
 import * as Papa from 'papaparse';
 import { SearchableSet } from './searchable-set';
 import { SyncedCollection } from './synced-collection';
+import { createLiveQuery, LiveQueryHandle } from './live-query';
 import { getFunctions, httpsCallable } from 'firebase/functions';
 import { deepObjEq, computeObjectDiff, formatFieldLabel, formatFieldSummary } from './utils';
 import { FindInstructorsService } from './find-instructors.service';
@@ -118,7 +120,7 @@ export enum DataServiceState {
   Loaded = 'Loaded',
 }
 
-function orderSortDate(order: Order): string {
+export function orderSortDate(order: Order): string {
   switch (order.ilcAppOrderKind) {
     case OrderKind.Squarespace:
       return order.createdOn;
@@ -144,84 +146,6 @@ export function compareEventsByStartDesc(a: IlcEvent, b: IlcEvent): number {
 export function sortEventsByStartDesc(events: IlcEvent[]): IlcEvent[] {
   return events.sort(compareEventsByStartDesc);
 }
-
-export type OrderSearchCriteriaTerm = {
-  kind: 'term';
-  searchField:
-    | 'orderId'
-    | 'docId'
-    | 'orderNumber'
-    | 'referenceNumber'
-    | 'id'
-    | 'customerEmail'
-    | 'email'
-    | 'lastName'
-    | 'billingAddress.lastName'
-    | 'memberDocId'
-    | 'ilcAppMemberDocId';
-  term: string;
-  statusFilter?: string;
-  kindFilter?: string;
-};
-
-export type OrderSearchCriteriaDateRange = {
-  kind: 'date';
-  startDate?: string; // YYYY-MM-DD
-  endDate?: string;   // YYYY-MM-DD
-  statusFilter?: string;
-  kindFilter?: string;
-};
-
-export type OrderSearchCriteria = OrderSearchCriteriaTerm | OrderSearchCriteriaDateRange;
-
-export type EventSearchCriteriaTerm = {
-  kind: 'term';
-  searchField:
-    | 'title'
-    | 'location'
-    | 'ownerEmails'
-    | 'leadingInstructorId'
-    | 'ownerDocId'
-    | 'memberDocId';
-  term: string;
-  statusFilter?: string;
-};
-
-export type EventSearchCriteriaDateRange = {
-  kind: 'date';
-  startDate?: string; // YYYY-MM-DD
-  endDate?: string;   // YYYY-MM-DD
-  statusFilter?: string;
-};
-
-export type EventSearchCriteria = EventSearchCriteriaTerm | EventSearchCriteriaDateRange;
-
-export type GradingSearchCriteriaTerm = {
-  kind: 'term';
-  searchField:
-    | 'studentMemberDocId'
-    | 'memberDocId'
-    | 'studentMemberId'
-    | 'memberId'
-    | 'gradingInstructorId'
-    | 'instructorId'
-    | 'studentName'
-    | 'orderId'
-    | string;
-  term: string;
-  statusFilter?: string;
-};
-
-export type GradingSearchCriteriaDateRange = {
-  kind: 'date';
-  startDate?: string; // YYYY-MM-DD
-  endDate?: string;   // YYYY-MM-DD
-  statusFilter?: string;
-};
-
-export type GradingSearchCriteria =
-  | GradingSearchCriteriaTerm
-  | GradingSearchCriteriaDateRange;
 
 @Injectable({
   providedIn: 'root',
@@ -354,15 +278,19 @@ export class DataManagerService implements OnDestroy {
   public emailTemplates = signal<EmailTemplates | null>(null);
   public mailSettings = signal<MailSettings>(initMailSettings());
   public countries = new SearchableSet<'id', CountryCode>(['name', 'id'], 'id');
-  public gradings = new SearchableSet<'docId', Grading>(
-    ['studentMemberId', 'gradingInstructorId', 'schoolId', 'status', 'level', 'notes', 'gradingEvent'],
-    'docId',
-  );
-  // The admin "Manage Gradings" list is paginated: we only subscribe to the most
-  // recent N gradings (one extra beyond the 50-row display window, so the UI can
-  // tell whether a "Show more" affordance is needed). `loadMoreGradings` grows
-  // this, which re-subscribes with a larger `limit()`.
-  gradingsQueryLimit = signal(51);
+  public gradings = new SyncedCollection<'docId', Grading>({
+    collectionPath: 'gradings',
+    cacheKey: 'admin_gradings',
+    idField: 'docId',
+    searchFields: ['studentMemberId', 'gradingInstructorId', 'schoolId', 'status', 'level', 'notes', 'gradingEvent'],
+    docConverter: firestoreDocToGrading,
+    sortFn: (a, b) => (b.lastUpdated || '').localeCompare(a.lastUpdated || ''),
+    enableRealtimeTail: true,
+    db: this.db,
+    syncService: this.syncService,
+    actionQueue: this.actionQueue,
+    networkState: this.networkState,
+  });
   public myGradingsAssessed = new SearchableSet<'docId', Grading>(
     ['studentMemberId', 'gradingInstructorId', 'schoolId', 'status', 'level', 'notes', 'gradingEvent'],
     'docId',
@@ -402,6 +330,7 @@ export class DataManagerService implements OnDestroy {
       'location',
       'city',
       'country',
+      'start',
       'leadingInstructorName',
       'schoolName',
       'status',
@@ -547,7 +476,6 @@ export class DataManagerService implements OnDestroy {
   private visibilityListener: (() => void) | null = null;
   private pageShowListener: ((event: PageTransitionEvent) => void) | null = null;
   private lastForegroundSyncAt = 0;
-  private myOrdersListenerErrored = false;
   private myVideoGrantsListenerErrored = false;
   private myGradingsListenerErrored = false;
   private countryCodesListenerErrored = false;
@@ -584,9 +512,12 @@ export class DataManagerService implements OnDestroy {
         this.updateMyGradingsAssessedSync(user);
         if (user.isAdmin) {
           this.updateOrdersSync();
+          this.updateGradingsSync();
         } else {
           this.orders.stopRealtimeSync();
           this.orders.setEntries([]);
+          this.gradings.stopRealtimeSync();
+          this.gradings.setEntries([]);
         }
       } else {
         this.members.stopRealtimeSync();
@@ -596,6 +527,8 @@ export class DataManagerService implements OnDestroy {
         this.updateMyGradingsAssessedSync(null);
         this.orders.stopRealtimeSync();
         this.orders.setEntries([]);
+        this.gradings.stopRealtimeSync();
+        this.gradings.setEntries([]);
       }
     });
 
@@ -630,20 +563,6 @@ export class DataManagerService implements OnDestroy {
       this.updateEmailTemplatesSync(adminOnlyUser);
       this.updateMailSettingsSync(adminOnlyUser);
       this.updateVideosSync(adminOnlyUser);
-    });
-
-    // Admin "Manage Gradings" subscription, kept separate so it can re-subscribe
-    // when the page size (`gradingsQueryLimit`) grows without tearing down every
-    // other snapshot. Reads the user + limit signals synchronously so the effect
-    // re-runs on login/logout and on "Show more".
-    effect(() => {
-      const isAuthReady = this.firebaseService.isAuthReady();
-      const user = this.firebaseService.user();
-      const queryLimit = this.gradingsQueryLimit();
-      if (!isAuthReady && user) {
-        return;
-      }
-      this.updateGradingsSync(user, queryLimit);
     });
 
     // Reactive effect for My Gradings: re-subscribes whenever the member's
@@ -783,47 +702,32 @@ export class DataManagerService implements OnDestroy {
     }
   }
 
-  private myOrdersUnsubscribe: (() => void) | null = null;
+  private myOrdersMemberDocId = signal<string>('');
+  private myOrdersQuery = createLiveQuery<MemberOrder>(
+    () => {
+      const memberDocId = this.myOrdersMemberDocId();
+      if (!memberDocId) return null;
+      return {
+        cacheKey: `my_orders_${memberDocId}`,
+        firestoreQuery: query(
+          collection(this.db, 'members', memberDocId, 'orders'),
+          orderBy('date', 'desc'),
+        ),
+        docConverter: firestoreDocToMemberOrder,
+      };
+    },
+    {
+      targetSet: this.myOrders,
+      syncService: this.syncService,
+      label: 'myOrders',
+    },
+  );
   private myVideoGrantsUnsubscribe: (() => void) | null = null;
   private myEmailVideoGrantsUnsubscribe: (() => void) | null = null;
 
   public listenToMemberOrders(memberDocId: string) {
-    if (this.myOrdersUnsubscribe) {
-      this.myOrdersUnsubscribe();
-      this.myOrdersUnsubscribe = null;
-    }
-    this.myOrdersListenerErrored = false;
-
-    if (!memberDocId) {
-      this.myOrders.setEntries([]);
-      return;
-    }
-
-    const cacheKey = `my_orders_${memberDocId}`;
-    void this.syncService.loadCachedData(cacheKey, this.myOrders);
-
-    const ordersSubcollection = collection(
-      this.db,
-      'members',
-      memberDocId,
-      'orders',
-    );
-    const q = query(ordersSubcollection, orderBy('date', 'desc'));
-
-    this.myOrdersUnsubscribe = onSnapshot(
-      q,
-      (snapshot) => {
-        this.myOrdersListenerErrored = false;
-        const orders = snapshot.docs.map(firestoreDocToMemberOrder);
-        this.myOrders.setEntries(orders);
-        void this.syncService.saveCachedBundle(cacheKey, orders);
-      },
-      (error) => {
-        this.myOrdersListenerErrored = true;
-        console.error('Error listening to member orders:', error);
-        this.myOrders.setError(error.message);
-      },
-    );
+    this.myOrdersMemberDocId.set(memberDocId || '');
+    this.myOrdersQuery.syncNow();
   }
 
   public async getMemberOrderById(
@@ -948,11 +852,11 @@ export class DataManagerService implements OnDestroy {
       this.countryCodesListenerErrored ||
         this.systemTagsListenerErrored ||
         !this.mailSettingsUnsubscribe ||
-        (isAuthed && user?.isAdmin && (!this.countersUnsubscribe || !this.emailTemplatesUnsubscribe || !this.gradingsUnsubscribe)) ||
-        (isAuthed && user?.member?.docId && this.myOrdersListenerErrored) ||
+        (isAuthed && user?.isAdmin && (!this.countersUnsubscribe || !this.emailTemplatesUnsubscribe)) ||
+        (isAuthed && user?.member?.docId && !this.myOrdersQuery.isHealthy()) ||
         (isAuthed && (user?.member?.docId || user?.firebaseUser?.email) && this.myVideoGrantsListenerErrored) ||
         (isAuthed && user?.member?.docId && (user.member.gradingDocIds?.length ?? 0) > 0 && this.myGradingsListenerErrored) ||
-        (isAuthed && user?.member?.instructorId && user?.member?.docId && !this.myGradingsAssessedUnsubscribe),
+        (isAuthed && user?.member?.instructorId && user?.member?.docId && !this.myGradingsAssessedQuery.isHealthy()),
     );
 
     const hasPendingCollectionRetry = Boolean(
@@ -960,7 +864,8 @@ export class DataManagerService implements OnDestroy {
         (isAuthed &&
           user?.isAdmin &&
           typeof this.syncService.isDeltaWatcherHealthy === 'function' &&
-          !this.syncService.isDeltaWatcherHealthy(this.members.currentCacheKey)),
+          (!this.syncService.isDeltaWatcherHealthy(this.members.currentCacheKey) ||
+            !this.syncService.isDeltaWatcherHealthy(this.gradings.currentCacheKey))),
     );
 
     const now = Date.now();
@@ -992,21 +897,19 @@ export class DataManagerService implements OnDestroy {
       syncTasks.push(this.updateMyStudentsSync(user));
       if (user.isAdmin) {
         syncTasks.push(this.updateOrdersSync());
+        syncTasks.push(this.updateGradingsSync());
         if (!this.countersUnsubscribe) {
           this.updateCountersSync({ isAdmin: true } as UserDetails);
         }
         if (!this.emailTemplatesUnsubscribe) {
           this.updateEmailTemplatesSync({ isAdmin: true } as UserDetails);
         }
-        if (!this.gradingsUnsubscribe) {
-          this.updateGradingsSync(user, this.gradingsQueryLimit());
-        }
       }
-      if (user.member.instructorId && user.member.docId && !this.myGradingsAssessedUnsubscribe) {
-        this.updateMyGradingsAssessedSync(user);
+      if (user.member.instructorId && user.member.docId && !this.myGradingsAssessedQuery.isHealthy()) {
+        this.myGradingsAssessedQuery.retry();
       }
-      if (user.member.docId && this.myOrdersListenerErrored) {
-        this.listenToMemberOrders(user.member.docId);
+      if (user.member.docId && !this.myOrdersQuery.isHealthy()) {
+        this.myOrdersQuery.retry();
       }
       if ((user.member.docId || user.firebaseUser?.email) && this.myVideoGrantsListenerErrored) {
         this.listenToMemberVideoGrants(user.member.docId || '', user.firebaseUser?.email || '');
@@ -1132,7 +1035,8 @@ export class DataManagerService implements OnDestroy {
         onUpdate?.(fresh);
       },
       () => {
-        this.gradings.delete(cleanDocId);
+        this.gradings.deleteLocal(cleanDocId);
+        void this.syncService.deleteCachedEntry(this.gradings.currentCacheKey, 'docId', cleanDocId);
         this.myGradings.delete(cleanDocId);
         this.myGradingsAssessed.delete(cleanDocId);
         onUpdate?.(null);
@@ -1264,21 +1168,10 @@ export class DataManagerService implements OnDestroy {
     this.snapshotsToUnsubscribe = [];
     this.myGradingsUnsubscribes.forEach((unsubscribe) => unsubscribe());
     this.myGradingsUnsubscribes = [];
-    if (this.myGradingsAssessedUnsubscribe) {
-      this.myGradingsAssessedUnsubscribe();
-      this.myGradingsAssessedUnsubscribe = null;
-    }
-    this.myGradingsAssessedDocId = null;
-    if (this.myOrdersUnsubscribe) {
-      this.myOrdersUnsubscribe();
-      this.myOrdersUnsubscribe = null;
-    }
+    this.myGradingsAssessedQuery.destroy();
+    this.myOrdersQuery.destroy();
     this.stopMyVideoGrantsListeners();
-    if (this.gradingsUnsubscribe) {
-      this.gradingsUnsubscribe();
-      this.gradingsUnsubscribe = null;
-    }
-    this.gradingsSubscribedLimit = null;
+    this.gradings.stopRealtimeSync();
     if (this.countersUnsubscribe) {
       this.countersUnsubscribe();
       this.countersUnsubscribe = null;
@@ -1356,395 +1249,11 @@ export class DataManagerService implements OnDestroy {
     return this.products;
   }
 
-  async getRecentOrders(limitCount: number = 1000, status?: string, kindFilter?: string): Promise<Order[]> {
-    if (this.orders.entries().length > 0) {
-      let filtered = this.orders.entries();
-      if (status) {
-        filtered = filtered.filter((o) => o.ilcAppOrderStatus === status);
-      }
-      if (kindFilter === 'squarespace') {
-        filtered = filtered.filter((o) => o.ilcAppOrderKind === OrderKind.Squarespace);
-      }
-      return filtered.slice(0, limitCount);
-    }
-    try {
-      let q = query(
-        this.ordersCollection,
-        orderBy('lastUpdated', 'desc'),
-        limit(limitCount),
-      );
-      
-      if (status) {
-        q = query(q, where('ilcAppOrderStatus', '==', status));
-      }
-      if (kindFilter === 'squarespace') {
-        q = query(q, where('ilcAppOrderKind', '==', OrderKind.Squarespace));
-      }
-      
-      const snapshot = await getDocs(q);
-      return sortOrdersByDateDesc(snapshot.docs.map(firestoreDocToOrder));
-    } catch (error: any) {
-      console.error('Failed to get recent orders', error);
-      return [];
-    }
-  }
-
-  async searchOrders(criteria: OrderSearchCriteria): Promise<Order[]> {
-    const status = criteria.statusFilter;
-    const kindFilter = criteria.kindFilter;
-
-    if (this.orders.entries().length > 0) {
-      if (criteria.kind === 'term') {
-        const term = criteria.term.trim().toLowerCase();
-        const field = criteria.searchField;
-        if (!term) return [];
-
-        let results = this.orders.entries().filter((o) => {
-          const recO = o as Record<string, unknown>;
-          if (field === 'email' || field === 'customerEmail') {
-            const ce = (('customerEmail' in o && typeof o.customerEmail === 'string' ? o.customerEmail : '') || '').toLowerCase();
-            const em = (('email' in o && typeof o.email === 'string' ? o.email : '') || '').toLowerCase();
-            return ce.includes(term) || em.includes(term);
-          } else if (field === 'memberDocId' || field === 'ilcAppMemberDocId') {
-            const mid = (('ilcAppMemberDocId' in o && typeof o.ilcAppMemberDocId === 'string' ? o.ilcAppMemberDocId : '') || '').toLowerCase();
-            return mid === term;
-          } else if (field === 'orderNumber') {
-            const on = ('orderNumber' in o && typeof o.orderNumber === 'string' ? o.orderNumber : '') || '';
-            return on.toLowerCase().includes(term);
-          } else if (field === 'referenceNumber') {
-            const rn = ('referenceNumber' in o && typeof o.referenceNumber === 'string' ? o.referenceNumber : '') || '';
-            return rn.toLowerCase().includes(term);
-          } else if (field === 'orderId' || field === 'docId') {
-            return o.docId.toLowerCase().includes(term);
-          } else if (field === 'id') {
-            const id = ('id' in o && typeof o.id === 'string' ? o.id : '') || '';
-            return id.toLowerCase().includes(term) || o.docId.toLowerCase().includes(term);
-          } else if (field === 'lastName' || field === 'billingAddress.lastName') {
-            const ln = (('lastName' in o && typeof o.lastName === 'string' ? o.lastName : '') ||
-              ('billingAddress' in o && o.billingAddress && typeof o.billingAddress === 'object' && 'lastName' in o.billingAddress ? String((o.billingAddress as Record<string, unknown>)['lastName'] || '') : '')).toLowerCase();
-            return ln.includes(term);
-          } else {
-            const val = String(recO[field] || '').toLowerCase();
-            return val.includes(term);
-          }
-        });
-
-        if (status) {
-          results = results.filter((o) => o.ilcAppOrderStatus === status);
-        }
-        if (kindFilter === 'squarespace') {
-          results = results.filter((o) => o.ilcAppOrderKind === OrderKind.Squarespace);
-        }
-
-        return sortOrdersByDateDesc(results);
-      } else if (criteria.kind === 'date') {
-        let results = this.orders.entries().filter((o) => {
-          const orderDate = orderSortDate(o);
-          if (criteria.startDate && (!orderDate || orderDate < criteria.startDate)) return false;
-          if (criteria.endDate && (!orderDate || orderDate > criteria.endDate + 'T23:59:59.999Z')) return false;
-          return true;
-        });
-
-        if (status) {
-          results = results.filter((o) => o.ilcAppOrderStatus === status);
-        }
-        if (kindFilter === 'squarespace') {
-          results = results.filter((o) => o.ilcAppOrderKind === OrderKind.Squarespace);
-        }
-
-        return sortOrdersByDateDesc(results);
-      }
-    }
-
-    if (criteria.kind === 'term') {
-      const term = criteria.term.trim();
-      const field = criteria.searchField;
-      if (!term) return [];
-
-      const results = new Map<string, Order>();
-
-      if (field === 'email' || field === 'customerEmail') {
-        // Emails are stored normalised (lower-case); also match the raw term for
-        // orders written before the normalize-emails backfill.
-        const emailTerms = Array.from(new Set([normalizeEmail(term), term]));
-        const qCustomer = query(this.ordersCollection, where('customerEmail', 'in', emailTerms));
-        const qEmail = query(this.ordersCollection, where('email', 'in', emailTerms));
-        const [snapC, snapE] = await Promise.all([getDocs(qCustomer), getDocs(qEmail)]);
-        snapC.docs.forEach((docSnap) => {
-          const order = firestoreDocToOrder(docSnap as unknown as GenericFsDoc);
-          results.set(order.docId, order);
-        });
-        snapE.docs.forEach((docSnap) => {
-          const order = firestoreDocToOrder(docSnap as unknown as GenericFsDoc);
-          results.set(order.docId, order);
-        });
-      } else if (field === 'memberDocId' || field === 'ilcAppMemberDocId') {
-        const q = query(this.ordersCollection, where('ilcAppMemberDocId', '==', term));
-        const snap = await getDocs(q);
-        snap.docs.forEach((docSnap) => {
-          const order = firestoreDocToOrder(docSnap as unknown as GenericFsDoc);
-          results.set(order.docId, order);
-        });
-      } else if (field === 'orderId' || field === 'docId') {
-        try {
-          const directDoc = await getDoc(doc(this.ordersCollection, term));
-          if (directDoc.exists()) {
-            const order = firestoreDocToOrder(directDoc as unknown as GenericFsDoc);
-            results.set(order.docId, order);
-          }
-        } catch {
-          // Ignore invalid doc reference errors
-        }
-      } else {
-        if (field === 'id') {
-          try {
-            const directDoc = await getDoc(doc(this.ordersCollection, term));
-            if (directDoc.exists()) {
-              const order = firestoreDocToOrder(directDoc as unknown as GenericFsDoc);
-              results.set(order.docId, order);
-            }
-          } catch {
-            // Ignore
-          }
-        }
-        // Search only the specifically requested field
-        let q = query(this.ordersCollection, where(field, '==', term));
-
-        if (status) {
-          q = query(q, where('ilcAppOrderStatus', '==', status));
-        }
-        if (kindFilter === 'squarespace') {
-          q = query(q, where('ilcAppOrderKind', '==', OrderKind.Squarespace));
-        }
-
-        const snap = await getDocs(q);
-        snap.docs.forEach((docSnap) => {
-          const order = firestoreDocToOrder(docSnap as unknown as GenericFsDoc);
-          results.set(order.docId, order);
-        });
-      }
-
-      let orderList = Array.from(results.values());
-      if (status) {
-        orderList = orderList.filter((o) => o.ilcAppOrderStatus === status);
-      }
-      if (kindFilter === 'squarespace') {
-        orderList = orderList.filter((o) => o.ilcAppOrderKind === OrderKind.Squarespace);
-      }
-
-      return sortOrdersByDateDesc(orderList);
-    } else if (criteria.kind === 'date') {
-      let qSquareSpace = query(this.ordersCollection);
-      let qSheetsImport = query(this.ordersCollection);
-
-      if (criteria.startDate) {
-        qSquareSpace = query(qSquareSpace, where('createdOn', '>=', criteria.startDate));
-        qSheetsImport = query(qSheetsImport, where('datePaid', '>=', criteria.startDate));
-      }
-
-      if (criteria.endDate) {
-        // createdOn is an ISO string, so we append the end of the day
-        qSquareSpace = query(qSquareSpace, where('createdOn', '<=', criteria.endDate + 'T23:59:59.999Z'));
-        // datePaid is YYYY-MM-DD
-        qSheetsImport = query(qSheetsImport, where('datePaid', '<=', criteria.endDate));
-      }
-
-      qSquareSpace = query(qSquareSpace, orderBy('createdOn', 'desc'), limit(500));
-      qSheetsImport = query(qSheetsImport, orderBy('datePaid', 'desc'), limit(500));
-
-      try {
-        const [snapS, snapH] = await Promise.all([getDocs(qSquareSpace), getDocs(qSheetsImport)]);
-        const results: Order[] = [];
-
-        snapS.docs.forEach((docSnap) => results.push(firestoreDocToOrder(docSnap as unknown as GenericFsDoc)));
-        snapH.docs.forEach((docSnap) => results.push(firestoreDocToOrder(docSnap as unknown as GenericFsDoc)));
-
-        return sortOrdersByDateDesc(results);
-      } catch (error) {
-        console.error('Error searching orders by date bounds:', error);
-        return [];
-      }
-    }
-
-    return [];
-  }
-
-  async getRecentEvents(limitCount: number = 100, status?: string): Promise<IlcEvent[]> {
-    if (this.events.entries().length > 0) {
-      let evs = this.events.entries();
-      if (status) {
-        evs = evs.filter((e) => e.status === status);
-      }
-      evs = [...evs].sort((a, b) => (b.lastUpdated || '').localeCompare(a.lastUpdated || ''));
-      return evs.slice(0, limitCount);
-    }
-    try {
-      let q = query(
-        this.eventsCollection,
-        orderBy('lastUpdated', 'desc'),
-        limit(limitCount),
-      );
-      
-      if (status) {
-        q = query(q, where('status', '==', status));
-      }
-      
-      const recentPromise = getDocs(q);
-
-      // When no status filter is active, also fetch all proposed events so
-      // they always surface on the default page even if they haven't been
-      // recently updated.
-      if (!status) {
-        const proposedQ = query(
-          this.eventsCollection,
-          where('status', '==', EventStatus.Proposed),
-        );
-        const [recentSnap, proposedSnap] = await Promise.all([recentPromise, getDocs(proposedQ)]);
-        const merged = new Map<string, IlcEvent>();
-        for (const d of recentSnap.docs) {
-          merged.set(d.id, { ...initEvent(), ...d.data(), docId: d.id } as IlcEvent);
-        }
-        for (const d of proposedSnap.docs) {
-          merged.set(d.id, { ...initEvent(), ...d.data(), docId: d.id } as IlcEvent);
-        }
-        return Array.from(merged.values());
-      }
-
-      const snapshot = await recentPromise;
-      return snapshot.docs.map(d => ({ ...initEvent(), ...d.data(), docId: d.id } as IlcEvent));
-    } catch (error: any) {
-      console.error('Failed to get recent events', error);
-      return [];
-    }
-  }
-
   async getEvents(limitCount: number = 500): Promise<IlcEvent[]> {
-    return this.getRecentEvents(limitCount);
-  }
-
-  async searchEvents(criteria: EventSearchCriteria): Promise<IlcEvent[]> {
-    const status = criteria.statusFilter;
-
-    if (this.events.entries().length > 0) {
-      if (criteria.kind === 'term') {
-        const term = criteria.term.trim().toLowerCase();
-        const field = criteria.searchField;
-        if (!term) return [];
-
-        let results = this.events.entries().filter((e) => {
-          if (field === 'ownerEmails') {
-            return (e.ownerEmails || []).some((em) => em.toLowerCase().includes(term));
-          } else if (field === 'ownerDocId' || field === 'memberDocId') {
-            return (
-              (e.ownerDocId || '').toLowerCase() === term ||
-              (e.managerDocIds || []).some((mId) => mId.toLowerCase() === term)
-            );
-          } else {
-            const val = String((e as Record<string, unknown>)[field] || '').toLowerCase();
-            return val.includes(term);
-          }
-        });
-
-        if (status) {
-          results = results.filter((e) => e.status === status);
-        }
-        return results;
-      } else if (criteria.kind === 'date') {
-        let results = this.events.entries().filter((e) => {
-          if (criteria.startDate && (!e.start || e.start < criteria.startDate)) return false;
-          if (criteria.endDate && (!e.start || e.start > criteria.endDate + 'T23:59:59.999Z')) return false;
-          return true;
-        });
-
-        if (status) {
-          results = results.filter((e) => e.status === status);
-        }
-        return sortEventsByStartDesc(results);
-      }
+    if (this.events.entries().length === 0) {
+      await this.updateEventsSync();
     }
-
-    if (criteria.kind === 'term') {
-      const term = criteria.term.trim();
-      const field = criteria.searchField;
-      if (!term) return [];
-
-      let results: IlcEvent[] = [];
-      if (field === 'ownerEmails') {
-        // ownerEmails/managerEmails are stored normalised; also match the raw term
-        // for events written before the normalize-emails backfill.
-        const emailTerms = Array.from(new Set([normalizeEmail(term), term]));
-        const qOwner = query(this.eventsCollection, where('ownerEmails', 'array-contains-any', emailTerms));
-        const qManager = query(this.eventsCollection, where('managerEmails', 'array-contains-any', emailTerms));
-        const [snapOwner, snapManager] = await Promise.all([
-          getDocs(qOwner),
-          getDocs(qManager),
-        ]);
-        const merged = new Map<string, IlcEvent>();
-        for (const d of snapOwner.docs) {
-          merged.set(d.id, { ...initEvent(), ...d.data(), docId: d.id } as IlcEvent);
-        }
-        for (const d of snapManager.docs) {
-          merged.set(d.id, { ...initEvent(), ...d.data(), docId: d.id } as IlcEvent);
-        }
-        results = Array.from(merged.values());
-      } else if (field === 'ownerDocId' || field === 'memberDocId') {
-        const qOwner = query(this.eventsCollection, where('ownerDocId', '==', term));
-        const qManager = query(this.eventsCollection, where('managerDocIds', 'array-contains', term));
-        const [snapOwner, snapManager] = await Promise.all([
-          getDocs(qOwner),
-          getDocs(qManager),
-        ]);
-        const merged = new Map<string, IlcEvent>();
-        for (const d of snapOwner.docs) {
-          merged.set(d.id, { ...initEvent(), ...d.data(), docId: d.id } as IlcEvent);
-        }
-        for (const d of snapManager.docs) {
-          merged.set(d.id, { ...initEvent(), ...d.data(), docId: d.id } as IlcEvent);
-        }
-        results = Array.from(merged.values());
-      } else {
-        let q = query(this.eventsCollection, where(field, '==', term));
-        if (status) {
-          q = query(q, where('status', '==', status));
-        }
-        const snap = await getDocs(q);
-        results = snap.docs.map(d => ({ ...initEvent(), ...d.data(), docId: d.id } as IlcEvent));
-      }
-
-      if (status && (field === 'ownerEmails' || field === 'ownerDocId' || field === 'memberDocId')) {
-        results = results.filter((e) => e.status === status);
-      }
-      return results;
-    } else if (criteria.kind === 'date') {
-      let q = query(this.eventsCollection);
-
-      if (criteria.startDate) {
-        q = query(q, where('start', '>=', criteria.startDate));
-      }
-
-      if (criteria.endDate) {
-        q = query(q, where('start', '<=', criteria.endDate + 'T23:59:59.999Z'));
-      }
-
-      q = query(q, orderBy('start', 'desc'), limit(500));
-
-      try {
-        const snap = await getDocs(q);
-        let results = snap.docs.map(d => ({ ...initEvent(), ...d.data(), docId: d.id } as IlcEvent));
-        // Apply the status filter client-side: adding `where('status', '==', …)`
-        // to the date-range query would require a composite index, so filter the
-        // fetched page instead.
-        if (status) {
-          results = results.filter((e) => e.status === status);
-        }
-        return results;
-      } catch (error) {
-        console.error('Error searching events by date bounds:', error);
-        return [];
-      }
-    }
-
-    return [];
+    return this.events.entries().slice(0, limitCount);
   }
 
   async getOrderByIdOrRef(idOrRef: string): Promise<Order | undefined> {
@@ -2252,192 +1761,37 @@ export class DataManagerService implements OnDestroy {
     );
   }
 
-  private gradingsUnsubscribe: (() => void) | null = null;
-  private gradingsSubscribedLimit: number | null = null;
-
-  updateGradingsSync(user: UserDetails | null, queryLimit: number) {
-    if (
-      user?.isAdmin &&
-      this.gradingsUnsubscribe &&
-      this.gradingsSubscribedLimit === queryLimit
-    ) {
-      return;
-    }
-    // Tear down any previous subscription first so growing the page size (or a
-    // login/logout) doesn't leave a stale listener attached.
-    if (this.gradingsUnsubscribe) {
-      this.gradingsUnsubscribe();
-      this.gradingsUnsubscribe = null;
-    }
-    this.gradingsSubscribedLimit = null;
-    if (user?.isAdmin) {
-      this.gradingsSubscribedLimit = queryLimit;
-      const gradingsCollection = collection(this.db, 'gradings');
-      const q = query(gradingsCollection, orderBy('lastUpdated', 'desc'), limit(queryLimit));
-      this.gradingsUnsubscribe = onSnapshot(
-        q,
-        (snapshot) => {
-          const gradingsList = snapshot.docs.map(firestoreDocToGrading);
-          this.gradings.setEntries(gradingsList);
-        },
-        (error) => {
-          console.error('Error fetching gradings:', error);
-          this.gradings.setError(error.message);
-          this.gradingsUnsubscribe = null;
-          this.gradingsSubscribedLimit = null;
-        },
-      );
-    } else {
-      this.gradings.setEntries([]);
-    }
+  async updateGradingsSync(forceFullRefresh = false) {
+    await this.gradings.sync(forceFullRefresh);
+    return this.gradings;
   }
 
-  // Grow the admin gradings page size, re-subscribing to pull the next page. The
-  // effect watching `gradingsQueryLimit` handles the re-subscription.
-  loadMoreGradings() {
-    this.gradingsQueryLimit.update((n) => n + 50);
-  }
-
-  // Fetch every grading matching a given event date + primary grading instructor,
-  // used when opening an "implicit event" group so the filtered view is complete
-  // even when the paginated list only loaded part of the day. Queries the admin
-  // top-level `gradings` collection, or an instructor's `gradings` subcollection
-  // when `instructorMemberDocId` is provided.
-  async searchGradingsByDateAndInstructor(
-    date: string,
-    instructorId: string,
-    opts?: { instructorMemberDocId?: string },
-  ): Promise<Grading[]> {
-    if (!date || !instructorId) return [];
-    const gradingsRef = opts?.instructorMemberDocId
-      ? collection(this.db, `instructors/${opts.instructorMemberDocId}/gradings`)
-      : collection(this.db, 'gradings');
-    const q = query(
-      gradingsRef,
-      where('gradingEventDate', '==', date),
-      where('gradingInstructorId', '==', instructorId),
-    );
-    const snapshot = await getDocs(q);
-    return snapshot.docs.map(firestoreDocToGrading);
-  }
-
-  async searchGradings(criteria: GradingSearchCriteria): Promise<Grading[]> {
-    const status = criteria.statusFilter;
-
-    if (criteria.kind === 'term') {
-      const term = criteria.term.trim();
-      const field = criteria.searchField;
-      if (!term) return [];
-
-      const results = new Map<string, Grading>();
-
-      if (field === 'studentMemberDocId' || field === 'memberDocId') {
-        let qDoc = query(
-          collection(this.db, 'gradings'),
-          where('studentMemberDocId', '==', term),
-        );
-        const snap = await getDocs(qDoc);
-        snap.docs.forEach((d) => results.set(d.id, firestoreDocToGrading(d)));
-      } else if (field === 'studentMemberId' || field === 'memberId') {
-        let qId = query(
-          collection(this.db, 'gradings'),
-          where('studentMemberId', '==', term),
-        );
-        const snap = await getDocs(qId);
-        snap.docs.forEach((d) => results.set(d.id, firestoreDocToGrading(d)));
-      } else if (field === 'gradingInstructorId' || field === 'instructorId') {
-        const qLead = query(
-          collection(this.db, 'gradings'),
-          where('gradingInstructorId', '==', term),
-        );
-        const qMgr = query(
-          collection(this.db, 'gradings'),
-          where('gradingManagerIds', 'array-contains', term),
-        );
-        const [snapLead, snapMgr] = await Promise.all([
-          getDocs(qLead),
-          getDocs(qMgr),
-        ]);
-        snapLead.docs.forEach((d) => results.set(d.id, firestoreDocToGrading(d)));
-        snapMgr.docs.forEach((d) => results.set(d.id, firestoreDocToGrading(d)));
-      } else if (field === 'orderId') {
-        const qOrder = query(
-          collection(this.db, 'gradings'),
-          where('orderId', '==', term),
-        );
-        const snap = await getDocs(qOrder);
-        snap.docs.forEach((d) => results.set(d.id, firestoreDocToGrading(d)));
-      } else {
-        const q = query(
-          collection(this.db, 'gradings'),
-          where(field, '==', term),
-        );
-        const snap = await getDocs(q);
-        snap.docs.forEach((d) => results.set(d.id, firestoreDocToGrading(d)));
-      }
-
-      let gradingList = Array.from(results.values());
-      if (status) {
-        gradingList = gradingList.filter((g) => g.status === status);
-      }
-      return gradingList;
-    } else if (criteria.kind === 'date') {
-      let q = query(collection(this.db, 'gradings'));
-      if (criteria.startDate) {
-        q = query(q, where('gradingEventDate', '>=', criteria.startDate));
-      }
-      if (criteria.endDate) {
-        q = query(q, where('gradingEventDate', '<=', criteria.endDate));
-      }
-      q = query(q, orderBy('gradingEventDate', 'desc'), limit(500));
-      const snap = await getDocs(q);
-      let results = snap.docs.map(firestoreDocToGrading);
-      if (status) {
-        results = results.filter((g) => g.status === status);
-      }
-      return results;
-    }
-    return [];
-  }
-
-  private myGradingsAssessedUnsubscribe: (() => void) | null = null;
-  private myGradingsAssessedDocId: string | null = null;
+  private myGradingsAssessedDocId = signal<string | null>(null);
+  private myGradingsAssessedQuery = createLiveQuery<Grading>(
+    () => {
+      const nextDocId = this.myGradingsAssessedDocId();
+      if (!nextDocId) return null;
+      return {
+        cacheKey: `my_gradings_assessed_${nextDocId}`,
+        firestoreQuery: query(
+          collection(this.db, `instructors/${nextDocId}/gradings`),
+          orderBy('lastUpdated', 'desc'),
+        ),
+        docConverter: firestoreDocToGrading,
+      };
+    },
+    {
+      targetSet: this.myGradingsAssessed,
+      syncService: this.syncService,
+      label: 'myGradingsAssessed',
+    },
+  );
 
   updateMyGradingsAssessedSync(user: UserDetails | null) {
     const nextDocId =
       user?.member?.instructorId && user?.member?.docId ? user.member.docId : null;
-    if (nextDocId && nextDocId === this.myGradingsAssessedDocId && this.myGradingsAssessedUnsubscribe) {
-      return;
-    }
-
-    if (this.myGradingsAssessedUnsubscribe) {
-      this.myGradingsAssessedUnsubscribe();
-      this.myGradingsAssessedUnsubscribe = null;
-    }
-    this.myGradingsAssessedDocId = null;
-
-    if (nextDocId) {
-      this.myGradingsAssessedDocId = nextDocId;
-      const q = query(
-        collection(this.db, `instructors/${nextDocId}/gradings`),
-        orderBy('lastUpdated', 'desc'),
-      );
-      this.myGradingsAssessedUnsubscribe = onSnapshot(
-        q,
-        (snapshot) => {
-          const gradingsList = snapshot.docs.map(firestoreDocToGrading);
-          this.myGradingsAssessed.setEntries(gradingsList);
-        },
-        (error) => {
-          console.error('Error fetching my gradings assessed:', error);
-          this.myGradingsAssessed.setError(error.message);
-          this.myGradingsAssessedUnsubscribe = null;
-          this.myGradingsAssessedDocId = null;
-        },
-      );
-    } else {
-      this.myGradingsAssessed.setEntries([]);
-    }
+    this.myGradingsAssessedDocId.set(nextDocId);
+    this.myGradingsAssessedQuery.syncNow();
   }
 
   private myGradingsUnsubscribes: (() => void)[] = [];
@@ -3129,6 +2483,7 @@ export class DataManagerService implements OnDestroy {
       lastUpdated: new Date().toISOString(),
     };
     this.gradings.upsert(addedGrading);
+    await this.syncService.upsertCachedEntry(this.gradings.currentCacheKey, 'docId', addedGrading);
     return newDocRef;
   }
 
@@ -3204,14 +2559,16 @@ export class DataManagerService implements OnDestroy {
   /**
    * Optimistically apply a saved grading to whichever local cache currently
    * holds it, so a reactive view reflects the change immediately. The main
-   * `gradings` set (admins) updates live from its own snapshot, but the
-   * per-instructor `myGradingsAssessed` mirror only refreshes once the
-   * `onGradingUpdated` Cloud Function re-syncs it — so without this patch a
-   * grading manager's view would appear unchanged after saving. The next real
-   * snapshot reconciles any difference.
+   * `gradings` SyncedCollection (admins) also persists to IndexedDB, while the
+   * per-instructor `myGradingsAssessed` mirror refreshes in memory until
+   * `onGradingUpdated` re-syncs it.
    */
   applyLocalGradingUpdate(grading: Grading): void {
-    for (const set of [this.gradings, this.myGradings, this.myGradingsAssessed]) {
+    if (this.gradings.get(grading.docId) || this.firebaseService.user()?.isAdmin) {
+      this.gradings.upsert(grading);
+      void this.syncService.upsertCachedEntry(this.gradings.currentCacheKey, 'docId', grading);
+    }
+    for (const set of [this.myGradings, this.myGradingsAssessed]) {
       if (set.get(grading.docId)) set.upsert(grading);
     }
   }
@@ -3219,7 +2576,8 @@ export class DataManagerService implements OnDestroy {
   async deleteGrading(id: string): Promise<void> {
     await this.recordDeletionTombstone('gradings', id);
     await deleteDoc(doc(this.db, 'gradings', id));
-    this.gradings.delete(id);
+    this.gradings.deleteLocal(id);
+    await this.syncService.deleteCachedEntry(this.gradings.currentCacheKey, 'docId', id);
     this.myGradings.delete(id);
     this.myGradingsAssessed.delete(id);
   }
@@ -3991,6 +3349,9 @@ export class DataManagerService implements OnDestroy {
     if (res.stats.globalOrdersUpdated > 0) {
       bgTasks.push(this.updateOrdersSync());
     }
+    if (res.stats.gradingsTransferred > 0 && user?.isAdmin) {
+      bgTasks.push(this.updateGradingsSync());
+    }
     if (res.stats.eventsUpdated > 0) {
       bgTasks.push(this.updateEventsSync());
     }
@@ -4010,6 +3371,34 @@ export class DataManagerService implements OnDestroy {
   }
 
   // --- Uploads & Materials Management ---------------------------------------
+
+  /**
+   * Creates a live, IndexedDB-cached query for a member's uploaded materials
+   * (`/members/{memberDocId}/uploads`), sorted newest first by date or createdAt.
+   */
+  createMemberUploadsQuery(
+    memberDocId: () => string,
+    injector?: Injector,
+  ): LiveQueryHandle<UploadItem> {
+    return createLiveQuery<UploadItem>(
+      () => {
+        const id = memberDocId();
+        if (!id) return null;
+        return {
+          cacheKey: `my_uploads_${id}`,
+          firestoreQuery: query(collection(this.db, 'members', id, 'uploads')),
+          docConverter: firestoreDocToUploadItem,
+          transform: (items) =>
+            [...items].sort((a, b) => (b.date || b.createdAt).localeCompare(a.date || a.createdAt)),
+        };
+      },
+      {
+        syncService: this.syncService,
+        injector,
+        label: 'myUploads',
+      },
+    );
+  }
 
   /**
    * Fetches all uploaded materials for a specific member from their subcollection.
@@ -4971,6 +4360,8 @@ export class DataManagerService implements OnDestroy {
       this.products.setEntries([]);
     } else if (key === 'admin_orders') {
       this.orders.setEntries([]);
+    } else if (key === 'admin_gradings') {
+      this.gradings.setEntries([]);
     } else if (key === 'public_instructors') {
       this.instructors.setEntries([]);
     }
@@ -4985,6 +4376,7 @@ export class DataManagerService implements OnDestroy {
     this.myStudents.setEntries([]);
     this.myGradingsAssessed.setEntries([]);
     this.orders.setEntries([]);
+    this.gradings.setEntries([]);
     this.instructors.setEntries([]);
   }
 
@@ -5000,6 +4392,7 @@ export class DataManagerService implements OnDestroy {
     ];
     if (user.isAdmin) {
       promises.push(this.updateOrdersSync(true));
+      promises.push(this.updateGradingsSync(true));
     }
     await Promise.all(promises);
   }

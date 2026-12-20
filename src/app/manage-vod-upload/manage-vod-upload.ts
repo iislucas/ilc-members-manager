@@ -214,6 +214,10 @@ export class ManageVodUploadComponent implements OnInit {
       const seriesList = this.availableSeries();
       this.seriesSet.setEntries(seriesList);
     });
+    effect(() => {
+      const events = this.dataService.events?.entries() ?? [];
+      this.eventsSet.setEntries(events);
+    });
   }
 
   // Total summary of selected files
@@ -226,10 +230,7 @@ export class ManageVodUploadComponent implements OnInit {
   });
 
   ngOnInit(): void {
-    // Load events into autocomplete set
-    this.dataService.getRecentEvents(100).then((events: IlcEvent[]) => {
-      this.eventsSet.setEntries(events);
-    });
+    // Events are mirrored reactively from dataService.events in the constructor effect.
   }
 
   @HostListener('window:beforeunload', ['$event'])

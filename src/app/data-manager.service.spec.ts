@@ -57,7 +57,7 @@ vi.mock('firebase/functions', () => ({
   httpsCallable: vi.fn(),
 }));
 
-describe('DataManagerService - searchEvents', () => {
+describe('DataManagerService', () => {
   let service: DataManagerService;
   let app: FirebaseApp;
 
@@ -109,28 +109,15 @@ describe('DataManagerService - searchEvents', () => {
     }
   });
 
-  it('searchEvents should query both ownerEmails and managerEmails when searching by ownerEmails', async () => {
-    const mockDocsOwner = [{ id: 'ev1', data: () => ({ title: 'Event 1', ownerEmails: ['test@example.com'], managerEmails: [], status: 'listed' }) }];
-    const mockDocsManager = [{ id: 'ev2', data: () => ({ title: 'Event 2', ownerEmails: [], managerEmails: ['test@example.com'], status: 'listed' }) }];
+  it('getEvents returns entries from synced events collection without one-shot search queries', async () => {
+    service.events.setEntries([
+      { docId: 'ev1', title: 'Event 1', start: '2026-05-01', status: 'listed' } as never,
+      { docId: 'ev2', title: 'Event 2', start: '2026-04-01', status: 'listed' } as never,
+    ]);
 
-    const getDocsMock = vi.mocked(getDocs);
-    getDocsMock
-      .mockResolvedValueOnce({ docs: mockDocsOwner } as any)
-      .mockResolvedValueOnce({ docs: mockDocsManager } as any);
-
-    const results = await service.searchEvents({
-      kind: 'term',
-      searchField: 'ownerEmails',
-      term: 'test@example.com',
-      statusFilter: 'listed',
-    });
-
-    expect(results).toHaveLength(2);
-    expect(results.map(r => r.docId)).toContain('ev1');
-    expect(results.map(r => r.docId)).toContain('ev2');
-
-    // Confirm that two queries were made with the expected filters
-    expect(getDocsMock).toHaveBeenCalledTimes(2);
+    const results = await service.getEvents(1);
+    expect(results).toHaveLength(1);
+    expect(results[0].docId).toBe('ev1');
   });
 
   it('getMemberUploads should query member uploads and return sorted items', async () => {
@@ -1072,8 +1059,8 @@ describe('DataManagerService - searchEvents', () => {
     });
   });
 
-  describe('searchOrders', () => {
-    it('searches by orderId in-memory when orders are loaded', async () => {
+  describe('getOrderByIdOrRef', () => {
+    it('finds orders by docId in-memory when orders are loaded', async () => {
       service.orders.setEntries([
         {
           docId: 'DQJCygchO8qG71QaEDPK',
@@ -1093,17 +1080,11 @@ describe('DataManagerService - searchEvents', () => {
         } as never,
       ]);
 
-      const results = await service.searchOrders({
-        kind: 'term',
-        searchField: 'orderId',
-        term: 'DQJCygchO8qG71QaEDPK',
-      });
-
-      expect(results).toHaveLength(1);
-      expect(results[0].docId).toBe('DQJCygchO8qG71QaEDPK');
+      const result = await service.getOrderByIdOrRef('DQJCygchO8qG71QaEDPK');
+      expect(result?.docId).toBe('DQJCygchO8qG71QaEDPK');
     });
 
-    it('searches by orderId directly via Firestore getDoc when in-memory cache is empty', async () => {
+    it('falls back to Firestore getDoc when in-memory cache is empty', async () => {
       service.orders.setEntries([]);
 
       const mockOrderDoc = {
@@ -1119,14 +1100,8 @@ describe('DataManagerService - searchEvents', () => {
       };
       vi.mocked(getDoc).mockResolvedValueOnce(mockOrderDoc as never);
 
-      const results = await service.searchOrders({
-        kind: 'term',
-        searchField: 'orderId',
-        term: 'DQJCygchO8qG71QaEDPK',
-      });
-
-      expect(results).toHaveLength(1);
-      expect(results[0].docId).toBe('DQJCygchO8qG71QaEDPK');
+      const result = await service.getOrderByIdOrRef('DQJCygchO8qG71QaEDPK');
+      expect(result?.docId).toBe('DQJCygchO8qG71QaEDPK');
     });
   });
 
@@ -1315,7 +1290,7 @@ describe('DataManagerService - searchEvents', () => {
       vi.mocked(onSnapshot).mockImplementation((() => () => {}) as never);
     });
 
-    it('does not tear down system or gradings listeners on unrelated user() emissions', () => {
+    it('does not tear down system or gradings listeners on unrelated user() emissions', async () => {
       TestBed.resetTestingModule();
       const makeAdminUser = (name: string): UserDetails =>
         ({
@@ -1343,6 +1318,8 @@ describe('DataManagerService - searchEvents', () => {
         deleteCachedEntry: vi.fn().mockResolvedValue(undefined),
         clearCache: vi.fn().mockResolvedValue(undefined),
         clearAllCaches: vi.fn().mockResolvedValue(undefined),
+        stopDeltaWatcher: vi.fn(),
+        isDeltaWatcherHealthy: vi.fn().mockReturnValue(true),
       };
 
       TestBed.configureTestingModule({
@@ -1356,18 +1333,22 @@ describe('DataManagerService - searchEvents', () => {
       });
 
       const dm = TestBed.inject(DataManagerService);
+      const stopGradingsSpy = vi.spyOn(dm.gradings, 'stopRealtimeSync');
       TestBed.flushEffects();
+      await Promise.resolve();
+      await Promise.resolve();
 
       const byPrefix = (prefix: string) => listeners.filter((l) => l.target.startsWith(prefix));
       expect(byPrefix('system/counters')).toHaveLength(1);
       expect(byPrefix('system/email-templates')).toHaveLength(1);
       expect(byPrefix('system/mail-settings')).toHaveLength(1);
-      expect(byPrefix('gradings?')).toHaveLength(1);
+      expect(mockSyncService.syncCollection).toHaveBeenCalledWith(
+        expect.objectContaining({ cacheKey: 'admin_gradings', collectionPath: 'gradings' }),
+      );
 
       const countersL = byPrefix('system/counters')[0];
       const templatesL = byPrefix('system/email-templates')[0];
       const mailSettingsL = byPrefix('system/mail-settings')[0];
-      const gradingsL = byPrefix('gradings?')[0];
 
       // Simulate setupMemberSnapshotListener emitting an updated UserDetails reference.
       userSignal.set(makeAdminUser('Admin v2'));
@@ -1376,25 +1357,18 @@ describe('DataManagerService - searchEvents', () => {
       expect(byPrefix('system/counters')).toHaveLength(1);
       expect(byPrefix('system/email-templates')).toHaveLength(1);
       expect(byPrefix('system/mail-settings')).toHaveLength(1);
-      expect(byPrefix('gradings?')).toHaveLength(1);
       expect(countersL.unsubscribe).not.toHaveBeenCalled();
       expect(templatesL.unsubscribe).not.toHaveBeenCalled();
       expect(mailSettingsL.unsubscribe).not.toHaveBeenCalled();
-      expect(gradingsL.unsubscribe).not.toHaveBeenCalled();
+      expect(stopGradingsSpy).not.toHaveBeenCalled();
 
-      // Growing gradingsQueryLimit re-subscribes only gradings.
-      dm.loadMoreGradings();
-      TestBed.flushEffects();
-      expect(gradingsL.unsubscribe).toHaveBeenCalledTimes(1);
-      expect(byPrefix('gradings?')).toHaveLength(2);
-      expect(templatesL.unsubscribe).not.toHaveBeenCalled();
-
-      // Signing out tears down admin-only listeners while keeping public mail-settings active.
+      // Signing out tears down admin-only listeners and stops admin gradings realtime sync
+      // while keeping public mail-settings active.
       userSignal.set(null);
       TestBed.flushEffects();
       expect(countersL.unsubscribe).toHaveBeenCalledTimes(1);
       expect(templatesL.unsubscribe).toHaveBeenCalledTimes(1);
-      expect(byPrefix('gradings?')[1].unsubscribe).toHaveBeenCalledTimes(1);
+      expect(stopGradingsSpy).toHaveBeenCalledTimes(1);
       expect(mailSettingsL.unsubscribe).not.toHaveBeenCalled();
     });
 

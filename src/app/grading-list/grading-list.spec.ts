@@ -43,11 +43,9 @@ describe('GradingListComponent', () => {
     const mockDataManagerService = {
       instructors: new SearchableSet(['name'], 'instructorId'),
       members: new SearchableSet(['name'], 'docId'),
+      events: new SearchableSet(['title'], 'docId'),
       memberDisplayName: (_docId: string, memberId: string) => memberId,
       instructorDisplayName: (instructorId: string) => instructorId,
-      loadMoreGradings: vi.fn(),
-      searchGradingsByDateAndInstructor: vi.fn().mockResolvedValue([]),
-      searchGradings: vi.fn().mockResolvedValue([]),
     } as never as DataManagerService;
 
     await TestBed.configureTestingModule({
@@ -95,13 +93,9 @@ describe('GradingListComponent', () => {
     expect(component.totalGradings()).toBe(60);
   });
 
-  it('pages in more gradings in the admin view when showing more', () => {
-    const ds = TestBed.inject(DataManagerService) as any;
+  it('grows the display window in the admin view when showing more', () => {
     component.onShowMore();
     fixture.detectChanges();
-    // Admin view is paginated: the display window grows by a page and the service
-    // is asked to subscribe to the next page from Firestore.
-    expect(ds.loadMoreGradings).toHaveBeenCalled();
     expect(component.limit()).toBe(100);
     expect(component.gradings().length).toBe(60);
   });
@@ -256,7 +250,6 @@ describe('GradingListComponent', () => {
     const routing = TestBed.inject(RoutingService) as never as RoutingService<typeof initPathPatterns>;
     const groupDate = routing.signals[Views.ManageGradings].urlParams.groupDate;
     const groupInstructor = routing.signals[Views.ManageGradings].urlParams.groupInstructor;
-    const ds = TestBed.inject(DataManagerService) as any;
 
     component.onImplicitGroupClick({
       key: '2026-05-01|inst-A',
@@ -270,8 +263,6 @@ describe('GradingListComponent', () => {
     expect(groupDate()).toBe('2026-05-01');
     expect(groupInstructor()).toBe('inst-A');
     expect(component.hasGroupFilter()).toBe(true);
-    // A Firestore fetch backfills any members missing from the paginated set.
-    expect(ds.searchGradingsByDateAndInstructor).toHaveBeenCalledWith('2026-05-01', 'inst-A', undefined);
 
     // Clearing removes both params.
     component.clearGroupFilter();
@@ -306,39 +297,69 @@ describe('GradingListComponent', () => {
     expect(qSignal()).toBe('');
   });
 
-
-  it('unfolds advanced search panel and performs term-based Firestore search when studentMemberDocId is set', async () => {
-    const ds = TestBed.inject(DataManagerService);
+  it('reactively displays a newly added grading when filtered by studentMemberDocId', () => {
     const routing = TestBed.inject(RoutingService) as never as RoutingService<typeof initPathPatterns>;
     const studentDocIdSignal = routing.signals[Views.ManageGradings].urlParams.studentMemberDocId;
 
-    const foundGrading = initGrading();
-    foundGrading.docId = 'grading-found';
-    foundGrading.studentMemberDocId = 'mem-doc-123';
-    (ds.searchGradings as any).mockResolvedValue([foundGrading]);
-
-    expect(component.showAdvancedSearch()).toBe(false);
-
     component.onStudentMemberDocIdChange('mem-doc-123');
-    await fixture.whenStable();
+    fixture.detectChanges();
 
-    expect(ds.searchGradings).toHaveBeenCalledWith({
-      kind: 'term',
-      searchField: 'studentMemberDocId',
-      term: 'mem-doc-123',
-      statusFilter: '',
-    });
-    expect(component.termGradings()).toEqual([foundGrading]);
-    expect(component.sortedGradings()).toEqual([foundGrading]);
     expect(studentDocIdSignal()).toBe('mem-doc-123');
     expect(component.hasActiveFilters()).toBe(true);
     expect(component.isFilterActive('studentMemberDocId')).toBe(true);
+    expect(component.sortedGradings()).toEqual([]);
+
+    // Admin adds a new grading for that student while the filter is active.
+    const addedGrading = initGrading();
+    addedGrading.docId = 'grading-added';
+    addedGrading.studentMemberDocId = 'mem-doc-123';
+    addedGrading.studentMemberId = 'FR24';
+    component.gradingSet().upsert(addedGrading);
+    fixture.detectChanges();
+
+    expect(component.sortedGradings().map((g) => g.docId)).toEqual(['grading-added']);
 
     component.clearFilters();
     expect(studentDocIdSignal()).toBe('');
-    expect(component.termGradings()).toBeNull();
     expect(component.hasActiveFilters()).toBe(false);
     expect(component.isFilterActive('studentMemberDocId')).toBe(false);
+  });
+
+  it('matches legacy gradings by memberId fallback when studentMemberDocId filter is active', () => {
+    const ds = TestBed.inject(DataManagerService) as any;
+    ds.members.upsert({ docId: 'mem-doc-legacy', memberId: 'FR24', name: 'William Liparo', primarySchoolId: 'FR-PAR' });
+
+    const legacyGrading = initGrading();
+    legacyGrading.docId = 'grading-legacy';
+    legacyGrading.studentMemberDocId = '';
+    legacyGrading.studentMemberId = 'FR24';
+    component.gradingSet().upsert(legacyGrading);
+
+    component.onStudentMemberDocIdChange('mem-doc-legacy');
+    fixture.detectChanges();
+
+    expect(component.sortedGradings().map((g) => g.docId)).toEqual(['grading-legacy']);
+  });
+
+  it('prefills new grading from active student, instructor, and event filters', () => {
+    const ds = TestBed.inject(DataManagerService) as any;
+    ds.members.upsert({ docId: 'mem-doc-1', memberId: 'FR24', name: 'William Liparo', primarySchoolId: 'FR-PAR' });
+    ds.events.upsert({ docId: 'ev-1', title: 'Paris Workshop', start: '2026-12-20T09:00:00Z' });
+
+    component.onStudentMemberDocIdChange('mem-doc-1');
+    component.filterInstructorId.set('INST-9');
+    component.onEventFilterSelected({ docId: 'ev-1' } as never);
+    component.onNewGrading();
+
+    const created = component.newGrading();
+    expect(created.studentMemberDocId).toBe('mem-doc-1');
+    expect(created.studentMemberId).toBe('FR24');
+    expect(created.studentName).toBe('William Liparo');
+    expect(created.schoolId).toBe('FR-PAR');
+    expect(created.gradingInstructorId).toBe('INST-9');
+    expect(created.gradingEventDocId).toBe('ev-1');
+    expect(created.gradingEvent).toBe('Paris Workshop');
+    expect(created.gradingEventDate).toBe('2026-12-20');
   });
 
   it('allows dynamically adding and removing filters', async () => {

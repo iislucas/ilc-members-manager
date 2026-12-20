@@ -10,7 +10,7 @@ import {
   signal,
 } from '@angular/core';
 import { IlcEvent } from '../../../functions/src/data-model/events';
-import { DataManagerService, EventSearchCriteriaDateRange } from '../data-manager.service';
+import { DataManagerService } from '../data-manager.service';
 import { SearchableSet } from '../searchable-set';
 import { RoutingService } from '../routing.service';
 import { AppPathPatterns, Views } from '../app.config';
@@ -92,16 +92,17 @@ export class GradingEventInputComponent {
   private fetchedLinkedEvent = signal<IlcEvent | undefined>(undefined);
 
   _loadEvents = effect(() => {
-    const criteria: EventSearchCriteriaDateRange = {
-      kind: 'date',
-      startDate: this.eventRangeFrom() || undefined,
-      endDate: this.eventRangeTo() || undefined,
-      statusFilter: 'listed',
-    };
-    this.dataService.searchEvents(criteria).then((events) => {
-      this.eventsSet.setEntries(events);
-      this.eventsLoaded.set(true);
+    const from = this.eventRangeFrom();
+    const to = this.eventRangeTo();
+    const allEvents = this.dataService.events?.entries() ?? [];
+    const filtered = allEvents.filter((e) => {
+      if (e.status !== 'listed') return false;
+      if (from && (!e.start || e.start < from)) return false;
+      if (to && (!e.start || e.start > to + 'T23:59:59.999Z')) return false;
+      return true;
     });
+    this.eventsSet.setEntries(filtered);
+    this.eventsLoaded.set(!(this.dataService.events?.loading?.() ?? false) || allEvents.length > 0);
   });
 
   // Resolve a linked event by docId even if it falls outside the 3-month search window.
@@ -111,9 +112,9 @@ export class GradingEventInputComponent {
       this.fetchedLinkedEvent.set(undefined);
       return;
     }
-    const inSet = this.eventsSet.get(docId);
-    if (inSet) {
-      this.fetchedLinkedEvent.set(inSet);
+    const inCache = this.dataService.events?.get(docId) ?? this.eventsSet.get(docId);
+    if (inCache) {
+      this.fetchedLinkedEvent.set(inCache);
       return;
     }
     this.dataService.getEventById(docId).then((ev) => {

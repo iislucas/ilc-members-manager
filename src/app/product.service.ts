@@ -5,7 +5,7 @@
  * Follows the standalone, signal-friendly pattern with direct Firestore calls.
  */
 
-import { inject, Injectable } from '@angular/core';
+import { inject, Injectable, Injector } from '@angular/core';
 import {
   collection,
   deleteDoc,
@@ -22,6 +22,8 @@ import {
   where,
 } from 'firebase/firestore';
 import { FIREBASE_APP } from './app.config';
+import { IncrementalSyncService } from './incremental-sync.service';
+import { createLiveQuery, LiveQueryHandle } from './live-query';
 import {
   FirestoreCollection,
   FirestoreSubcollection,
@@ -39,6 +41,7 @@ import {
 export class ProductService {
   private firebaseApp = inject(FIREBASE_APP);
   private db = getFirestore(this.firebaseApp);
+  private syncService = inject(IncrementalSyncService, { optional: true });
 
   /** Retrieve a single product by ID. */
   async getProduct(productId: string): Promise<Product | undefined> {
@@ -167,7 +170,36 @@ export class ProductService {
     await deleteDoc(doc(this.db, 'products', productId));
   }
 
-  /** Fetch all registrations for a given event. */
+  /**
+   * Creates a live, IndexedDB-cached query for all registrations of an event.
+   * Reactively re-subscribes when `eventId()` changes and tears down on destroy.
+   */
+  createEventRegistrationsQuery(
+    eventId: () => string,
+    injector?: Injector,
+  ): LiveQueryHandle<EventRegistration> {
+    return createLiveQuery<EventRegistration>(
+      () => {
+        const id = eventId();
+        if (!id) return null;
+        return {
+          cacheKey: `event_registrations_${id}`,
+          firestoreQuery: collection(this.db, 'events', id, 'registrations'),
+          docConverter: (d) =>
+            firestoreDocToEventRegistration(
+              d as { id: string; data: () => Record<string, unknown> | undefined },
+            ),
+        };
+      },
+      {
+        syncService: this.syncService,
+        injector,
+        label: 'eventRegistrations',
+      },
+    );
+  }
+
+  /** Fetch all registrations for a given event (one-shot, for non-reactive callers). */
   async getEventRegistrations(eventId: string): Promise<EventRegistration[]> {
     if (!eventId) return [];
     try {
