@@ -179,9 +179,9 @@
 }
 
 .preview-quote-select {
-  padding: 0.22rem 0.45rem;
+  padding: 0.22rem 0.5rem;
   border-radius: 5px;
-  border: 1px solid v.$theme-border-color;
+  border: 1px solid v.$border-color-light;
   background-color: v.$theme-bg-color;
   color: v.$text-primary;
   font-size: 0.8rem;
@@ -189,6 +189,7 @@
 }
 
 .email-preview-surface {
+  flex: 0 0 auto;
   border: 1px solid v.$border-color-light;
   border-radius: 8px;
   background-color: #ffffff;
