@@ -23,8 +23,13 @@ describe('LocalCacheSettingsComponent', () => {
     updateSchoolsSync: ReturnType<typeof vi.fn>;
     updateMembersSync: ReturnType<typeof vi.fn>;
     updateMyStudentsSync: ReturnType<typeof vi.fn>;
+    updateOrdersSync: ReturnType<typeof vi.fn>;
+    updateGradingsSync: ReturnType<typeof vi.fn>;
+    updateVideosSync: ReturnType<typeof vi.fn>;
+    updateEventsSync: ReturnType<typeof vi.fn>;
     forceRefreshAllData: ReturnType<typeof vi.fn>;
     clearAllLocalCaches: ReturnType<typeof vi.fn>;
+    clearLocalCacheForCollection: ReturnType<typeof vi.fn>;
   };
 
   let mockFindInstructors: {
@@ -73,6 +78,7 @@ describe('LocalCacheSettingsComponent', () => {
       updateMembersSync: vi.fn().mockResolvedValue(undefined),
       updateMyStudentsSync: vi.fn().mockResolvedValue(undefined),
       updateOrdersSync: vi.fn().mockResolvedValue(undefined),
+      updateGradingsSync: vi.fn().mockResolvedValue(undefined),
       updateVideosSync: vi.fn().mockResolvedValue(undefined),
       updateEventsSync: vi.fn().mockResolvedValue(undefined),
       forceRefreshAllData: vi.fn().mockResolvedValue(undefined),
@@ -153,6 +159,9 @@ describe('LocalCacheSettingsComponent', () => {
 
     await component.syncSingleCollection('admin_orders');
     expect(mockDataManager.updateOrdersSync).toHaveBeenCalledWith(true);
+
+    await component.syncSingleCollection('admin_gradings');
+    expect(mockDataManager.updateGradingsSync).toHaveBeenCalledWith(true);
 
     await component.syncSingleCollection('public_videos');
     expect(mockDataManager.updateVideosSync).toHaveBeenCalled();

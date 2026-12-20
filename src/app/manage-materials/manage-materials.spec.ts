@@ -100,8 +100,7 @@ describe('ManageMaterialsComponent', () => {
       ],
     ),
     transcodeVideoForVod: vi.fn().mockResolvedValue({ success: true, videoId: 'upload1', vodStatus: 'ready' }),
-    getRecentEvents: vi.fn().mockResolvedValue([]),
-    searchEvents: vi.fn().mockResolvedValue([
+    events: new SearchableSet<'docId', any>(['title', 'location', 'start'], 'docId', [
       { docId: 'ev1', title: 'NYC Spring Workshop', start: '2026-05-10T10:00:00Z', location: 'New York' },
       { docId: 'ev2', title: 'Paris Summer Retreat', start: '2026-07-15T09:00:00Z', location: 'Paris' },
     ]),
@@ -242,7 +241,7 @@ describe('ManageMaterialsComponent', () => {
   });
 
   it('should correctly select and link an event via autocomplete in edit modal', async () => {
-    await component.loadEvents();
+    fixture.detectChanges();
     await component.loadAllMaterials();
     const item = component.materials()[1]; // unlinked item
 

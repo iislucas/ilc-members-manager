@@ -131,7 +131,12 @@ export class EventRegistrationsComponent implements OnInit {
   protected productService = inject(ProductService);
   protected stripeService = inject(StripeService);
 
-  isLoading = signal(true);
+  eventLoaded = signal(false);
+  isLoading = computed(
+    () =>
+      !this.eventLoaded() ||
+      (this.registrationsQuery.loading() && this.registrations().length === 0),
+  );
   isUpdating = signal<string | null>(null);
   actionError = signal<string | null>(null);
   copiedAlert = signal(false);
@@ -140,14 +145,18 @@ export class EventRegistrationsComponent implements OnInit {
   sortField = signal<RegistrationSortField>(RegistrationSortField.RegisteredAt);
   sortDirection = signal<SortDirection>(SortDirection.Desc);
 
-  event = signal<IlcEvent | null>(null);
-  product = signal<Product | null>(null);
-  registrations = signal<EventRegistration[]>([]);
-  titleLoaded = output<string>();
-
   eventId = computed(() => {
     return this.routingService.signals.eventRegistrations.pathVars.eventId() || '';
   });
+
+  readonly registrationsQuery = this.productService.createEventRegistrationsQuery(
+    () => this.eventId(),
+  );
+
+  event = signal<IlcEvent | null>(null);
+  product = signal<Product | null>(null);
+  registrations = this.registrationsQuery.entries;
+  titleLoaded = output<string>();
 
   currentUser = computed(() => this.firebaseState.user());
   isAdmin = computed(() => this.currentUser()?.isAdmin || false);
@@ -346,29 +355,26 @@ export class EventRegistrationsComponent implements OnInit {
   async loadData() {
     const id = this.eventId();
     if (!id) {
-      this.isLoading.set(false);
+      this.eventLoaded.set(true);
       return;
     }
 
-    this.isLoading.set(true);
+    this.eventLoaded.set(false);
+    this.registrationsQuery.syncNow();
     try {
-      const [ev, regs] = await Promise.all([
-        this.dataService.getEventById(id),
-        this.productService.getEventRegistrations(id),
-      ]);
+      const ev = await this.dataService.getEventById(id);
       const prod = ev?.productId
         ? await this.productService.getProduct(ev.productId)
         : await this.productService.getProductByEventId(id);
       this.event.set(ev || null);
       this.product.set(prod || null);
-      this.registrations.set(regs);
       if (ev?.title) {
         this.titleLoaded.emit(ev.title);
       }
     } catch (err) {
       console.error('Error loading event registrations:', err);
     } finally {
-      this.isLoading.set(false);
+      this.eventLoaded.set(true);
     }
   }
 
@@ -491,7 +497,7 @@ export class EventRegistrationsComponent implements OnInit {
       });
 
       if (result && result.success) {
-        this.registrations.update((list) =>
+        this.registrationsQuery.mutateLocal((list) =>
           list.map((r) => {
             if (r.docId !== reg.docId) return r;
             const totalPaid =
@@ -551,7 +557,7 @@ export class EventRegistrationsComponent implements OnInit {
       });
 
       if (result && result.success) {
-        this.registrations.update((list) =>
+        this.registrationsQuery.mutateLocal((list) =>
           list.map((r) => {
             if (r.docId !== reg.docId) return r;
             const addOnUpdates = {

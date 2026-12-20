@@ -54,7 +54,8 @@ describe('ManageVodUploadComponent', () => {
       get: (id: string) => VideoItem | undefined;
     };
     instructors: SearchableSet<'instructorId', any>;
-    getRecentEvents: ReturnType<typeof vi.fn>;
+    tagsSet: SearchableSet<'tag', any>;
+    events: SearchableSet<'docId', any>;
     getVideoSeriesList: ReturnType<typeof vi.fn>;
     createUploadItem: ReturnType<typeof vi.fn>;
     transcodeVideoForVod: ReturnType<typeof vi.fn>;
@@ -107,7 +108,7 @@ describe('ManageVodUploadComponent', () => {
       },
       instructors: new SearchableSet<'instructorId', any>(['name', 'instructorId'], 'instructorId', []),
       tagsSet: new SearchableSet<'tag', any>(['tag', 'label', 'description'], 'tag', []),
-      getRecentEvents: vi.fn().mockResolvedValue([]),
+      events: new SearchableSet<'docId', any>(['title', 'location', 'start'], 'docId', []),
       getVideoSeriesList: vi.fn().mockReturnValue(sampleSeries),
       createUploadItem: vi.fn().mockResolvedValue('upload_item_123'),
       transcodeVideoForVod: vi.fn().mockResolvedValue({ success: true, videoId: 'upload_item_123', vodStatus: VodStatus.Queued }),

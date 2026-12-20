@@ -145,8 +145,16 @@ export class ManageMaterialsComponent implements OnInit {
     return this.dataService.instructors.entries().sort((a, b) => a.name.localeCompare(b.name));
   });
 
-  // Available events for linking and filtering
-  availableEvents = signal<IlcEvent[]>([]);
+  // Available events for linking and filtering (derived reactively from globally synced events)
+  availableEvents = computed<IlcEvent[]>(() => {
+    const events = [...(this.dataService.events?.entries() ?? [])];
+    events.sort((a, b) => (b.start || '').localeCompare(a.start || ''));
+    return events;
+  });
+
+  _syncEvents = effect(() => {
+    this.eventsSet.setEntries(this.availableEvents());
+  });
 
   // Distinct tags collected across all uploaded materials
   availableTags = computed<string[]>(() => {
@@ -270,22 +278,11 @@ export class ManageMaterialsComponent implements OnInit {
   });
 
   ngOnInit() {
-    this.loadEvents();
-  }
-
-  async loadEvents() {
-    try {
-      const events = await this.dataService.searchEvents({ kind: 'date' });
-      events.sort((a, b) => (b.start || '').localeCompare(a.start || ''));
-      this.availableEvents.set(events);
-      this.eventsSet.setEntries(events);
-    } catch (err) {
-      console.warn('Could not load events list for admin materials:', err);
-    }
+    // Events are derived reactively from dataService.events.
   }
 
   getEventById(eventDocId: string): IlcEvent | undefined {
-    return this.eventsSet.get(eventDocId) || this.availableEvents().find((e) => e.docId === eventDocId);
+    return this.dataService.events?.get(eventDocId) || this.eventsSet.get(eventDocId);
   }
 
   async loadAllMaterials(options?: {

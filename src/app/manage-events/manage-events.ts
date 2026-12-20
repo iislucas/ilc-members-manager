@@ -11,7 +11,6 @@ import {
   inject,
   signal,
   computed,
-  OnDestroy,
   ChangeDetectionStrategy,
   effect,
 } from '@angular/core';
@@ -19,18 +18,8 @@ import { FormsModule } from '@angular/forms';
 
 import { DataManagerService } from '../data-manager.service';
 import { FirebaseStateService } from '../firebase-state.service';
-import {
-  getFirestore,
-  collection,
-  query,
-  onSnapshot,
-  Unsubscribe,
-  doc,
-  updateDoc,
-  serverTimestamp,
-} from 'firebase/firestore';
-import { FIREBASE_APP, Views } from '../app.config';
-import { IlcEvent, EventStatus, eventStatusLabel, initEvent } from '../../../functions/src/data-model/events';
+import { Views } from '../app.config';
+import { IlcEvent, EventStatus, eventStatusLabel } from '../../../functions/src/data-model/events';
 import { IconComponent } from '../icons/icon.component';
 import { SpinnerComponent } from '../spinner/spinner.component';
 import { RoutingService } from '../routing.service';
@@ -56,6 +45,8 @@ export const EVENT_SORT_FIELD_LABELS: { value: EventSortField; label: string }[]
   { value: EventSortField.Title, label: 'Title' },
 ];
 
+const RECENT_EVENTS_LIMIT = 100;
+
 @Component({
   selector: 'app-manage-events',
   standalone: true,
@@ -64,9 +55,7 @@ export const EVENT_SORT_FIELD_LABELS: { value: EventSortField; label: string }[]
   styleUrl: './manage-events.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class ManageEventsComponent implements OnDestroy {
-  private firebaseApp = inject(FIREBASE_APP);
-  private db = getFirestore(this.firebaseApp);
+export class ManageEventsComponent {
   routingService: RoutingService<AppPathPatterns> = inject(RoutingService<AppPathPatterns>);
   private dataService = inject(DataManagerService);
   private firebaseState = inject(FirebaseStateService);
@@ -77,7 +66,6 @@ export class ManageEventsComponent implements OnDestroy {
   EventStatus = EventStatus;
   SortDirection = SortDirection;
   sortFieldOptions = EVENT_SORT_FIELD_LABELS;
-  // TODO: is there a more robust way to do this than hardcoding the status list?
   statusOptions = [
     EventStatus.Proposed,
     EventStatus.Listed,
@@ -86,16 +74,13 @@ export class ManageEventsComponent implements OnDestroy {
   ];
 
   // State
-  public rawEvents = signal<IlcEvent[]>([]);
-  public isLoading = signal(false);
-  public errorMessage = signal<string | null>(null);
+  public isLoading = computed(
+    () => this.dataService.events.loading() && this.dataService.events.entries().length === 0,
+  );
+  public errorMessage = computed(() => this.dataService.events.error() || null);
   public statusFilterMenuOpen = signal(false);
-  public searched = signal(false);
 
   // URL-param backed state — defaults show upcoming/recent events (3 days ago → future).
-  // Note: sortBy, sortDir, searchMode, searchField have non-empty defaults
-  // configured in app.config.ts, so the routing system handles them.
-  // startDate is dynamic (today - 3 days), so it's computed here.
   private defaultStartDate = (() => {
     const d = new Date();
     d.setDate(d.getDate() - 3);
@@ -115,14 +100,70 @@ export class ManageEventsComponent implements OnDestroy {
   private eventSignals = this.routingService.signals[Views.ManageEvents];
   private initialised = false;
 
-  // Filtered and sorted events
+  public searched = computed(() => {
+    const mode = this.searchMode();
+    if (mode === 'term') return Boolean(this.searchTerm().trim());
+    if (mode === 'date') return Boolean(this.startDate() || this.endDate());
+    return false;
+  });
+
+  // Filtered and sorted events, computed reactively over dataService.events
   events = computed(() => {
-    const raw = this.rawEvents();
+    const all = this.dataService.events.entries();
+    const mode = this.searchMode();
+    const searchField = this.searchField();
+    const term = this.searchTerm().trim().toLowerCase();
+    const start = this.startDate();
+    const end = this.endDate();
+    const status = this.statusFilter();
     const field = this.sortField();
     const dir = this.sortDirection();
+
+    let filtered = status ? all.filter((e) => e.status === status) : all;
+
+    if (mode === 'term' && term) {
+      filtered = filtered.filter((e) => {
+        if (searchField === 'ownerEmails') {
+          return (
+            (e.ownerEmails || []).some((em) => em.toLowerCase().includes(term)) ||
+            (e.managerEmails || []).some((em) => em.toLowerCase().includes(term))
+          );
+        }
+        if (searchField === 'ownerDocId' || searchField === 'memberDocId') {
+          return (
+            (e.ownerDocId || '').toLowerCase() === term ||
+            (e.managerDocIds || []).some((mId) => mId.toLowerCase() === term)
+          );
+        }
+        const val = String((e as Record<string, unknown>)[searchField] || '').toLowerCase();
+        return val.includes(term);
+      });
+    } else if (mode === 'date' && (start || end)) {
+      filtered = filtered.filter((e) => {
+        if (start && (!e.start || e.start < start)) return false;
+        if (end && (!e.start || e.start > end + 'T23:59:59.999Z')) return false;
+        return true;
+      });
+    } else {
+      const byRecent = [...filtered].sort((a, b) =>
+        (b.lastUpdated || '').localeCompare(a.lastUpdated || ''),
+      );
+      const topRecent = byRecent.slice(0, RECENT_EVENTS_LIMIT);
+      if (!status) {
+        const merged = new Map<string, IlcEvent>();
+        for (const e of topRecent) merged.set(e.docId, e);
+        for (const e of filtered) {
+          if (e.status === EventStatus.Proposed) merged.set(e.docId, e);
+        }
+        filtered = Array.from(merged.values());
+      } else {
+        filtered = topRecent;
+      }
+    }
+
     const mul = dir === SortDirection.Asc ? 1 : -1;
 
-    const sorted = [...raw].sort((a, b) => {
+    return [...filtered].sort((a, b) => {
       // Proposed events always at top
       if (a.status === EventStatus.Proposed && b.status !== EventStatus.Proposed) return -1;
       if (b.status === EventStatus.Proposed && a.status !== EventStatus.Proposed) return 1;
@@ -140,14 +181,10 @@ export class ManageEventsComponent implements OnDestroy {
           return 0;
       }
     });
-
-    return sorted;
   });
 
   constructor() {
     effect(() => {
-      // Read URL params — the routing system returns configured defaults
-      // (from app.config.ts) when params are absent from the URL.
       const mode = this.eventSignals.urlParams.searchMode() as 'recent' | 'term' | 'date';
       const field = this.eventSignals.urlParams.searchField();
       const q = this.eventSignals.urlParams.q();
@@ -160,7 +197,7 @@ export class ManageEventsComponent implements OnDestroy {
       if (this.initialised) return;
       this.initialised = true;
 
-      this.searchMode.set(mode);
+      this.searchMode.set(mode || 'date');
       this.searchField.set((field || 'title') as 'title' | 'location' | 'ownerEmails' | 'leadingInstructorId' | 'ownerDocId' | 'memberDocId');
       this.searchTerm.set(q);
       this.startDate.set(start || this.defaultStartDate);
@@ -168,19 +205,7 @@ export class ManageEventsComponent implements OnDestroy {
       this.sortField.set((sortBy as EventSortField) || EventSortField.Start);
       this.sortDirection.set((sortDir === 'asc' || sortDir === 'desc') ? sortDir as SortDirection : SortDirection.Asc);
       this.statusFilter.set(status);
-
-      if (mode === 'term' && q) {
-        this.search();
-      } else if (mode === 'date') {
-        this.search();
-      } else {
-        this.loadRecentEvents();
-      }
     });
-  }
-
-  ngOnDestroy() {
-    // No unsubscribe needed as we use getDocs instead of onSnapshot
   }
 
   public syncUrlParams() {
@@ -194,83 +219,18 @@ export class ManageEventsComponent implements OnDestroy {
     this.eventSignals.urlParams.status.set(this.statusFilter());
   }
 
-  async setSearchMode(mode: 'recent' | 'term' | 'date') {
+  setSearchMode(mode: 'recent' | 'term' | 'date') {
     this.searchMode.set(mode);
     if (mode === 'recent') {
       this.searchTerm.set('');
       this.startDate.set('');
       this.endDate.set('');
-      this.searched.set(false);
-      this.syncUrlParams();
-      await this.loadRecentEvents();
-    } else if (mode === 'date') {
-      this.syncUrlParams();
-      await this.search();
-    } else {
-      this.syncUrlParams();
     }
-  }
-
-  async loadRecentEvents() {
-    this.isLoading.set(true);
-    try {
-      const results = await this.dataService.getRecentEvents(100, this.statusFilter());
-      this.rawEvents.set(results);
-    } catch (e) {
-      console.error(e);
-      this.errorMessage.set('Failed to load events.');
-    } finally {
-      this.isLoading.set(false);
-    }
-  }
-
-  async search() {
-    const mode = this.searchMode();
-    const field = this.searchField();
-    const term = this.searchTerm().trim();
-    const start = this.startDate();
-    const end = this.endDate();
-
-    if (mode === 'recent') {
-      this.searched.set(false);
-      this.syncUrlParams();
-      await this.loadRecentEvents();
-      return;
-    }
-    if (mode === 'term' && !term) {
-      this.searched.set(false);
-      this.syncUrlParams();
-      await this.loadRecentEvents();
-      return;
-    }
-
-    this.isLoading.set(true);
-    this.searched.set(true);
     this.syncUrlParams();
-    try {
-      let results: IlcEvent[] = [];
-      if (mode === 'term') {
-        results = await this.dataService.searchEvents({
-          kind: 'term',
-          searchField: field,
-          term,
-          statusFilter: this.statusFilter(),
-        });
-      } else {
-        results = await this.dataService.searchEvents({
-          kind: 'date',
-          startDate: start,
-          endDate: end,
-          statusFilter: this.statusFilter(),
-        });
-      }
-      this.rawEvents.set(results);
-    } catch (e) {
-      console.error(e);
-      this.errorMessage.set('Failed to search events.');
-    } finally {
-      this.isLoading.set(false);
-    }
+  }
+
+  search() {
+    this.syncUrlParams();
   }
 
   onSortFieldChange(value: EventSortField) {
@@ -286,13 +246,6 @@ export class ManageEventsComponent implements OnDestroy {
 
   onFilterChange() {
     this.syncUrlParams();
-    if (this.searchMode() === 'term' && this.searchTerm()) {
-      this.search();
-    } else if (this.searchMode() === 'date' && (this.startDate() || this.endDate())) {
-      this.search();
-    } else {
-      this.loadRecentEvents();
-    }
   }
 
   toggleStatusMenu() {
@@ -309,7 +262,6 @@ export class ManageEventsComponent implements OnDestroy {
   async setStatus(docId: string, status: EventStatus) {
     try {
       await this.dataService.events.update(docId, { status });
-      this.rawEvents.update((list) => list.map((e) => (e.docId === docId ? { ...e, status } : e)));
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : 'Unknown error';
       console.error('Error updating event status:', error);

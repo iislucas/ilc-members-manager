@@ -21,6 +21,7 @@ vi.mock('firebase/firestore', () => ({
 describe('ManageEventsComponent', () => {
   let component: ManageEventsComponent;
   let fixture: ComponentFixture<ManageEventsComponent>;
+  let eventsSignal: ReturnType<typeof signal<IlcEvent[]>>;
   let mockRoutingService: RoutingService<AppPathPatterns>;
   let mockDataManagerService: DataManagerService;
   let mockFirebaseState: ReturnType<typeof createFirebaseStateServiceMock>;
@@ -52,9 +53,14 @@ describe('ManageEventsComponent', () => {
       },
     } as unknown as RoutingService<AppPathPatterns>;
 
+    eventsSignal = signal<IlcEvent[]>([]);
     mockDataManagerService = {
-      getRecentEvents: vi.fn().mockResolvedValue([]),
-      searchEvents: vi.fn().mockResolvedValue([]),
+      events: {
+        entries: eventsSignal,
+        loading: signal(false),
+        error: signal(''),
+        update: vi.fn().mockResolvedValue(undefined),
+      },
       getMemberByDocId: vi.fn().mockReturnValue(undefined),
       instructors: { get: vi.fn().mockReturnValue(undefined) },
     } as unknown as DataManagerService;
@@ -133,13 +139,11 @@ describe('ManageEventsComponent', () => {
       docId: 'ev-ts',
       title: 'Timestamped Workshop',
       status: EventStatus.Listed,
+      start: '2099-09-06',
       lastUpdated: '2026-09-06T15:00:00.000Z',
       updatedByEmail: 'editor@example.com',
     };
-    vi.mocked(mockDataManagerService.searchEvents).mockResolvedValue([eventWithTimestamp]);
-    vi.mocked(mockDataManagerService.getRecentEvents).mockResolvedValue([eventWithTimestamp]);
-    await component.search();
-    await fixture.whenStable();
+    eventsSignal.set([eventWithTimestamp]);
     fixture.detectChanges();
 
     const lastUpdatedSpan = fixture.nativeElement.querySelector('.last-updated');
@@ -154,12 +158,10 @@ describe('ManageEventsComponent', () => {
       docId: 'ev-1',
       title: 'Workshop with Product',
       status: EventStatus.Listed,
+      start: '2099-09-06',
       productId: 'prod-123',
     };
-    vi.mocked(mockDataManagerService.searchEvents).mockResolvedValue([eventWithProduct]);
-    vi.mocked(mockDataManagerService.getRecentEvents).mockResolvedValue([eventWithProduct]);
-    await component.search();
-    await fixture.whenStable();
+    eventsSignal.set([eventWithProduct]);
     fixture.detectChanges();
 
     const chip = fixture.nativeElement.querySelector('.hq-registration-chip');
@@ -174,11 +176,9 @@ describe('ManageEventsComponent', () => {
       docId: 'ev-2',
       title: 'Free Workshop',
       status: EventStatus.Listed,
+      start: '2099-09-06',
     };
-    vi.mocked(mockDataManagerService.searchEvents).mockResolvedValue([eventWithoutProduct]);
-    vi.mocked(mockDataManagerService.getRecentEvents).mockResolvedValue([eventWithoutProduct]);
-    await component.search();
-    await fixture.whenStable();
+    eventsSignal.set([eventWithoutProduct]);
     fixture.detectChanges();
 
     const chip = fixture.nativeElement.querySelector('.hq-registration-chip');
@@ -195,15 +195,30 @@ describe('ManageEventsComponent', () => {
       docId: 'ev-3',
       title: 'Workshop with Product',
       status: EventStatus.Listed,
+      start: '2099-09-06',
       productId: 'prod-123',
     };
-    vi.mocked(mockDataManagerService.searchEvents).mockResolvedValue([eventWithProduct]);
-    vi.mocked(mockDataManagerService.getRecentEvents).mockResolvedValue([eventWithProduct]);
-    await component.search();
-    await fixture.whenStable();
+    eventsSignal.set([eventWithProduct]);
     fixture.detectChanges();
 
     const chip = fixture.nativeElement.querySelector('.hq-registration-chip');
     expect(chip).toBeNull();
+  });
+
+  it('reactively updates filtered term results when dataService.events changes', () => {
+    component.setSearchMode('term');
+    component.searchField.set('title');
+    component.searchTerm.set('Cagli');
+    expect(component.events()).toEqual([]);
+
+    const cagliEvent: IlcEvent = {
+      ...initEvent(),
+      docId: 'ev-cagli',
+      title: 'Cagli 2027 Retreat',
+      status: EventStatus.Listed,
+      start: '2027-07-01',
+    };
+    eventsSignal.set([cagliEvent]);
+    expect(component.events().map((e) => e.docId)).toEqual(['ev-cagli']);
   });
 });

@@ -8,6 +8,9 @@ import { UploadItem, initUploadItem } from '../../../functions/src/data-model/ma
 import { signal } from '@angular/core';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { ResumableUploadService } from '../manage-vod-upload/resumable-upload.service';
+import { SearchableSet } from '../searchable-set';
+import { IlcEvent } from '../../../functions/src/data-model/events';
+import { LiveQueryHandle } from '../live-query';
 
 vi.mock('firebase/firestore', () => ({
   getFirestore: vi.fn(),
@@ -44,6 +47,7 @@ vi.mock('../utils', async (importOriginal) => {
 describe('MyMaterialsComponent', () => {
   let component: MyMaterialsComponent;
   let fixture: ComponentFixture<MyMaterialsComponent>;
+  let uploadsSignal: ReturnType<typeof signal<UploadItem[]>>;
 
   const mockUploads: UploadItem[] = [
     {
@@ -80,14 +84,29 @@ describe('MyMaterialsComponent', () => {
     },
   ];
 
+  const makeMockUploadsQuery = (): LiveQueryHandle<UploadItem> => {
+    uploadsSignal = signal<UploadItem[]>(mockUploads.map((u) => ({ ...u })));
+    return {
+      entries: uploadsSignal.asReadonly(),
+      loading: signal(false).asReadonly(),
+      error: signal<string | null>(null).asReadonly(),
+      fromCache: signal(false).asReadonly(),
+      hasPendingWrites: signal(false).asReadonly(),
+      isHealthy: signal(true).asReadonly(),
+      syncNow: vi.fn(),
+      retry: vi.fn(() => uploadsSignal.set(mockUploads.map((u) => ({ ...u })))),
+      mutateLocal: vi.fn((updater) => uploadsSignal.update(updater)),
+      destroy: vi.fn(),
+    };
+  };
+
   const mockDataManagerService = {
-    getMemberUploads: vi.fn().mockResolvedValue([...mockUploads]),
+    createMemberUploadsQuery: vi.fn(() => makeMockUploadsQuery()),
     createUploadItem: vi.fn().mockResolvedValue('new-doc-id'),
     updateUploadMetadata: vi.fn().mockResolvedValue(undefined),
     deleteUploadItem: vi.fn().mockResolvedValue(undefined),
-    getRecentEvents: vi.fn().mockResolvedValue([]),
-    searchEvents: vi.fn().mockResolvedValue([
-      { docId: 'ev1', title: 'NYC Spring Workshop', start: '2026-05-10T10:00:00Z', location: 'New York' },
+    events: new SearchableSet<'docId', IlcEvent>(['title', 'location', 'start'], 'docId', [
+      { docId: 'ev1', title: 'NYC Spring Workshop', start: '2026-05-10T10:00:00Z', location: 'New York' } as IlcEvent,
     ]),
   };
 

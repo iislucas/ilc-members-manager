@@ -40,7 +40,7 @@ describe('GradingEditComponent', () => {
       addGrading: vi.fn(),
       updateGrading: vi.fn(),
       deleteGrading: vi.fn(),
-      searchEvents: vi.fn().mockResolvedValue([]),
+      events: new SearchableSet(['title', 'location', 'start'], 'docId'),
     } as never as DataManagerService;
 
     await TestBed.configureTestingModule({

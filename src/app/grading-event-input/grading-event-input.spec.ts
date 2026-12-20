@@ -15,13 +15,14 @@ import {
 } from './grading-event-input';
 import { DataManagerService } from '../data-manager.service';
 import { RoutingService } from '../routing.service';
-import { IlcEvent, initEvent } from '../../../functions/src/data-model/events';
+import { SearchableSet } from '../searchable-set';
+import { EventStatus, IlcEvent, initEvent } from '../../../functions/src/data-model/events';
 
 describe('GradingEventInputComponent', () => {
   let fixture: ComponentFixture<GradingEventInputComponent>;
   let component: GradingEventInputComponent;
   let mockDataService: {
-    searchEvents: ReturnType<typeof vi.fn>;
+    events: SearchableSet<'docId', IlcEvent>;
     getEventById: ReturnType<typeof vi.fn>;
   };
 
@@ -30,7 +31,8 @@ describe('GradingEventInputComponent', () => {
     docId: 'ev_recent',
     title: 'Autumn Workshop',
     location: 'Warsaw',
-    start: '2026-10-15',
+    status: EventStatus.Listed,
+    start: '2099-10-15',
   };
 
   const oldEvent: IlcEvent = {
@@ -38,12 +40,17 @@ describe('GradingEventInputComponent', () => {
     docId: 'ev_old',
     title: 'Spring Workshop',
     location: 'New York',
+    status: EventStatus.Listed,
     start: '2025-04-10',
   };
 
   beforeEach(async () => {
     mockDataService = {
-      searchEvents: vi.fn().mockResolvedValue([recentEvent]),
+      events: new SearchableSet<'docId', IlcEvent>(
+        ['title', 'location', 'start'],
+        'docId',
+        [recentEvent],
+      ),
       getEventById: vi.fn().mockImplementation(async (id: string) =>
         id === 'ev_old' ? oldEvent : undefined,
       ),
@@ -75,7 +82,7 @@ describe('GradingEventInputComponent', () => {
     expect(defaultEventSearchStartDate(new Date(2026, 1, 15))).toBe('2025-11-15');
   });
 
-  it('queries events from 3 months ago with no future limit by default and hides date range inputs', async () => {
+  it('filters listed events from 3 months ago with no future limit by default and hides date range inputs', async () => {
     component.setAtListedEvent(true);
     fixture.detectChanges();
     await fixture.whenStable();
@@ -83,12 +90,7 @@ describe('GradingEventInputComponent', () => {
     const expectedStart = defaultEventSearchStartDate();
     expect(component.eventRangeFrom()).toBe(expectedStart);
     expect(component.eventRangeTo()).toBe('');
-    expect(mockDataService.searchEvents).toHaveBeenCalledWith({
-      kind: 'date',
-      startDate: expectedStart,
-      endDate: undefined,
-      statusFilter: 'listed',
-    });
+    expect(component.eventsSet.entries().map((e) => e.docId)).toEqual(['ev_recent']);
 
     const el = fixture.nativeElement as HTMLElement;
     expect(el.querySelector('.event-range-hint')).toBeNull();

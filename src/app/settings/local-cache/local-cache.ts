@@ -148,6 +148,8 @@ export class LocalCacheSettingsComponent implements OnInit {
         await this.dataManager.updateSchoolsSync();
       } else if (key === 'admin_orders') {
         await this.dataManager.updateOrdersSync(true);
+      } else if (key === 'admin_gradings') {
+        await this.dataManager.updateGradingsSync(true);
       } else if (key === 'public_videos' || key === 'admin_videos') {
         await this.dataManager.updateVideosSync(user, true);
       } else if (key === 'public_events') {
@@ -275,6 +277,7 @@ export class LocalCacheSettingsComponent implements OnInit {
     if (key === 'public_instructors') return 'Public Instructors Directory';
     if (key === 'schools') return 'Schools Directory';
     if (key === 'admin_orders') return 'Admin Orders & Transactions';
+    if (key === 'admin_gradings') return 'Admin Gradings';
     if (key === 'public_videos') return 'Public Video Catalog';
     if (key === 'admin_videos') return 'Admin Video Catalog (All)';
     if (key === 'public_events') return 'Events & Workshops Directory';
@@ -282,6 +285,10 @@ export class LocalCacheSettingsComponent implements OnInit {
     if (key.startsWith('members_admin_')) return 'Admin Members Directory';
     if (key.startsWith('school_members_')) return 'School Members Roster';
     if (key.startsWith('my_students_')) return 'Instructor Students Roster';
+    if (key.startsWith('my_orders_')) return 'My Orders';
+    if (key.startsWith('my_gradings_assessed_')) return 'Instructor Assessed Gradings';
+    if (key.startsWith('my_uploads_')) return 'My Uploaded Materials';
+    if (key.startsWith('event_registrations_')) return `Event Registrations (${key.slice('event_registrations_'.length)})`;
     if (key.startsWith('chat_channels_')) return `School Chat Channels (${key.slice('chat_channels_'.length)})`;
     if (key.startsWith('chat_threads_')) return `School Chat Topics (${key.slice('chat_threads_'.length)})`;
     if (key.startsWith('chat_messages_')) return `School Chat Messages (${key.slice('chat_messages_'.length)})`;

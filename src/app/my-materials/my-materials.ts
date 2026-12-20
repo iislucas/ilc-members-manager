@@ -11,6 +11,7 @@ import {
   inject,
   signal,
   computed,
+  effect,
   ChangeDetectionStrategy,
 } from '@angular/core';
 import { CommonModule } from '@angular/common';
@@ -60,9 +61,20 @@ export class MyMaterialsComponent implements OnInit {
 
   readonly MAX_PREVIEW_DIM = 320;
 
+  // Current user's member details
+  userMemberDocId = computed(() => this.firebaseState.user()?.member?.docId || '');
+  userMember = computed(() => this.firebaseState.user()?.member);
+
+  // Live, IndexedDB-cached query for this member's uploads
+  readonly uploadsQuery = this.dataService.createMemberUploadsQuery(
+    () => this.userMemberDocId(),
+  );
+
   // State signals
-  materials = signal<UploadItem[]>([]);
-  isLoading = signal(true);
+  materials = this.uploadsQuery.entries;
+  isLoading = computed(
+    () => this.uploadsQuery.loading() && this.materials().length === 0,
+  );
   isUploading = signal(false);
   uploadCount = signal(0);
   uploadTotal = signal(0);
@@ -70,6 +82,13 @@ export class MyMaterialsComponent implements OnInit {
   currentUploadSpeed = signal('');
   errorMessage = signal<string | null>(null);
   successMessage = signal<string | null>(null);
+
+  _syncQueryError = effect(() => {
+    const queryErr = this.uploadsQuery.error();
+    if (queryErr) {
+      this.errorMessage.set('Failed to load materials: ' + queryErr);
+    }
+  });
 
   // Search & Filter signals (backed by URL params for shareability)
   searchQuery = computed(() => this.viewSignals.urlParams.q());
@@ -121,12 +140,16 @@ export class MyMaterialsComponent implements OnInit {
     toName: (e) => `${e.title}${e.start ? ' (' + e.start.split('T')[0] + ')' : ''}`,
   };
 
-  // Current user's member details
-  userMemberDocId = computed(() => this.firebaseState.user()?.member?.docId || '');
-  userMember = computed(() => this.firebaseState.user()?.member);
+  // Available events for linking (derived reactively from globally synced events)
+  availableEvents = computed<IlcEvent[]>(() => {
+    const events = [...(this.dataService.events?.entries() ?? [])];
+    events.sort((a, b) => (b.start || '').localeCompare(a.start || ''));
+    return events;
+  });
 
-  // Available events for linking
-  availableEvents = signal<IlcEvent[]>([]);
+  _syncEvents = effect(() => {
+    this.eventsSet.setEntries(this.availableEvents());
+  });
 
   // Distinct tags collected across all uploaded materials
   availableTags = computed<string[]>(() => {
@@ -218,45 +241,16 @@ export class MyMaterialsComponent implements OnInit {
   });
 
   ngOnInit() {
-    this.loadMaterials();
-    this.loadEvents();
-  }
-
-  async loadEvents() {
-    try {
-      const events = await this.dataService.searchEvents({ kind: 'date' });
-      events.sort((a, b) => (b.start || '').localeCompare(a.start || ''));
-      this.availableEvents.set(events);
-      this.eventsSet.setEntries(events);
-    } catch (err) {
-      console.warn('Could not load events list for materials:', err);
-    }
+    this.uploadsQuery.syncNow();
   }
 
   getEventById(eventDocId: string): IlcEvent | undefined {
-    return this.eventsSet.get(eventDocId) || this.availableEvents().find((e) => e.docId === eventDocId);
+    return this.dataService.events?.get(eventDocId) || this.eventsSet.get(eventDocId);
   }
 
-  async loadMaterials() {
-    const memberDocId = this.userMemberDocId();
-    if (!memberDocId) {
-      this.isLoading.set(false);
-      return;
-    }
-
-    this.isLoading.set(true);
+  loadMaterials() {
     this.errorMessage.set(null);
-
-    try {
-      const items = await this.dataService.getMemberUploads(memberDocId);
-      this.materials.set(items);
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Unknown error';
-      console.error('Error loading materials:', err);
-      this.errorMessage.set('Failed to load materials: ' + msg);
-    } finally {
-      this.isLoading.set(false);
-    }
+    this.uploadsQuery.retry();
   }
 
   setSearchQuery(q: string) {
@@ -417,7 +411,7 @@ export class MyMaterialsComponent implements OnInit {
     }
 
     if (newItems.length > 0) {
-      this.materials.update((current) => [...newItems, ...current]);
+      this.uploadsQuery.mutateLocal((current) => [...newItems, ...current]);
       this.successMessage.set(`Successfully uploaded ${newItems.length} file(s).`);
     }
 
@@ -531,7 +525,7 @@ export class MyMaterialsComponent implements OnInit {
 
     try {
       await this.dataService.updateUploadMetadata(item.memberDocId, item.docId, patch);
-      this.materials.update((list) =>
+      this.uploadsQuery.mutateLocal((list) =>
         list.map((m) => (m.docId === item.docId ? { ...m, ...patch } : m)),
       );
       this.successMessage.set(`Updated metadata for "${patch.name}".`);
@@ -556,7 +550,7 @@ export class MyMaterialsComponent implements OnInit {
 
     try {
       await this.dataService.deleteUploadItem(upload);
-      this.materials.update((list) => list.filter((m) => m.docId !== upload.docId));
+      this.uploadsQuery.mutateLocal((list) => list.filter((m) => m.docId !== upload.docId));
       this.successMessage.set(`Deleted "${upload.name}".`);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Unknown error';
