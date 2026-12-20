@@ -88,6 +88,7 @@ import {
   UpdateSupportThreadSubjectResponse,
   buildSupportReplyMessageId,
   computeSupportPurgeAfterIso,
+  firestoreDocToSupportMessage,
   formatSupportThreadRef,
   getAdditionalParticipantEmails,
   getAdminDisplaySubject,
@@ -100,8 +101,14 @@ import {
   normalizeEmailMessageId,
   resolveThreadReplyByEmail,
 } from '../data-model/support';
+import {
+  SupportQuotedMessageInput,
+  buildSupportReplyEmail,
+  resolveSupportEmailQuoteMode,
+  selectQuotedMessagesForEmail,
+  toSupportQuotedMessageInput,
+} from '../data-model/support-reply-email';
 import { createMemberNotification } from '../notifications';
-import { supportMarkdownToHtml, unescapeMarkdownForPlainText } from '../email-markdown';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const MAX_SUBJECT_LEN = 200;
@@ -464,6 +471,9 @@ export async function queueSupportReplyEmail(
     adminName: string;
     bodyText: string;
     attachments?: SupportAttachment[];
+    quotedMessage?: SupportQuotedMessageInput | null;
+    quotedMessages?: readonly SupportQuotedMessageInput[] | null;
+    emailQuoteMode?: 'last' | 'all' | 'none';
   },
 ): Promise<QueuedSupportReplyEmail | undefined> {
   const fromAddress = environment.email?.from;
@@ -473,28 +483,18 @@ export async function queueSupportReplyEmail(
     return undefined;
   }
 
-  const appBase = (environment.links?.appBase || 'https://app.iliqchuan.com').replace(/\/+$/, '');
-  const refTag = formatSupportThreadRef(params.thread.docId);
-  const rawSubject = getMemberDisplaySubject(params.thread) || 'Your Support Request';
-  const subjectPrefix = rawSubject.toLowerCase().startsWith('re:') ? rawSubject : `Re: ${rawSubject}`;
-  const subject = subjectPrefix.includes(refTag) ? subjectPrefix : `${subjectPrefix} ${refTag}`;
-
   const attachments = Array.isArray(params.attachments) ? params.attachments : [];
-  const threadUrl = `${appBase}/support/${params.thread.docId}`;
-  const bodyLines = [params.bodyText.trim()];
-  if (attachments.length > 0) {
-    bodyLines.push('', `**Attachments:** ${attachments.map((a) => a.fileName).join(', ')}`);
-  }
-  bodyLines.push(
-    '',
-    '---',
-    `You can reply directly to this email or continue the conversation in the [Members Portal](${threadUrl}).`,
-    '',
-    `Reference: ${refTag}`,
-  );
-  const markdownBody = bodyLines.join('\n');
-  const plainTextBody = unescapeMarkdownForPlainText(markdownBody);
-  const htmlBody = supportMarkdownToHtml(markdownBody);
+  const built = buildSupportReplyEmail({
+    thread: params.thread,
+    adminName: params.adminName,
+    bodyText: params.bodyText,
+    attachments,
+    fromAddress,
+    contactEmail,
+    appBaseUrl: environment.links?.appBase || 'https://app.iliqchuan.com',
+    quotedMessage: params.quotedMessage,
+    quotedMessages: params.quotedMessages,
+  });
 
   const messageIdHeader = buildSupportReplyMessageId(
     params.thread.docId,
@@ -522,17 +522,14 @@ export async function queueSupportReplyEmail(
     }
   }
 
-  const primaryRecipient = recipients[0];
-  const ccRecipients = recipients.slice(1);
-
   const mailRef = db.collection(FirestoreCollection.Mail).doc();
   const mailDoc: MailQueueDoc = {
-    to: primaryRecipient,
-    ...(ccRecipients.length > 0 ? { cc: ccRecipients } : {}),
-    from: fromAddress,
-    fromName: `${params.adminName} — ILC Support`,
-    replyTo: contactEmail,
-    subject,
+    to: built.to,
+    ...(built.cc.length > 0 ? { cc: built.cc } : {}),
+    from: built.from,
+    fromName: built.fromName,
+    replyTo: built.replyTo,
+    subject: built.subject,
     headers,
     ...(attachments.length > 0
       ? {
@@ -545,9 +542,9 @@ export async function queueSupportReplyEmail(
         }
       : {}),
     message: {
-      subject,
-      text: plainTextBody,
-      html: htmlBody,
+      subject: built.subject,
+      text: built.text,
+      html: built.html,
     },
     status: MailDeliveryState.Pending,
     delivery: {
@@ -560,6 +557,9 @@ export async function queueSupportReplyEmail(
       supportThreadId: params.thread.docId,
       supportMessageId: params.messageId,
       repliedBy: params.adminName,
+      emailQuoteMode: params.emailQuoteMode ?? (built.quotedCount > 1 ? 'all' : built.quotedCount === 1 ? 'last' : 'none'),
+      includedQuotedLastMessage: built.quotedCount > 0,
+      quotedMessageCount: built.quotedCount,
       queuedAt: new Date().toISOString(),
     },
     createdAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -909,12 +909,29 @@ export async function replyToSupportThreadCore(
         ? req.sendEmail
         : resolveThreadReplyByEmail(thread);
     if (shouldSendEmail && hasThreadReplyableEmail(thread)) {
+      const emailQuoteMode = resolveSupportEmailQuoteMode(req);
+      let quotedMessages: SupportQuotedMessageInput[] = [];
+      if (emailQuoteMode !== 'none') {
+        try {
+          const priorMsgsSnap = await threadRef
+            .collection(FirestoreSubcollection.Messages)
+            .get();
+          const priorMsgs = priorMsgsSnap.docs.map((d) => firestoreDocToSupportMessage(d));
+          quotedMessages = selectQuotedMessagesForEmail(priorMsgs, emailQuoteMode).map(
+            toSupportQuotedMessageInput,
+          );
+        } catch (err) {
+          logger.warn('Failed to fetch prior messages for email quote:', err);
+        }
+      }
       const queued = await queueSupportReplyEmail(db, {
         thread,
         messageId: messageRef.id,
         adminName,
         bodyText,
         attachments,
+        quotedMessages,
+        emailQuoteMode,
       });
       if (queued) {
         mailQueueDocId = queued.mailQueueDocId;

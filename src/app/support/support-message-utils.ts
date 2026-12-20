@@ -1,6 +1,7 @@
 import {
   MessageDeliveryState,
   SupportAttachment,
+  SupportEmailQuoteMode,
   SupportMessage,
 } from '../../../functions/src/data-model/support';
 
@@ -9,6 +10,7 @@ export interface PendingSupportMessage {
   state: 'sending' | 'failed';
   attachments: SupportAttachment[];
   sendEmail?: boolean;
+  emailQuoteMode?: SupportEmailQuoteMode;
 }
 
 export interface DisplayedSupportMessage {

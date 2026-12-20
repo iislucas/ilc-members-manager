@@ -253,12 +253,26 @@ export interface CreateSupportThreadResponse {
 
 export type SupportReplyRole = 'admin' | 'member';
 
+/**
+ * Controls which prior conversation messages are quoted in an outbound admin
+ * support reply email:
+ * - `'last'` (default): quotes only the requester's single most recent message.
+ * - `'all'`: quotes all prior public messages in the conversation (newest-first).
+ * - `'none'`: sends only the admin's reply with no quoted prior messages.
+ */
+export type SupportEmailQuoteMode = 'last' | 'all' | 'none';
+
 export interface ReplyToSupportThreadRequest {
   threadId: string;
   bodyText: string;
   attachments?: SupportAttachment[];
   // When true (default for admins), sends an email copy to the requester.
   sendEmail?: boolean;
+  // Controls whether and how much prior conversation to quote in the outbound email.
+  // Defaults to 'last' (only the requester's latest message, not full history).
+  emailQuoteMode?: SupportEmailQuoteMode;
+  // Deprecated shorthand alias kept for backward compatibility (false -> 'none', true -> 'last').
+  includeLastMessageInEmail?: boolean;
   // Explicitly specifies whether the reply is sent from the admin view ('admin')
   // or member support view ('member'), allowing an admin testing their own thread
   // to send messages cleanly in either role.
@@ -931,14 +945,87 @@ function isQuoteReplyHeaderLine(line: string): boolean {
     /^On .+ wrote:\s*$/i.test(line) ||
     /^Am .+ schrieb .+:\s*$/i.test(line) ||
     /^Le .+ a écrit\s*:\s*$/i.test(line) ||
+    /^El .+ escribió\s*:\s*$/i.test(line) ||
+    /^Il .+ ha scritto\s*:\s*$/i.test(line) ||
     /^-{2,}\s*(Original Message|Forwarded message)\s*-{2,}$/i.test(line)
   );
 }
 
+function isGoogleGroupsFooterAt(lines: string[], index: number): boolean {
+  return (
+    lines[index].trim() === '--' &&
+    lines
+      .slice(index + 1, index + 4)
+      .join(' ')
+      .toLowerCase()
+      .includes('you received this message because you are subscribed to the google groups')
+  );
+}
+
+function isQuoteHeaderAt(lines: string[], index: number): { matched: boolean; lineSpan: number } {
+  const trimmed = lines[index].trim();
+  const nextTrimmed = (lines[index + 1] || '').trim();
+  const joinedTwoLines = nextTrimmed ? `${trimmed} ${nextTrimmed}` : '';
+
+  if (isQuoteReplyHeaderLine(trimmed)) {
+    return { matched: true, lineSpan: 1 };
+  }
+  if (/^(On|Am|Le|El|Il)\s+/i.test(trimmed) && joinedTwoLines && isQuoteReplyHeaderLine(joinedTwoLines)) {
+    return { matched: true, lineSpan: 2 };
+  }
+  if (/^From:\s+.+@.+$/i.test(trimmed) && index > 0 && /^(Sent|Date):\s+/i.test(nextTrimmed)) {
+    return { matched: true, lineSpan: 1 };
+  }
+  if (/^Von:\s+.+@.+$/i.test(trimmed) && index > 0 && /^Gesendet:\s+/i.test(nextTrimmed)) {
+    return { matched: true, lineSpan: 1 };
+  }
+  return { matched: false, lineSpan: 0 };
+}
+
+/**
+ * Checks whether lines after a quote header contain genuine inline reply content
+ * interleaved with `>`-quoted lines (or bottom-posted below `>` quotes when there
+ * is no text above the header), as opposed to a continuous quoted block of the
+ * full previous message(s).
+ */
+function hasInterleavedInlineReply(
+  afterHeaderLines: string[],
+  hasContentBeforeHeader: boolean,
+): boolean {
+  let seenQuote = false;
+  let seenUnquotedAfterQuote = false;
+
+  for (let i = 0; i < afterHeaderLines.length; i++) {
+    if (isGoogleGroupsFooterAt(afterHeaderLines, i)) break;
+    const trimmed = afterHeaderLines[i].trim();
+    if (!trimmed) continue;
+
+    if (trimmed.startsWith('>')) {
+      if (seenUnquotedAfterQuote) {
+        // Interleaved: `> quote` -> `inline reply` -> `> quote`
+        return true;
+      }
+      seenQuote = true;
+    } else if (seenQuote) {
+      seenUnquotedAfterQuote = true;
+      if (!hasContentBeforeHeader) {
+        // Bottom-posted or inline-only reply below the initial quote block
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 /**
  * Strips common quoted email reply tails (`On ... wrote:`, `-----Original Message-----`,
- * Google Groups footers, and trailing `>` quoted blocks) so chat bubbles stay readable.
- * Also handles 2-line wrapped Gmail/client quote headers (e.g. `On Mon, ... <\nemail> wrote:`).
+ * Outlook `From:/Sent:` blocks, Google Groups footers, and trailing `>` quoted blocks)
+ * so in-app chat bubbles show only the new message without duplicating past messages.
+ *
+ * When a sender writes genuine inline replies interleaved with `>`-quoted lines,
+ * preserves the inline reply content while still trimming the trailing continuous
+ * quoted tail (such as portal footers and older nested messages).
+ *
  * Falls back to the trimmed original text if stripping would leave an empty string.
  */
 export function stripQuotedEmailReply(rawText: string): string {
@@ -950,44 +1037,45 @@ export function stripQuotedEmailReply(rawText: string): string {
   const kept: string[] = [];
 
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    const trimmed = line.trim();
-
-    // Google Groups footer
-    if (
-      trimmed === '--' &&
-      lines
-        .slice(i + 1, i + 4)
-        .join(' ')
-        .toLowerCase()
-        .includes('you received this message because you are subscribed to the google groups')
-    ) {
+    if (isGoogleGroupsFooterAt(lines, i)) {
       break;
     }
 
-    const nextTrimmed = (lines[i + 1] || '').trim();
-    const joinedTwoLines = nextTrimmed ? `${trimmed} ${nextTrimmed}` : '';
-
-    // Standard single-line or 2-line wrapped English / German / French reply quote headers
-    if (
-      isQuoteReplyHeaderLine(trimmed) ||
-      (/^(On|Am|Le)\s+/i.test(trimmed) && joinedTwoLines && isQuoteReplyHeaderLine(joinedTwoLines)) ||
-      (/^From:\s+.+@.+$/i.test(trimmed) && i > 0 && /^Sent:\s+/i.test(nextTrimmed)) ||
-      (/^Von:\s+.+@.+$/i.test(trimmed) && i > 0 && /^Gesendet:\s+/i.test(nextTrimmed))
-    ) {
+    const header = isQuoteHeaderAt(lines, i);
+    if (header.matched) {
+      const afterLines = lines.slice(i + header.lineSpan);
+      const hasContentBefore = kept.some(
+        (l) => l.trim().length > 0 && !/^_{10,}$/.test(l.trim()),
+      );
+      if (hasInterleavedInlineReply(afterLines, hasContentBefore)) {
+        // Preserve inline replies interleaved with `>` quotes; skip the wrapper
+        // header line and continue collecting until any Google Groups footer,
+        // then trim the trailing continuous quoted tail below.
+        i += header.lineSpan - 1;
+        continue;
+      }
       break;
     }
 
-    kept.push(line);
+    kept.push(lineAt(lines, i));
   }
 
-  // Trim trailing quoted `>` lines and blank lines
-  while (kept.length > 0 && (kept[kept.length - 1].trim() === '' || kept[kept.length - 1].trim().startsWith('>'))) {
+  // Trim trailing quoted `>` lines, Outlook horizontal underscore dividers, and blank lines
+  while (
+    kept.length > 0 &&
+    (kept[kept.length - 1].trim() === '' ||
+      kept[kept.length - 1].trim().startsWith('>') ||
+      /^_{10,}$/.test(kept[kept.length - 1].trim()))
+  ) {
     kept.pop();
   }
 
   const result = kept.join('\n').trim();
   return result || normalized;
+}
+
+function lineAt(lines: string[], i: number): string {
+  return lines[i];
 }
 
 /**

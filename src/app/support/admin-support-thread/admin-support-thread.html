@@ -650,6 +650,39 @@
                   />
                   <span>{{ replyEmailRecipientsLabel() }}</span>
                 </label>
+                @if (effectiveReplyByEmail()) {
+                  @if (quotableMessages().length > 0) {
+                    <label
+                      class="email-quote-control"
+                      title="Choose whether to quote prior messages below your reply in the outbound email"
+                    >
+                      <span>Quote:</span>
+                      <select
+                        class="email-quote-select"
+                        aria-label="Quoted email history"
+                        [ngModel]="emailQuoteMode()"
+                        (ngModelChange)="emailQuoteMode.set($event)"
+                      >
+                        @if (lastRequesterMessage()) {
+                          <option value="last">Their last message</option>
+                        }
+                        @if (quotableMessages().length > 1) {
+                          <option value="all">All past messages ({{ quotableMessages().length }})</option>
+                        }
+                        <option value="none">None</option>
+                      </select>
+                    </label>
+                  }
+                  <button
+                    type="button"
+                    class="subtle-button email-preview-trigger"
+                    title="Preview the email that will be sent"
+                    (click)="openEmailPreview()"
+                  >
+                    <app-icon name="visibility" width="14px" height="14px"></app-icon>
+                    <span>Preview Email</span>
+                  </button>
+                }
                 @if (showEmailReceivedPortalOnlyWarning()) {
                   <span class="email-toggle-warning">
                     <app-icon name="warning" width="13px" height="13px"></app-icon>
@@ -884,5 +917,20 @@
       [open]="showAiSkillModal()"
       (closed)="showAiSkillModal.set(false)"
     ></app-support-ai-skill-modal>
+
+    <app-support-email-preview-modal
+      [open]="showEmailPreview()"
+      [thread]="t"
+      [adminName]="currentAdminDisplayName()"
+      [draftBody]="draftText()"
+      [attachments]="pendingAttachments()"
+      [messages]="messages()"
+      [quoteMode]="emailQuoteMode()"
+      [mailSendingStatus]="supportReplyMailStatus()"
+      [sendDisabled]="isUploading()"
+      (closed)="closeEmailPreview()"
+      (quoteModeChange)="emailQuoteMode.set($event)"
+      (sendRequested)="sendFromEmailPreview()"
+    ></app-support-email-preview-modal>
   }
 </div>

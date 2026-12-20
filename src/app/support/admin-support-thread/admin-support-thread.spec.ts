@@ -79,6 +79,7 @@ describe('AdminSupportThreadComponent', () => {
   let emitMessages: ((msgs: SupportMessage[]) => void) | undefined;
   let emitNotes: ((notes: SupportInternalNote[]) => void) | undefined;
   let claimThreadSpy: ReturnType<typeof vi.fn>;
+  let replyToThreadSpy: ReturnType<typeof vi.fn>;
   let analyzeThreadWithAiSpy: ReturnType<typeof vi.fn>;
   let suggestMergeCandidatesSpy: ReturnType<typeof vi.fn>;
   let mergeThreadsSpy: ReturnType<typeof vi.fn>;
@@ -93,6 +94,7 @@ describe('AdminSupportThreadComponent', () => {
 
   beforeEach(async () => {
     claimThreadSpy = vi.fn().mockResolvedValue({ success: true });
+    replyToThreadSpy = vi.fn().mockResolvedValue(undefined);
     analyzeThreadWithAiSpy = vi.fn().mockResolvedValue({
       success: true,
       threadId: 'thr_1',
@@ -209,7 +211,7 @@ describe('AdminSupportThreadComponent', () => {
       handoffThread: vi.fn().mockResolvedValue(undefined),
       updateStatus: vi.fn().mockResolvedValue(undefined),
       updateSubject: vi.fn().mockResolvedValue(undefined),
-      replyToThread: vi.fn().mockResolvedValue(undefined),
+      replyToThread: replyToThreadSpy,
       addInternalNote: vi.fn().mockResolvedValue(undefined),
       analyzeThreadWithAi: analyzeThreadWithAiSpy,
       suggestMergeCandidates: suggestMergeCandidatesSpy,
@@ -567,5 +569,101 @@ describe('AdminSupportThreadComponent', () => {
     const emailCheckbox = el.querySelector('.email-toggle input[type="checkbox"]') as HTMLInputElement;
     expect(emailCheckbox.disabled).toBe(true);
     expect(emailCheckbox.checked).toBe(false);
+  });
+
+  it('defaults Quote mode to Their last message, supports All past messages and None, and opens quick Email Preview modal with send support', async () => {
+    const el = fixture.nativeElement as HTMLElement;
+
+    // Emit a multi-turn conversation so both "Their last message" and "All past messages (3)" are available
+    emitMessages?.([
+      makeMessage({
+        docId: 'm_member_first',
+        authorRole: SupportMessageAuthorRole.Member,
+        authorName: 'Lucas Dixon',
+        authorEmail: 'lucas.dixon@iliqchuan.com',
+        bodyText: 'Initial question about Butterfly Form.',
+        createdAt: '2026-05-30T10:00:00.000Z',
+      }),
+      makeMessage({
+        docId: 'm_admin_mid',
+        authorRole: SupportMessageAuthorRole.Admin,
+        authorName: 'Admin One',
+        authorEmail: 'admin@iliqchuan.com',
+        bodyText: 'Could you share your receipt number?',
+        createdAt: '2026-05-31T10:00:00.000Z',
+      }),
+      makeMessage({
+        docId: 'm_member_latest',
+        authorRole: SupportMessageAuthorRole.Member,
+        authorName: 'Lucas Dixon',
+        authorEmail: 'lucas.dixon@iliqchuan.com',
+        bodyText: 'Please check my Butterfly Form purchase.',
+        createdAt: '2026-06-01T12:00:00.000Z',
+      }),
+    ]);
+    fixture.detectChanges();
+
+    component.openComposer('reply');
+    component.draftText.set('Hi Lucas, all granted!');
+    fixture.detectChanges();
+
+    // Composer shows email checkbox + Quote select defaulting to 'last'
+    const quoteSelect = el.querySelector('.email-quote-select') as HTMLSelectElement;
+    expect(quoteSelect).toBeTruthy();
+    expect(component.emailQuoteMode()).toBe('last');
+    expect(quoteSelect.textContent).toContain('Their last message');
+    expect(quoteSelect.textContent).toContain('All past messages (3)');
+    expect(quoteSelect.textContent).toContain('None');
+
+    // Click "Preview Email" button -> opens popup modal showing draft + ONLY their last message
+    const previewBtn = el.querySelector('.email-preview-trigger') as HTMLButtonElement;
+    expect(previewBtn).toBeTruthy();
+    previewBtn.click();
+    fixture.detectChanges();
+
+    const modal = el.querySelector('.email-preview-modal') as HTMLElement;
+    expect(modal).toBeTruthy();
+    expect(modal.textContent).toContain('Hi Lucas, all granted!');
+    expect(modal.textContent).toContain('Please check my Butterfly Form purchase.');
+    expect(modal.textContent).not.toContain('Initial question about Butterfly Form.');
+
+    // Switching to 'all' inside the preview modal updates composer state & shows full history
+    const modalQuoteSelect = modal.querySelector('.preview-quote-select') as HTMLSelectElement;
+    modalQuoteSelect.value = 'all';
+    modalQuoteSelect.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+    expect(component.emailQuoteMode()).toBe('all');
+    expect(modal.textContent).toContain('Initial question about Butterfly Form.');
+    expect(modal.textContent).toContain('Could you share your receipt number?');
+
+    // Clicking Send Reply inside the preview modal sends with emailQuoteMode: 'all' and closes modal
+    const modalSendBtn = modal.querySelector('.support-modal-footer .primary-button') as HTMLButtonElement;
+    modalSendBtn.click();
+    await Promise.resolve();
+    fixture.detectChanges();
+
+    expect(component.showEmailPreview()).toBe(false);
+    expect(replyToThreadSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        threadId: 'thr_1',
+        bodyText: 'Hi Lucas, all granted!',
+        sendEmail: true,
+        emailQuoteMode: 'all',
+        asRole: 'admin',
+      }),
+    );
+
+    // Switching back to 'none' sends emailQuoteMode: 'none'
+    component.openComposer('reply');
+    component.emailQuoteMode.set('none');
+    component.draftText.set('Short follow-up');
+    await component.submitComposer();
+    expect(replyToThreadSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        bodyText: 'Short follow-up',
+        sendEmail: true,
+        emailQuoteMode: 'none',
+      }),
+    );
   });
 });

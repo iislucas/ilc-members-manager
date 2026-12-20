@@ -23,6 +23,7 @@ import {
 import {
   SUPPORT_MESSAGE_SCHEMA_VERSION,
   SupportCategory,
+  SupportChannel,
   SupportInternalNoteKind,
   SupportMessageAuthorRole,
   SupportThreadStatus,
@@ -1513,5 +1514,117 @@ describe('support-actions', () => {
       sendEmail: true,
     });
     expect(noEmailReply.mailQueueDocId).toBeUndefined();
+  });
+
+  it('quotes only the requester latest message by default, supports quoting all past messages, and omits quotes when none/false', async () => {
+    const created = await createSupportThreadCore(db, memberNik, {
+      subject: 'Video access issue',
+      bodyText: 'First message: I bought the Butterfly Form video.',
+    });
+
+    // Add an admin middle reply and a newer requester message
+    await db
+      .collection('support_threads')
+      .doc(created.threadId)
+      .collection('messages')
+      .doc('msg_admin_mid')
+      .set({
+        threadId: created.threadId,
+        schemaVersion: 2,
+        authorRole: SupportMessageAuthorRole.Admin,
+        authorEmail: adminLucas.email,
+        authorName: adminLucas.displayName,
+        channel: SupportChannel.InApp,
+        bodyText: 'Admin middle message: Could you share your receipt number?',
+        attachments: [],
+        createdAt: '2098-06-01T12:00:00.000Z',
+        editHistory: [],
+      });
+
+    await db
+      .collection('support_threads')
+      .doc(created.threadId)
+      .collection('messages')
+      .doc('msg_followup')
+      .set({
+        threadId: created.threadId,
+        schemaVersion: 2,
+        authorRole: SupportMessageAuthorRole.Member,
+        authorEmail: memberNik.email,
+        authorName: memberNik.displayName,
+        channel: SupportChannel.InApp,
+        bodyText: 'Second message: here is my receipt #9988.',
+        attachments: [],
+        createdAt: '2099-01-01T12:00:00.000Z',
+        editHistory: [],
+      });
+
+    // 1. Default quotes ONLY the requester's latest message (NOT full history)
+    const defaultReply = await replyToSupportThreadCore(db, adminLucas, {
+      threadId: created.threadId,
+      bodyText: 'All set — we granted your access!',
+      asRole: 'admin',
+      sendEmail: true,
+    });
+    expect(defaultReply.mailQueueDocId).toBeTruthy();
+    const defaultMail = mem.getDoc(`mail/${defaultReply.mailQueueDocId}`) as {
+      message?: { html?: string; text?: string };
+      metadata?: { emailQuoteMode?: string; quotedMessageCount?: number; includedQuotedLastMessage?: boolean };
+    };
+    expect(defaultMail.metadata?.emailQuoteMode).toBe('last');
+    expect(defaultMail.metadata?.quotedMessageCount).toBe(1);
+    expect(defaultMail.metadata?.includedQuotedLastMessage).toBe(true);
+    expect(defaultMail.message?.html).toContain('class="gmail_quote"');
+    expect(defaultMail.message?.html).toContain('Second message: here is my receipt #9988.');
+    expect(defaultMail.message?.html).not.toContain('First message: I bought the Butterfly Form video.');
+    expect(defaultMail.message?.html).not.toContain('Admin middle message');
+    expect(defaultMail.message?.text).toContain('> Second message: here is my receipt #9988.');
+    // In-app chat message itself stores ONLY the admin's reply (never quoted history or email footer)
+    const defaultChatMsg = mem.getDoc(
+      `support_threads/${created.threadId}/messages/${defaultReply.messageId}`,
+    ) as { bodyText?: string };
+    expect(defaultChatMsg.bodyText).toBe('All set — we granted your access!');
+
+    // 2. emailQuoteMode: 'all' quotes all prior public messages newest-first
+    const allHistoryReply = await replyToSupportThreadCore(db, adminLucas, {
+      threadId: created.threadId,
+      bodyText: 'Including full history for reference.',
+      asRole: 'admin',
+      sendEmail: true,
+      emailQuoteMode: 'all',
+    });
+    expect(allHistoryReply.mailQueueDocId).toBeTruthy();
+    const allHistoryMail = mem.getDoc(`mail/${allHistoryReply.mailQueueDocId}`) as {
+      message?: { html?: string; text?: string };
+      metadata?: { emailQuoteMode?: string; quotedMessageCount?: number };
+    };
+    expect(allHistoryMail.metadata?.emailQuoteMode).toBe('all');
+    expect(allHistoryMail.metadata?.quotedMessageCount).toBeGreaterThanOrEqual(3);
+    expect(allHistoryMail.message?.html).toContain('Second message: here is my receipt #9988.');
+    expect(allHistoryMail.message?.html).toContain('Admin middle message: Could you share your receipt number?');
+    expect(allHistoryMail.message?.html).toContain('First message: I bought the Butterfly Form video.');
+    const allHistoryChatMsg = mem.getDoc(
+      `support_threads/${created.threadId}/messages/${allHistoryReply.messageId}`,
+    ) as { bodyText?: string };
+    expect(allHistoryChatMsg.bodyText).toBe('Including full history for reference.');
+
+    // 3. Opting out via emailQuoteMode: 'none' omits all quoted blocks
+    const unquotedReply = await replyToSupportThreadCore(db, adminLucas, {
+      threadId: created.threadId,
+      bodyText: 'Quick follow-up without quote.',
+      asRole: 'admin',
+      sendEmail: true,
+      emailQuoteMode: 'none',
+    });
+    expect(unquotedReply.mailQueueDocId).toBeTruthy();
+    const unquotedMail = mem.getDoc(`mail/${unquotedReply.mailQueueDocId}`) as {
+      message?: { html?: string; text?: string };
+      metadata?: { emailQuoteMode?: string; quotedMessageCount?: number; includedQuotedLastMessage?: boolean };
+    };
+    expect(unquotedMail.metadata?.emailQuoteMode).toBe('none');
+    expect(unquotedMail.metadata?.quotedMessageCount).toBe(0);
+    expect(unquotedMail.metadata?.includedQuotedLastMessage).toBe(false);
+    expect(unquotedMail.message?.html).not.toContain('gmail_quote');
+    expect(unquotedMail.message?.text).not.toContain('> Second message');
   });
 });
