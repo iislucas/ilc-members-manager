@@ -96,14 +96,23 @@
             </button>
           </div>
 
-          @if (quotedMessage()) {
-            <label class="preview-quote-toggle">
-              <input
-                type="checkbox"
-                [checked]="includeLastMessage()"
-                (change)="onToggleIncludeLastMessage($any($event.target).checked)"
-              />
-              <span>Quote their last message</span>
+          @if (quotableMessages().length > 0) {
+            <label class="preview-quote-control">
+              <span>Quote:</span>
+              <select
+                class="preview-quote-select"
+                aria-label="Quoted email history"
+                [ngModel]="quoteMode()"
+                (ngModelChange)="onQuoteModeSelect($event)"
+              >
+                @if (lastRequesterMessage()) {
+                  <option value="last">Their last message</option>
+                }
+                @if (quotableMessages().length > 1) {
+                  <option value="all">All past messages ({{ quotableMessages().length }})</option>
+                }
+                <option value="none">None</option>
+              </select>
             </label>
           }
         </div>

@@ -58,6 +58,7 @@ import {
   SplitSupportThreadResponse,
   SupportAttachment,
   SupportChannel,
+  SupportEmailQuoteMode,
   SupportInternalNote,
   SupportInternalNoteKind,
   SupportMessage,
@@ -74,7 +75,10 @@ import {
   resolveThreadReplyByEmail,
   supportDaysUntilPurge,
 } from '../../../../functions/src/data-model/support';
-import { findLastRequesterMessage } from '../../../../functions/src/data-model/support-reply-email';
+import {
+  findLastRequesterMessage,
+  getQuotableConversationMessages,
+} from '../../../../functions/src/data-model/support-reply-email';
 
 export type SupportTimelineItem =
   | {
@@ -209,11 +213,15 @@ export class AdminSupportThreadComponent {
   readonly newParticipantEmail = signal('');
   readonly isUpdatingParticipants = signal(false);
   readonly isUpdatingReplyByEmail = signal(false);
-  readonly includeLastMessageInEmail = signal(true);
+  readonly emailQuoteMode = signal<SupportEmailQuoteMode>('last');
   readonly showEmailPreview = signal(false);
 
   readonly lastRequesterMessage = computed<SupportMessage | null>(() =>
     findLastRequesterMessage(this.messages()),
+  );
+
+  readonly quotableMessages = computed<SupportMessage[]>(() =>
+    getQuotableConversationMessages(this.messages()),
   );
 
   readonly additionalParticipantEmails = computed<string[]>(() => {
@@ -620,7 +628,7 @@ export class AdminSupportThreadComponent {
       this.showSplitModal.set(false);
       this.showAiSkillModal.set(false);
       this.showEmailPreview.set(false);
-      this.includeLastMessageInEmail.set(true);
+      this.emailQuoteMode.set('last');
       this.showAddParticipant.set(false);
       this.newParticipantEmail.set('');
       this.recentSplitNotice.set(null);
@@ -931,7 +939,7 @@ export class AdminSupportThreadComponent {
 
     const attachments = [...this.pendingAttachments()];
     const sendEmail = this.effectiveReplyByEmail();
-    const includeLastMessageInEmail = this.includeLastMessageInEmail();
+    const emailQuoteMode = this.emailQuoteMode();
     const clientMessageId = createClientMessageId();
     const authorEmail = this.currentAdminEmail();
     const authorName = this.currentAdminDisplayName();
@@ -958,7 +966,7 @@ export class AdminSupportThreadComponent {
         state: 'sending',
         attachments,
         sendEmail,
-        includeLastMessageInEmail,
+        emailQuoteMode,
       },
     ]);
     this.draftInitialValue.set('');
@@ -975,7 +983,7 @@ export class AdminSupportThreadComponent {
       text,
       attachments,
       sendEmail,
-      includeLastMessageInEmail,
+      emailQuoteMode,
     );
   }
 
@@ -998,7 +1006,7 @@ export class AdminSupportThreadComponent {
       entry.message.bodyText,
       entry.attachments,
       entry.sendEmail ?? true,
-      entry.includeLastMessageInEmail ?? true,
+      entry.emailQuoteMode ?? 'last',
     );
   }
 
@@ -1016,7 +1024,7 @@ export class AdminSupportThreadComponent {
     bodyText: string,
     attachments: SupportAttachment[],
     sendEmail: boolean,
-    includeLastMessageInEmail: boolean,
+    emailQuoteMode: SupportEmailQuoteMode,
   ): Promise<void> {
     try {
       await this.supportService.replyToThread({
@@ -1024,7 +1032,7 @@ export class AdminSupportThreadComponent {
         bodyText,
         attachments,
         sendEmail,
-        ...(sendEmail ? { includeLastMessageInEmail } : {}),
+        ...(sendEmail ? { emailQuoteMode } : {}),
         asRole: 'admin',
         clientMessageId,
       });

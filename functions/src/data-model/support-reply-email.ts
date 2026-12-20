@@ -2,7 +2,7 @@
  *
  * Single source of truth for assembling outbound admin support reply emails
  * (headers, subject, HTML body, plain-text body, and optional standard email
- * reply quoting of the requester's latest message).
+ * reply quoting of the requester's latest message or full public conversation).
  *
  * Shared between Cloud Functions (`queueSupportReplyEmail`) and the Angular
  * admin support UI (`SupportEmailPreviewModalComponent`) so the in-app quick
@@ -18,12 +18,14 @@ import {
 import {
   SupportAttachment,
   SupportChannel,
+  SupportEmailQuoteMode,
   SupportMessage,
   SupportMessageAuthorRole,
   SupportThread,
   formatSupportThreadRef,
   getMemberDisplaySubject,
   getThreadParticipantEmails,
+  stripQuotedEmailReply,
 } from './support';
 
 export interface SupportQuotedMessageInput {
@@ -46,7 +48,10 @@ export interface BuildSupportReplyEmailParams {
   fromAddress?: string;
   contactEmail?: string;
   appBaseUrl?: string;
+  /** Single quoted message shorthand (used when `quotedMessages` is not provided). */
   quotedMessage?: SupportQuotedMessageInput | null;
+  /** Ordered list of prior messages to quote (newest-first for multi-message threads). */
+  quotedMessages?: readonly SupportQuotedMessageInput[] | null;
 }
 
 export interface BuiltSupportReplyEmail {
@@ -61,6 +66,24 @@ export interface BuiltSupportReplyEmail {
   threadUrl: string;
   refTag: string;
   quotedAttribution?: string;
+  quotedCount: number;
+}
+
+/**
+ * Resolves the effective email quote mode from a reply request, defaulting to
+ * `'last'` (only the requester's single latest message, never full history).
+ */
+export function resolveSupportEmailQuoteMode(req: {
+  emailQuoteMode?: SupportEmailQuoteMode;
+  includeLastMessageInEmail?: boolean;
+}): SupportEmailQuoteMode {
+  if (req.emailQuoteMode === 'last' || req.emailQuoteMode === 'all' || req.emailQuoteMode === 'none') {
+    return req.emailQuoteMode;
+  }
+  if (req.includeLastMessageInEmail === false) {
+    return 'none';
+  }
+  return 'last';
 }
 
 /**
@@ -83,6 +106,53 @@ export function findLastRequesterMessage(
     (a.createdAt || '').localeCompare(b.createdAt || ''),
   );
   return sorted[sorted.length - 1];
+}
+
+/**
+ * Returns all prior public conversation messages (Member, Guest, Admin — excluding
+ * System events) with non-empty text or attachments, sorted newest-first to match
+ * standard email thread reply order.
+ */
+export function getQuotableConversationMessages(
+  messages: readonly SupportMessage[],
+): SupportMessage[] {
+  if (!Array.isArray(messages) || messages.length === 0) return [];
+  return messages
+    .filter(
+      (m) =>
+        (m.authorRole === SupportMessageAuthorRole.Member ||
+          m.authorRole === SupportMessageAuthorRole.Guest ||
+          m.authorRole === SupportMessageAuthorRole.Admin) &&
+        (Boolean((m.bodyText || '').trim()) || (m.attachments?.length ?? 0) > 0),
+    )
+    .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+}
+
+/**
+ * Selects which prior messages to quote for the requested `SupportEmailQuoteMode`.
+ */
+export function selectQuotedMessagesForEmail(
+  messages: readonly SupportMessage[],
+  mode: SupportEmailQuoteMode,
+): SupportMessage[] {
+  if (mode === 'none') return [];
+  if (mode === 'all') return getQuotableConversationMessages(messages);
+  const last = findLastRequesterMessage(messages);
+  return last ? [last] : [];
+}
+
+/**
+ * Converts a `SupportMessage` into a `SupportQuotedMessageInput`.
+ */
+export function toSupportQuotedMessageInput(msg: SupportMessage): SupportQuotedMessageInput {
+  return {
+    authorName: msg.authorName,
+    authorEmail: msg.authorEmail,
+    createdAt: msg.createdAt,
+    bodyText: msg.bodyText,
+    channel: msg.channel,
+    attachments: msg.attachments,
+  };
 }
 
 /**
@@ -138,6 +208,17 @@ export function formatSupportQuoteAttribution(
   return formattedDate ? `On ${formattedDate}, ${authorLabel} wrote:` : `${authorLabel} wrote:`;
 }
 
+function getCleanQuotedBodyText(msg: SupportQuotedMessageInput): string {
+  const raw = (msg.bodyText || '').replace(/\r\n/g, '\n').trim();
+  if (!raw) return '';
+  // Defensively strip any nested quoted reply tails from email-channel messages
+  // so quoting a single message never drags in an entire older reply chain.
+  if (msg.channel === SupportChannel.Email) {
+    return stripQuotedEmailReply(raw);
+  }
+  return raw;
+}
+
 function renderPlainTextLineWithSafeLinks(line: string): string {
   if (!line) return '';
   const urlRe = /https?:\/\/[^\s<>()]+/gi;
@@ -183,12 +264,12 @@ function renderQuotedPlainEmailBodyHtml(text: string): string {
 }
 
 /**
- * Renders the requester's quoted message in standard Gmail/email-client HTML
- * reply markup (`div.gmail_quote` + `div.gmail_attr` + `blockquote.gmail_quote`).
+ * Renders a single quoted message in standard Gmail/email-client HTML reply
+ * markup (`div.gmail_quote` + `div.gmail_attr` + `blockquote.gmail_quote`).
  */
 export function renderQuotedMessageHtml(msg: SupportQuotedMessageInput): string {
   const attribution = formatSupportQuoteAttribution(msg);
-  const trimmedBody = (msg.bodyText || '').trim();
+  const trimmedBody = getCleanQuotedBodyText(msg);
   let innerHtml = '';
   if (trimmedBody) {
     innerHtml =
@@ -215,12 +296,12 @@ export function renderQuotedMessageHtml(msg: SupportQuotedMessageInput): string 
 }
 
 /**
- * Renders the requester's quoted message in standard RFC-style plain-text email
+ * Renders a single quoted message in standard RFC-style plain-text email
  * reply format (`On ... wrote:` followed by `> ` prefixed lines).
  */
 export function renderQuotedMessagePlainText(msg: SupportQuotedMessageInput): string {
   const attribution = formatSupportQuoteAttribution(msg);
-  const rawBody = (msg.bodyText || '').replace(/\r\n/g, '\n').trim();
+  const rawBody = getCleanQuotedBodyText(msg);
   const cleanBody =
     msg.channel === SupportChannel.InApp ? unescapeMarkdownForPlainText(rawBody) : rawBody;
   const attNames = (msg.attachments || [])
@@ -281,17 +362,40 @@ export function buildSupportReplyEmail(
   let plainTextBody = unescapeMarkdownForPlainText(markdownBody);
   let htmlBody = supportMarkdownToHtml(markdownBody);
 
+  const quoteList: SupportQuotedMessageInput[] = Array.isArray(params.quotedMessages)
+    ? [...params.quotedMessages]
+    : params.quotedMessage
+      ? [params.quotedMessage]
+      : [];
+
   let quotedAttribution: string | undefined;
-  if (params.quotedMessage) {
-    const quotedHtml = renderQuotedMessageHtml(params.quotedMessage);
-    const quotedText = renderQuotedMessagePlainText(params.quotedMessage);
-    if (quotedHtml) {
-      htmlBody += quotedHtml;
-      quotedAttribution = formatSupportQuoteAttribution(params.quotedMessage);
+  let quotedCount = 0;
+  const renderedHtmlBlocks: string[] = [];
+  const renderedTextBlocks: string[] = [];
+
+  for (const item of quoteList) {
+    const qHtml = renderQuotedMessageHtml(item);
+    const qText = renderQuotedMessagePlainText(item);
+    if (qHtml) {
+      renderedHtmlBlocks.push(qHtml);
+      if (!quotedAttribution) {
+        quotedAttribution = formatSupportQuoteAttribution(item);
+      }
+      quotedCount++;
     }
-    if (quotedText) {
-      plainTextBody += `\n\n${quotedText}`;
+    if (qText) {
+      renderedTextBlocks.push(qText);
     }
+  }
+
+  if (renderedHtmlBlocks.length === 1) {
+    htmlBody += renderedHtmlBlocks[0];
+  } else if (renderedHtmlBlocks.length > 1) {
+    htmlBody += `<div class="gmail_quote">${renderedHtmlBlocks.join('')}</div>`;
+  }
+
+  if (renderedTextBlocks.length > 0) {
+    plainTextBody += `\n\n${renderedTextBlocks.join('\n\n')}`;
   }
 
   return {
@@ -306,5 +410,6 @@ export function buildSupportReplyEmail(
     threadUrl,
     refTag,
     ...(quotedAttribution ? { quotedAttribution } : {}),
+    quotedCount,
   };
 }

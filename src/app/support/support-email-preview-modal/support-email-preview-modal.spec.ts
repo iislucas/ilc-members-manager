@@ -22,32 +22,60 @@ function makeThread(): SupportThread {
     requesterEmail: 'student@example.com',
     requesterName: 'Alice Student',
     participantEmails: ['student@example.com', 'coach@example.com'],
-    lastMessagePreview: 'Could you migrate my videos?',
-    lastMessageAt: '2026-12-14T14:15:00.000Z',
+    lastMessagePreview: 'Here is my receipt #5512.',
+    lastMessageAt: '2026-12-15T14:15:00.000Z',
     lastMessageRole: SupportMessageAuthorRole.Member,
-    messageCount: 1,
+    messageCount: 3,
     internalNoteCount: 0,
     hasAttachments: false,
     unreadByAdmin: true,
     unreadByMember: false,
-    createdAt: '2026-12-14T14:15:00.000Z',
+    createdAt: '2026-12-14T10:00:00.000Z',
   };
 }
 
-function makeRequesterMessage(): SupportMessage {
-  return {
-    docId: 'msg_req_1',
-    threadId: 'thr_preview_1',
-    schemaVersion: SUPPORT_MESSAGE_SCHEMA_VERSION,
-    authorRole: SupportMessageAuthorRole.Member,
-    authorEmail: 'student@example.com',
-    authorName: 'Alice Student',
-    channel: SupportChannel.Email,
-    bodyText: 'Could you migrate my videos?\nThanks!',
-    attachments: [],
-    createdAt: '2026-12-14T14:15:00.000Z',
-    editHistory: [],
-  };
+function makeConversationMessages(): SupportMessage[] {
+  return [
+    {
+      docId: 'msg_1',
+      threadId: 'thr_preview_1',
+      schemaVersion: SUPPORT_MESSAGE_SCHEMA_VERSION,
+      authorRole: SupportMessageAuthorRole.Member,
+      authorEmail: 'student@example.com',
+      authorName: 'Alice Student',
+      channel: SupportChannel.Email,
+      bodyText: 'Could you migrate my videos?',
+      attachments: [],
+      createdAt: '2026-12-14T10:00:00.000Z',
+      editHistory: [],
+    },
+    {
+      docId: 'msg_2',
+      threadId: 'thr_preview_1',
+      schemaVersion: SUPPORT_MESSAGE_SCHEMA_VERSION,
+      authorRole: SupportMessageAuthorRole.Admin,
+      authorEmail: 'lucas@iliqchuan.com',
+      authorName: 'Lucas Dixon',
+      channel: SupportChannel.InApp,
+      bodyText: 'Sure! Can you send your Vimeo receipt number?',
+      attachments: [],
+      createdAt: '2026-12-14T16:00:00.000Z',
+      editHistory: [],
+    },
+    {
+      docId: 'msg_3',
+      threadId: 'thr_preview_1',
+      schemaVersion: SUPPORT_MESSAGE_SCHEMA_VERSION,
+      authorRole: SupportMessageAuthorRole.Member,
+      authorEmail: 'student@example.com',
+      authorName: 'Alice Student',
+      channel: SupportChannel.Email,
+      bodyText: 'Here is my receipt #5512.\nThanks!',
+      attachments: [],
+      createdAt: '2026-12-15T14:15:00.000Z',
+      editHistory: [],
+    },
+  ];
 }
 
 describe('SupportEmailPreviewModalComponent', () => {
@@ -65,12 +93,12 @@ describe('SupportEmailPreviewModalComponent', () => {
     fixture.componentRef.setInput('thread', makeThread());
     fixture.componentRef.setInput('adminName', 'Lucas Dixon');
     fixture.componentRef.setInput('draftBody', 'Hi Alice,\n\nWe **granted** your access.');
-    fixture.componentRef.setInput('quotedMessage', makeRequesterMessage());
-    fixture.componentRef.setInput('includeLastMessage', true);
+    fixture.componentRef.setInput('messages', makeConversationMessages());
+    fixture.componentRef.setInput('quoteMode', 'last');
     fixture.detectChanges();
   });
 
-  it('renders envelope headers, HTML reply body, and quoted last message by default', () => {
+  it('renders envelope headers, HTML reply body, and ONLY the requester latest message by default', () => {
     const el = fixture.nativeElement as HTMLElement;
     expect(el.textContent).toContain('Lucas Dixon — ILC Support');
     expect(el.textContent).toContain('student@example.com');
@@ -80,12 +108,23 @@ describe('SupportEmailPreviewModalComponent', () => {
     const htmlRender = el.querySelector('.email-html-render') as HTMLElement;
     expect(htmlRender.innerHTML).toContain('<strong>granted</strong>');
     expect(htmlRender.innerHTML).toContain('gmail_quote');
-    expect(htmlRender.textContent).toContain('On Mon, Dec 14, 2026 at 2:15 PM UTC, Alice Student <student@example.com> wrote:');
-    expect(htmlRender.textContent).toContain('Could you migrate my videos?');
+    expect(htmlRender.textContent).toContain('Here is my receipt #5512.');
+    expect(htmlRender.textContent).not.toContain('Could you migrate my videos?');
+    expect(htmlRender.textContent).not.toContain('Vimeo receipt number');
   });
 
-  it('switches to Plain Text view showing > quoted lines and hides quote when includeLastMessage is false', () => {
+  it('switches between last, all past messages, and none in HTML and Plain Text views', () => {
     const el = fixture.nativeElement as HTMLElement;
+
+    // Switch to All past messages
+    fixture.componentRef.setInput('quoteMode', 'all');
+    fixture.detectChanges();
+    const htmlRender = el.querySelector('.email-html-render') as HTMLElement;
+    expect(htmlRender.textContent).toContain('Here is my receipt #5512.');
+    expect(htmlRender.textContent).toContain('Vimeo receipt number');
+    expect(htmlRender.textContent).toContain('Could you migrate my videos?');
+
+    // Switch to Plain Text view
     const formatButtons = Array.from(
       el.querySelectorAll('.format-toggle-btn'),
     ) as HTMLButtonElement[];
@@ -93,28 +132,28 @@ describe('SupportEmailPreviewModalComponent', () => {
     fixture.detectChanges();
 
     const pre = el.querySelector('.email-text-render') as HTMLElement;
-    expect(pre).toBeTruthy();
+    expect(pre.textContent).toContain('> Here is my receipt #5512.');
     expect(pre.textContent).toContain('> Could you migrate my videos?');
-    expect(pre.textContent).toContain('> Thanks!');
 
-    fixture.componentRef.setInput('includeLastMessage', false);
+    // Switch to None
+    fixture.componentRef.setInput('quoteMode', 'none');
     fixture.detectChanges();
-    expect(pre.textContent).not.toContain('> Could you migrate my videos?');
+    expect(pre.textContent).not.toContain('> Here is my receipt #5512.');
   });
 
-  it('emits includeLastMessageChange, sendRequested, and closed appropriately', () => {
-    const includeSpy = vi.fn();
+  it('emits quoteModeChange, sendRequested, and closed appropriately', () => {
+    const modeSpy = vi.fn();
     const sendSpy = vi.fn();
     const closeSpy = vi.fn();
-    component.includeLastMessageChange.subscribe(includeSpy);
+    component.quoteModeChange.subscribe(modeSpy);
     component.sendRequested.subscribe(sendSpy);
     component.closed.subscribe(closeSpy);
 
     const el = fixture.nativeElement as HTMLElement;
-    const quoteCheckbox = el.querySelector('.preview-quote-toggle input') as HTMLInputElement;
-    quoteCheckbox.checked = false;
-    quoteCheckbox.dispatchEvent(new Event('change'));
-    expect(includeSpy).toHaveBeenCalledWith(false);
+    const quoteSelect = el.querySelector('.preview-quote-select') as HTMLSelectElement;
+    quoteSelect.value = 'all';
+    quoteSelect.dispatchEvent(new Event('change'));
+    expect(modeSpy).toHaveBeenCalledWith('all');
 
     const sendBtn = el.querySelector('.support-modal-footer .primary-button') as HTMLButtonElement;
     expect(sendBtn.disabled).toBe(false);

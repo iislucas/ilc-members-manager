@@ -253,14 +253,25 @@ export interface CreateSupportThreadResponse {
 
 export type SupportReplyRole = 'admin' | 'member';
 
+/**
+ * Controls which prior conversation messages are quoted in an outbound admin
+ * support reply email:
+ * - `'last'` (default): quotes only the requester's single most recent message.
+ * - `'all'`: quotes all prior public messages in the conversation (newest-first).
+ * - `'none'`: sends only the admin's reply with no quoted prior messages.
+ */
+export type SupportEmailQuoteMode = 'last' | 'all' | 'none';
+
 export interface ReplyToSupportThreadRequest {
   threadId: string;
   bodyText: string;
   attachments?: SupportAttachment[];
   // When true (default for admins), sends an email copy to the requester.
   sendEmail?: boolean;
-  // When sending an email copy (default true when omitted), quotes the requester's
-  // most recent message below the reply in standard email reply format.
+  // Controls whether and how much prior conversation to quote in the outbound email.
+  // Defaults to 'last' (only the requester's latest message, not full history).
+  emailQuoteMode?: SupportEmailQuoteMode;
+  // Deprecated shorthand alias kept for backward compatibility (false -> 'none', true -> 'last').
   includeLastMessageInEmail?: boolean;
   // Explicitly specifies whether the reply is sent from the admin view ('admin')
   // or member support view ('member'), allowing an admin testing their own thread

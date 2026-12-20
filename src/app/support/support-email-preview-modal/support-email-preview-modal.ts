@@ -1,23 +1,29 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
+import { FormsModule } from '@angular/forms';
 import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
 import { IconComponent } from '../../icons/icon.component';
 import { environment } from '../../../environments/environment';
 import { MailSendingStatus } from '../../../../functions/src/data-model/mail';
 import {
   SupportAttachment,
+  SupportEmailQuoteMode,
   SupportMessage,
   SupportThread,
 } from '../../../../functions/src/data-model/support';
 import {
   BuiltSupportReplyEmail,
   buildSupportReplyEmail,
+  findLastRequesterMessage,
+  getQuotableConversationMessages,
+  selectQuotedMessagesForEmail,
+  toSupportQuotedMessageInput,
 } from '../../../../functions/src/data-model/support-reply-email';
 
 @Component({
   selector: 'app-support-email-preview-modal',
   standalone: true,
-  imports: [CommonModule, IconComponent],
+  imports: [CommonModule, FormsModule, IconComponent],
   templateUrl: './support-email-preview-modal.html',
   styleUrl: './support-email-preview-modal.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -33,24 +39,28 @@ export class SupportEmailPreviewModalComponent {
   readonly adminName = input<string>('Admin');
   readonly draftBody = input<string>('');
   readonly attachments = input<SupportAttachment[]>([]);
-  readonly quotedMessage = input<SupportMessage | null>(null);
-  readonly includeLastMessage = input<boolean>(true);
+  readonly messages = input<SupportMessage[]>([]);
+  readonly quoteMode = input<SupportEmailQuoteMode>('last');
   readonly mailSendingStatus = input<MailSendingStatus>(MailSendingStatus.Active);
   readonly sendDisabled = input<boolean>(false);
 
   readonly closed = output<void>();
-  readonly includeLastMessageChange = output<boolean>();
+  readonly quoteModeChange = output<SupportEmailQuoteMode>();
   readonly sendRequested = output<void>();
 
   readonly MailSendingStatus = MailSendingStatus;
   readonly previewFormat = signal<'html' | 'text'>('html');
 
   readonly hasDraftBody = computed(() => Boolean(this.draftBody().trim()));
+  readonly lastRequesterMessage = computed(() => findLastRequesterMessage(this.messages()));
+  readonly quotableMessages = computed(() => getQuotableConversationMessages(this.messages()));
 
   readonly preview = computed<BuiltSupportReplyEmail | null>(() => {
     const t = this.thread();
     if (!t) return null;
-    const quoted = this.includeLastMessage() ? this.quotedMessage() : null;
+    const selectedQuotes = selectQuotedMessagesForEmail(this.messages(), this.quoteMode()).map(
+      toSupportQuotedMessageInput,
+    );
     const appBaseUrl =
       typeof window !== 'undefined' && window.location?.origin
         ? window.location.origin
@@ -63,16 +73,7 @@ export class SupportEmailPreviewModalComponent {
       fromAddress: environment.passwordResetEmailSender || 'noreply@app.iliqchuan.com',
       contactEmail: environment.adminEmail || 'web-helper-team@iliqchuan.com',
       appBaseUrl,
-      quotedMessage: quoted
-        ? {
-            authorName: quoted.authorName,
-            authorEmail: quoted.authorEmail,
-            createdAt: quoted.createdAt,
-            bodyText: quoted.bodyText,
-            channel: quoted.channel,
-            attachments: quoted.attachments,
-          }
-        : null,
+      quotedMessages: selectedQuotes,
     });
   });
 
@@ -96,8 +97,8 @@ export class SupportEmailPreviewModalComponent {
     }
   }
 
-  onToggleIncludeLastMessage(checked: boolean): void {
-    this.includeLastMessageChange.emit(checked);
+  onQuoteModeSelect(mode: SupportEmailQuoteMode): void {
+    this.quoteModeChange.emit(mode);
   }
 
   onSendClick(): void {

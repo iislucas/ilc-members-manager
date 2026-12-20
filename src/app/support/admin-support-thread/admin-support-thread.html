@@ -651,17 +651,26 @@
                   <span>{{ replyEmailRecipientsLabel() }}</span>
                 </label>
                 @if (effectiveReplyByEmail()) {
-                  @if (lastRequesterMessage()) {
+                  @if (quotableMessages().length > 0) {
                     <label
-                      class="email-toggle"
-                      title="Include the requester's most recent message below your reply in standard email reply format"
+                      class="email-quote-control"
+                      title="Choose whether to quote prior messages below your reply in the outbound email"
                     >
-                      <input
-                        type="checkbox"
-                        [checked]="includeLastMessageInEmail()"
-                        (change)="includeLastMessageInEmail.set($any($event.target).checked)"
-                      />
-                      <span>Quote their last message</span>
+                      <span>Quote:</span>
+                      <select
+                        class="email-quote-select"
+                        aria-label="Quoted email history"
+                        [ngModel]="emailQuoteMode()"
+                        (ngModelChange)="emailQuoteMode.set($event)"
+                      >
+                        @if (lastRequesterMessage()) {
+                          <option value="last">Their last message</option>
+                        }
+                        @if (quotableMessages().length > 1) {
+                          <option value="all">All past messages ({{ quotableMessages().length }})</option>
+                        }
+                        <option value="none">None</option>
+                      </select>
                     </label>
                   }
                   <button
@@ -915,12 +924,12 @@
       [adminName]="currentAdminDisplayName()"
       [draftBody]="draftText()"
       [attachments]="pendingAttachments()"
-      [quotedMessage]="lastRequesterMessage()"
-      [includeLastMessage]="includeLastMessageInEmail()"
+      [messages]="messages()"
+      [quoteMode]="emailQuoteMode()"
       [mailSendingStatus]="supportReplyMailStatus()"
       [sendDisabled]="isUploading()"
       (closed)="closeEmailPreview()"
-      (includeLastMessageChange)="includeLastMessageInEmail.set($event)"
+      (quoteModeChange)="emailQuoteMode.set($event)"
       (sendRequested)="sendFromEmailPreview()"
     ></app-support-email-preview-modal>
   }

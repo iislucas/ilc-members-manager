@@ -104,7 +104,9 @@ import {
 import {
   SupportQuotedMessageInput,
   buildSupportReplyEmail,
-  findLastRequesterMessage,
+  resolveSupportEmailQuoteMode,
+  selectQuotedMessagesForEmail,
+  toSupportQuotedMessageInput,
 } from '../data-model/support-reply-email';
 import { createMemberNotification } from '../notifications';
 
@@ -470,6 +472,8 @@ export async function queueSupportReplyEmail(
     bodyText: string;
     attachments?: SupportAttachment[];
     quotedMessage?: SupportQuotedMessageInput | null;
+    quotedMessages?: readonly SupportQuotedMessageInput[] | null;
+    emailQuoteMode?: 'last' | 'all' | 'none';
   },
 ): Promise<QueuedSupportReplyEmail | undefined> {
   const fromAddress = environment.email?.from;
@@ -489,6 +493,7 @@ export async function queueSupportReplyEmail(
     contactEmail,
     appBaseUrl: environment.links?.appBase || 'https://app.iliqchuan.com',
     quotedMessage: params.quotedMessage,
+    quotedMessages: params.quotedMessages,
   });
 
   const messageIdHeader = buildSupportReplyMessageId(
@@ -552,7 +557,9 @@ export async function queueSupportReplyEmail(
       supportThreadId: params.thread.docId,
       supportMessageId: params.messageId,
       repliedBy: params.adminName,
-      includedQuotedLastMessage: Boolean(built.quotedAttribution),
+      emailQuoteMode: params.emailQuoteMode ?? (built.quotedCount > 1 ? 'all' : built.quotedCount === 1 ? 'last' : 'none'),
+      includedQuotedLastMessage: built.quotedCount > 0,
+      quotedMessageCount: built.quotedCount,
       queuedAt: new Date().toISOString(),
     },
     createdAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -902,26 +909,19 @@ export async function replyToSupportThreadCore(
         ? req.sendEmail
         : resolveThreadReplyByEmail(thread);
     if (shouldSendEmail && hasThreadReplyableEmail(thread)) {
-      let quotedMessage: SupportQuotedMessageInput | null = null;
-      if (req.includeLastMessageInEmail !== false) {
+      const emailQuoteMode = resolveSupportEmailQuoteMode(req);
+      let quotedMessages: SupportQuotedMessageInput[] = [];
+      if (emailQuoteMode !== 'none') {
         try {
           const priorMsgsSnap = await threadRef
             .collection(FirestoreSubcollection.Messages)
             .get();
           const priorMsgs = priorMsgsSnap.docs.map((d) => firestoreDocToSupportMessage(d));
-          const lastRequesterMsg = findLastRequesterMessage(priorMsgs);
-          if (lastRequesterMsg) {
-            quotedMessage = {
-              authorName: lastRequesterMsg.authorName,
-              authorEmail: lastRequesterMsg.authorEmail,
-              createdAt: lastRequesterMsg.createdAt,
-              bodyText: lastRequesterMsg.bodyText,
-              channel: lastRequesterMsg.channel,
-              attachments: lastRequesterMsg.attachments,
-            };
-          }
+          quotedMessages = selectQuotedMessagesForEmail(priorMsgs, emailQuoteMode).map(
+            toSupportQuotedMessageInput,
+          );
         } catch (err) {
-          logger.warn('Failed to fetch last requester message for email quote:', err);
+          logger.warn('Failed to fetch prior messages for email quote:', err);
         }
       }
       const queued = await queueSupportReplyEmail(db, {
@@ -930,7 +930,8 @@ export async function replyToSupportThreadCore(
         adminName,
         bodyText,
         attachments,
-        quotedMessage,
+        quotedMessages,
+        emailQuoteMode,
       });
       if (queued) {
         mailQueueDocId = queued.mailQueueDocId;

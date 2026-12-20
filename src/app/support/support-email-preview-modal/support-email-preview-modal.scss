@@ -170,12 +170,21 @@
   }
 }
 
-.preview-quote-toggle {
+.preview-quote-control {
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
-  font-size: 0.83rem;
+  font-size: 0.82rem;
   color: v.$text-secondary;
+}
+
+.preview-quote-select {
+  padding: 0.22rem 0.45rem;
+  border-radius: 5px;
+  border: 1px solid v.$theme-border-color;
+  background-color: v.$theme-bg-color;
+  color: v.$text-primary;
+  font-size: 0.8rem;
   cursor: pointer;
 }
 
