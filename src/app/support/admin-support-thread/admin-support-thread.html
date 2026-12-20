@@ -650,6 +650,30 @@
                   />
                   <span>{{ replyEmailRecipientsLabel() }}</span>
                 </label>
+                @if (effectiveReplyByEmail()) {
+                  @if (lastRequesterMessage()) {
+                    <label
+                      class="email-toggle"
+                      title="Include the requester's most recent message below your reply in standard email reply format"
+                    >
+                      <input
+                        type="checkbox"
+                        [checked]="includeLastMessageInEmail()"
+                        (change)="includeLastMessageInEmail.set($any($event.target).checked)"
+                      />
+                      <span>Quote their last message</span>
+                    </label>
+                  }
+                  <button
+                    type="button"
+                    class="subtle-button email-preview-trigger"
+                    title="Preview the email that will be sent"
+                    (click)="openEmailPreview()"
+                  >
+                    <app-icon name="visibility" width="14px" height="14px"></app-icon>
+                    <span>Preview Email</span>
+                  </button>
+                }
                 @if (showEmailReceivedPortalOnlyWarning()) {
                   <span class="email-toggle-warning">
                     <app-icon name="warning" width="13px" height="13px"></app-icon>
@@ -884,5 +908,20 @@
       [open]="showAiSkillModal()"
       (closed)="showAiSkillModal.set(false)"
     ></app-support-ai-skill-modal>
+
+    <app-support-email-preview-modal
+      [open]="showEmailPreview()"
+      [thread]="t"
+      [adminName]="currentAdminDisplayName()"
+      [draftBody]="draftText()"
+      [attachments]="pendingAttachments()"
+      [quotedMessage]="lastRequesterMessage()"
+      [includeLastMessage]="includeLastMessageInEmail()"
+      [mailSendingStatus]="supportReplyMailStatus()"
+      [sendDisabled]="isUploading()"
+      (closed)="closeEmailPreview()"
+      (includeLastMessageChange)="includeLastMessageInEmail.set($event)"
+      (sendRequested)="sendFromEmailPreview()"
+    ></app-support-email-preview-modal>
   }
 </div>

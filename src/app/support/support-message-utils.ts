@@ -9,6 +9,7 @@ export interface PendingSupportMessage {
   state: 'sending' | 'failed';
   attachments: SupportAttachment[];
   sendEmail?: boolean;
+  includeLastMessageInEmail?: boolean;
 }
 
 export interface DisplayedSupportMessage {

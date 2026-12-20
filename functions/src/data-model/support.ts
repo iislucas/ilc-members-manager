@@ -259,6 +259,9 @@ export interface ReplyToSupportThreadRequest {
   attachments?: SupportAttachment[];
   // When true (default for admins), sends an email copy to the requester.
   sendEmail?: boolean;
+  // When sending an email copy (default true when omitted), quotes the requester's
+  // most recent message below the reply in standard email reply format.
+  includeLastMessageInEmail?: boolean;
   // Explicitly specifies whether the reply is sent from the admin view ('admin')
   // or member support view ('member'), allowing an admin testing their own thread
   // to send messages cleanly in either role.

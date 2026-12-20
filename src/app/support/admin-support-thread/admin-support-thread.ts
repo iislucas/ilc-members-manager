@@ -37,6 +37,7 @@ import { SupportAttachmentPreviewComponent } from '../support-attachment-preview
 import { SupportMergeModalComponent } from '../support-merge-modal/support-merge-modal';
 import { SupportSplitModalComponent } from '../support-split-modal/support-split-modal';
 import { SupportAiSkillModalComponent } from '../support-ai-skill-modal/support-ai-skill-modal';
+import { SupportEmailPreviewModalComponent } from '../support-email-preview-modal/support-email-preview-modal';
 import {
   createClientMessageId,
   mergeDisplayedMessages,
@@ -73,6 +74,7 @@ import {
   resolveThreadReplyByEmail,
   supportDaysUntilPurge,
 } from '../../../../functions/src/data-model/support';
+import { findLastRequesterMessage } from '../../../../functions/src/data-model/support-reply-email';
 
 export type SupportTimelineItem =
   | {
@@ -101,6 +103,7 @@ export type SupportTimelineItem =
     SupportMergeModalComponent,
     SupportSplitModalComponent,
     SupportAiSkillModalComponent,
+    SupportEmailPreviewModalComponent,
   ],
   templateUrl: './admin-support-thread.html',
   styleUrl: './admin-support-thread.scss',
@@ -206,6 +209,12 @@ export class AdminSupportThreadComponent {
   readonly newParticipantEmail = signal('');
   readonly isUpdatingParticipants = signal(false);
   readonly isUpdatingReplyByEmail = signal(false);
+  readonly includeLastMessageInEmail = signal(true);
+  readonly showEmailPreview = signal(false);
+
+  readonly lastRequesterMessage = computed<SupportMessage | null>(() =>
+    findLastRequesterMessage(this.messages()),
+  );
 
   readonly additionalParticipantEmails = computed<string[]>(() => {
     const t = this.thread();
@@ -511,9 +520,32 @@ export class AdminSupportThreadComponent {
     }
   }
 
+  openEmailPreview(): void {
+    this.showEmailPreview.set(true);
+  }
+
+  closeEmailPreview(): void {
+    this.showEmailPreview.set(false);
+  }
+
+  async sendFromEmailPreview(): Promise<void> {
+    this.showEmailPreview.set(false);
+    await this.submitComposer();
+  }
+
   readonly currentAdminEmail = computed(() =>
     (this.firebaseState.user()?.firebaseUser.email || '').trim().toLowerCase(),
   );
+
+  readonly currentAdminDisplayName = computed(() => {
+    const u = this.firebaseState.user();
+    return (
+      u?.member?.name?.trim() ||
+      u?.firebaseUser.displayName?.trim() ||
+      this.currentAdminEmail() ||
+      'Admin'
+    );
+  });
 
   readonly linkedMember = computed<Member | null>(() => {
     const t = this.thread();
@@ -587,6 +619,8 @@ export class AdminSupportThreadComponent {
       this.showMergeModal.set(false);
       this.showSplitModal.set(false);
       this.showAiSkillModal.set(false);
+      this.showEmailPreview.set(false);
+      this.includeLastMessageInEmail.set(true);
       this.showAddParticipant.set(false);
       this.newParticipantEmail.set('');
       this.recentSplitNotice.set(null);
@@ -895,13 +929,12 @@ export class AdminSupportThreadComponent {
       return;
     }
 
-    const u = this.firebaseState.user();
     const attachments = [...this.pendingAttachments()];
     const sendEmail = this.effectiveReplyByEmail();
+    const includeLastMessageInEmail = this.includeLastMessageInEmail();
     const clientMessageId = createClientMessageId();
     const authorEmail = this.currentAdminEmail();
-    const authorName =
-      u?.member?.name?.trim() || u?.firebaseUser.displayName?.trim() || authorEmail || 'Admin';
+    const authorName = this.currentAdminDisplayName();
 
     const optimisticMsg: SupportMessage = {
       docId: `pending_${clientMessageId}`,
@@ -920,16 +953,30 @@ export class AdminSupportThreadComponent {
 
     this.pendingMessages.update((prev) => [
       ...prev,
-      { message: optimisticMsg, state: 'sending', attachments, sendEmail },
+      {
+        message: optimisticMsg,
+        state: 'sending',
+        attachments,
+        sendEmail,
+        includeLastMessageInEmail,
+      },
     ]);
     this.draftInitialValue.set('');
     this.draftText.set('');
     this.draftResetKey.update((k) => k + 1);
     this.pendingAttachments.set([]);
     this.composerOpen.set(false);
+    this.showEmailPreview.set(false);
     this.errorMessage.set('');
 
-    await this.dispatchPendingReply(t.docId, clientMessageId, text, attachments, sendEmail);
+    await this.dispatchPendingReply(
+      t.docId,
+      clientMessageId,
+      text,
+      attachments,
+      sendEmail,
+      includeLastMessageInEmail,
+    );
   }
 
   async retryPendingMessage(msg: SupportMessage): Promise<void> {
@@ -951,6 +998,7 @@ export class AdminSupportThreadComponent {
       entry.message.bodyText,
       entry.attachments,
       entry.sendEmail ?? true,
+      entry.includeLastMessageInEmail ?? true,
     );
   }
 
@@ -968,6 +1016,7 @@ export class AdminSupportThreadComponent {
     bodyText: string,
     attachments: SupportAttachment[],
     sendEmail: boolean,
+    includeLastMessageInEmail: boolean,
   ): Promise<void> {
     try {
       await this.supportService.replyToThread({
@@ -975,6 +1024,7 @@ export class AdminSupportThreadComponent {
         bodyText,
         attachments,
         sendEmail,
+        ...(sendEmail ? { includeLastMessageInEmail } : {}),
         asRole: 'admin',
         clientMessageId,
       });

@@ -23,6 +23,7 @@ import {
 import {
   SUPPORT_MESSAGE_SCHEMA_VERSION,
   SupportCategory,
+  SupportChannel,
   SupportInternalNoteKind,
   SupportMessageAuthorRole,
   SupportThreadStatus,
@@ -1513,5 +1514,68 @@ describe('support-actions', () => {
       sendEmail: true,
     });
     expect(noEmailReply.mailQueueDocId).toBeUndefined();
+  });
+
+  it('quotes the requester latest message in reply emails by default and omits it when includeLastMessageInEmail is false', async () => {
+    const created = await createSupportThreadCore(db, memberNik, {
+      subject: 'Video access issue',
+      bodyText: 'First message: I bought the Butterfly Form video.',
+    });
+
+    // Add a second requester message with a newer timestamp
+    await db
+      .collection('support_threads')
+      .doc(created.threadId)
+      .collection('messages')
+      .doc('msg_followup')
+      .set({
+        threadId: created.threadId,
+        schemaVersion: 2,
+        authorRole: SupportMessageAuthorRole.Member,
+        authorEmail: memberNik.email,
+        authorName: memberNik.displayName,
+        channel: SupportChannel.InApp,
+        bodyText: 'Second message: here is my receipt #9988.',
+        attachments: [],
+        createdAt: '2099-01-01T12:00:00.000Z',
+        editHistory: [],
+      });
+
+    // 1. Default (includeLastMessageInEmail omitted) quotes the latest requester message
+    const defaultReply = await replyToSupportThreadCore(db, adminLucas, {
+      threadId: created.threadId,
+      bodyText: 'All set — we granted your access!',
+      asRole: 'admin',
+      sendEmail: true,
+    });
+    expect(defaultReply.mailQueueDocId).toBeTruthy();
+    const defaultMail = mem.getDoc(`mail/${defaultReply.mailQueueDocId}`) as {
+      message?: { html?: string; text?: string };
+      metadata?: { includedQuotedLastMessage?: boolean };
+    };
+    expect(defaultMail.metadata?.includedQuotedLastMessage).toBe(true);
+    expect(defaultMail.message?.html).toContain('class="gmail_quote"');
+    expect(defaultMail.message?.html).toContain('Second message: here is my receipt #9988.');
+    expect(defaultMail.message?.html).not.toContain('First message: I bought the Butterfly Form video.');
+    expect(defaultMail.message?.text).toContain('> Second message: here is my receipt #9988.');
+    expect(defaultMail.message?.text).toContain('wrote:');
+
+    // 2. Opting out via includeLastMessageInEmail: false omits the quoted block
+    const unquotedReply = await replyToSupportThreadCore(db, adminLucas, {
+      threadId: created.threadId,
+      bodyText: 'Quick follow-up without quote.',
+      asRole: 'admin',
+      sendEmail: true,
+      includeLastMessageInEmail: false,
+    });
+    expect(unquotedReply.mailQueueDocId).toBeTruthy();
+    const unquotedMail = mem.getDoc(`mail/${unquotedReply.mailQueueDocId}`) as {
+      message?: { html?: string; text?: string };
+      metadata?: { includedQuotedLastMessage?: boolean };
+    };
+    expect(unquotedMail.metadata?.includedQuotedLastMessage).toBe(false);
+    expect(unquotedMail.message?.html).not.toContain('gmail_quote');
+    expect(unquotedMail.message?.html).not.toContain('Second message: here is my receipt #9988.');
+    expect(unquotedMail.message?.text).not.toContain('> Second message');
   });
 });

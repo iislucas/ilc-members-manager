@@ -1,0 +1,244 @@
+@use "../../../scss_variables" as v;
+
+.support-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  background-color: rgba(0, 0, 0, 0.48);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  box-sizing: border-box;
+}
+
+.support-modal {
+  width: 100%;
+  max-width: 720px;
+  max-height: 90dvh;
+  display: flex;
+  flex-direction: column;
+  border-radius: 10px;
+  border: 1px solid v.$border-color-light;
+  background-color: v.$theme-bg-color;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.25);
+  overflow: hidden;
+}
+
+.support-modal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.9rem 1rem 0.75rem;
+  border-bottom: 1px solid v.$border-color-light;
+}
+
+.support-modal-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  min-width: 0;
+
+  h3 {
+    margin: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-size: 1.05rem;
+    color: v.$text-primary;
+  }
+}
+
+.support-modal-subtitle {
+  margin: 0;
+  font-size: 0.84rem;
+  color: v.$text-secondary;
+}
+
+.support-modal-body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 0.85rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.email-status-notice {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.55rem 0.75rem;
+  border-radius: 6px;
+  background-color: #fff8e1;
+  border: 1px solid #ffe082;
+  color: #8a5300;
+  font-size: 0.83rem;
+}
+
+.email-envelope {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  padding: 0.7rem 0.85rem;
+  border-radius: 8px;
+  border: 1px solid v.$border-color-light;
+  background-color: v.$separator-color;
+  font-size: 0.84rem;
+}
+
+.envelope-row {
+  display: grid;
+  grid-template-columns: 82px minmax(0, 1fr);
+  gap: 0.5rem;
+  align-items: baseline;
+}
+
+.envelope-label {
+  font-weight: 600;
+  color: v.$text-muted;
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.envelope-value {
+  color: v.$text-primary;
+  word-break: break-word;
+}
+
+.envelope-subject-row {
+  padding-top: 0.25rem;
+  margin-top: 0.15rem;
+  border-top: 1px solid v.$border-color-light;
+}
+
+.envelope-subject {
+  font-weight: 600;
+}
+
+.envelope-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.attachment-pill {
+  display: inline-block;
+  padding: 0.12rem 0.45rem;
+  border-radius: 999px;
+  background-color: v.$theme-bg-color;
+  border: 1px solid v.$border-color-light;
+  font-size: 0.78rem;
+  color: v.$text-secondary;
+}
+
+.preview-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.preview-format-toggle {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  gap: 2px;
+  border-radius: 6px;
+  border: 1px solid v.$border-color-light;
+  background-color: v.$separator-color;
+}
+
+.format-toggle-btn {
+  padding: 0.25rem 0.65rem;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: v.$text-secondary;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+
+  &.active {
+    background-color: v.$theme-bg-color;
+    color: v.$text-primary;
+    border-color: v.$border-color-light;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+  }
+}
+
+.preview-quote-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.83rem;
+  color: v.$text-secondary;
+  cursor: pointer;
+}
+
+.email-preview-surface {
+  border: 1px solid v.$border-color-light;
+  border-radius: 8px;
+  background-color: #ffffff;
+  color: #1f2937;
+  padding: 1rem 1.1rem;
+  font-size: 0.92rem;
+  line-height: 1.5;
+  overflow-x: auto;
+}
+
+.empty-draft-placeholder {
+  margin-bottom: 0.75rem;
+  padding: 0.55rem 0.75rem;
+  border-radius: 6px;
+  background-color: #f8fafc;
+  border: 1px dashed #cbd5e1;
+  color: #64748b;
+  font-size: 0.84rem;
+  font-style: italic;
+}
+
+.email-html-render {
+  word-break: break-word;
+
+  :is(a) {
+    color: v.$brand-red;
+  }
+}
+
+.email-text-render {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.82rem;
+  line-height: 1.5;
+  color: #1f2937;
+}
+
+.support-modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  padding: 0.75rem 1rem;
+  border-top: 1px solid v.$border-color-light;
+  background-color: v.$separator-color;
+}
+
+@media (max-width: 600px) {
+  .support-modal-backdrop {
+    padding: 0.5rem;
+  }
+
+  .envelope-row {
+    grid-template-columns: 70px minmax(0, 1fr);
+  }
+
+  .email-preview-surface {
+    padding: 0.8rem 0.85rem;
+  }
+}

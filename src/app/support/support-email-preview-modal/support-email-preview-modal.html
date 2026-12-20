@@ -1,0 +1,140 @@
+@if (open() && preview(); as mail) {
+  <div
+    class="support-modal-backdrop"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="email-preview-modal-title"
+    (click)="onBackdropClick($event)"
+  >
+    <div class="support-modal email-preview-modal">
+      <div class="support-modal-header">
+        <div class="support-modal-title-wrap">
+          <h3 id="email-preview-modal-title">
+            <app-icon name="mail" width="18px" height="18px"></app-icon>
+            <span>Email Preview</span>
+          </h3>
+          <p class="support-modal-subtitle">
+            Preview of the email that will be sent with this reply.
+          </p>
+        </div>
+        <button
+          type="button"
+          class="icon-only-button"
+          aria-label="Close email preview"
+          (click)="closed.emit()"
+        >
+          <app-icon name="close" width="18px" height="18px"></app-icon>
+        </button>
+      </div>
+
+      <div class="support-modal-body">
+        @if (mailSendingStatus() !== MailSendingStatus.Active) {
+          <div class="email-status-notice" role="status">
+            <app-icon name="warning" width="16px" height="16px"></app-icon>
+            <span>
+              Support reply emails are currently
+              <strong>{{ mailSendingStatus() === MailSendingStatus.Paused ? 'Paused' : 'Off' }}</strong>
+              in Mail Settings.
+            </span>
+          </div>
+        }
+
+        <div class="email-envelope">
+          <div class="envelope-row">
+            <span class="envelope-label">From</span>
+            <span class="envelope-value">{{ mail.fromName }} &lt;{{ mail.from }}&gt;</span>
+          </div>
+          <div class="envelope-row">
+            <span class="envelope-label">Reply-To</span>
+            <span class="envelope-value">{{ mail.replyTo }}</span>
+          </div>
+          <div class="envelope-row">
+            <span class="envelope-label">To</span>
+            <span class="envelope-value">{{ mail.to || '(No recipient)' }}</span>
+          </div>
+          @if (mail.cc.length > 0) {
+            <div class="envelope-row">
+              <span class="envelope-label">Cc</span>
+              <span class="envelope-value">{{ mail.cc.join(', ') }}</span>
+            </div>
+          }
+          <div class="envelope-row envelope-subject-row">
+            <span class="envelope-label">Subject</span>
+            <span class="envelope-value envelope-subject">{{ mail.subject }}</span>
+          </div>
+          @if (attachments().length > 0) {
+            <div class="envelope-row">
+              <span class="envelope-label">Attachments</span>
+              <span class="envelope-value envelope-attachments">
+                @for (att of attachments(); track att.id) {
+                  <span class="attachment-pill">{{ att.fileName }}</span>
+                }
+              </span>
+            </div>
+          }
+        </div>
+
+        <div class="preview-toolbar">
+          <div class="preview-format-toggle" role="group" aria-label="Email preview format">
+            <button
+              type="button"
+              class="format-toggle-btn"
+              [class.active]="previewFormat() === 'html'"
+              [attr.aria-pressed]="previewFormat() === 'html'"
+              (click)="previewFormat.set('html')"
+            >
+              HTML Email
+            </button>
+            <button
+              type="button"
+              class="format-toggle-btn"
+              [class.active]="previewFormat() === 'text'"
+              [attr.aria-pressed]="previewFormat() === 'text'"
+              (click)="previewFormat.set('text')"
+            >
+              Plain Text
+            </button>
+          </div>
+
+          @if (quotedMessage()) {
+            <label class="preview-quote-toggle">
+              <input
+                type="checkbox"
+                [checked]="includeLastMessage()"
+                (change)="onToggleIncludeLastMessage($any($event.target).checked)"
+              />
+              <span>Quote their last message</span>
+            </label>
+          }
+        </div>
+
+        <div class="email-preview-surface">
+          @if (!hasDraftBody()) {
+            <div class="empty-draft-placeholder">
+              (Your reply draft is currently empty — type a message in the composer to see it here.)
+            </div>
+          }
+
+          @if (previewFormat() === 'html') {
+            <div class="email-html-render" [innerHTML]="safePreviewHtml()"></div>
+          } @else {
+            <pre class="email-text-render">{{ mail.text }}</pre>
+          }
+        </div>
+      </div>
+
+      <div class="support-modal-footer">
+        <button type="button" (click)="closed.emit()">Back to Edit</button>
+        <button
+          type="button"
+          class="primary-button"
+          [disabled]="sendDisabled() || !hasDraftBody()"
+          (click)="onSendClick()"
+        >
+          <app-icon name="send" width="15px" height="15px"></app-icon>
+          <span>Send Reply</span>
+        </button>
+      </div>
+    </div>
+  </div>
+}

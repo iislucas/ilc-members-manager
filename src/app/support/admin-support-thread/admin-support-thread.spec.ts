@@ -79,6 +79,7 @@ describe('AdminSupportThreadComponent', () => {
   let emitMessages: ((msgs: SupportMessage[]) => void) | undefined;
   let emitNotes: ((notes: SupportInternalNote[]) => void) | undefined;
   let claimThreadSpy: ReturnType<typeof vi.fn>;
+  let replyToThreadSpy: ReturnType<typeof vi.fn>;
   let analyzeThreadWithAiSpy: ReturnType<typeof vi.fn>;
   let suggestMergeCandidatesSpy: ReturnType<typeof vi.fn>;
   let mergeThreadsSpy: ReturnType<typeof vi.fn>;
@@ -93,6 +94,7 @@ describe('AdminSupportThreadComponent', () => {
 
   beforeEach(async () => {
     claimThreadSpy = vi.fn().mockResolvedValue({ success: true });
+    replyToThreadSpy = vi.fn().mockResolvedValue(undefined);
     analyzeThreadWithAiSpy = vi.fn().mockResolvedValue({
       success: true,
       threadId: 'thr_1',
@@ -209,7 +211,7 @@ describe('AdminSupportThreadComponent', () => {
       handoffThread: vi.fn().mockResolvedValue(undefined),
       updateStatus: vi.fn().mockResolvedValue(undefined),
       updateSubject: vi.fn().mockResolvedValue(undefined),
-      replyToThread: vi.fn().mockResolvedValue(undefined),
+      replyToThread: replyToThreadSpy,
       addInternalNote: vi.fn().mockResolvedValue(undefined),
       analyzeThreadWithAi: analyzeThreadWithAiSpy,
       suggestMergeCandidates: suggestMergeCandidatesSpy,
@@ -567,5 +569,85 @@ describe('AdminSupportThreadComponent', () => {
     const emailCheckbox = el.querySelector('.email-toggle input[type="checkbox"]') as HTMLInputElement;
     expect(emailCheckbox.disabled).toBe(true);
     expect(emailCheckbox.checked).toBe(false);
+  });
+
+  it('defaults Quote their last message to on when emailing, lets admin toggle it, and opens quick Email Preview modal with send support', async () => {
+    const el = fixture.nativeElement as HTMLElement;
+
+    // Emit a member message so there is a last requester message to quote
+    emitMessages?.([
+      makeMessage({
+        docId: 'm_member_latest',
+        authorRole: SupportMessageAuthorRole.Member,
+        authorName: 'Lucas Dixon',
+        authorEmail: 'lucas.dixon@iliqchuan.com',
+        bodyText: 'Please check my Butterfly Form purchase.',
+        createdAt: '2026-06-01T12:00:00.000Z',
+      }),
+    ]);
+    fixture.detectChanges();
+
+    component.openComposer('reply');
+    component.draftText.set('Hi Lucas, all granted!');
+    fixture.detectChanges();
+
+    // Both "Also email ..." and "Quote their last message" checkboxes are present & checked by default
+    const toggles = Array.from(
+      el.querySelectorAll('.email-toggle input[type="checkbox"]'),
+    ) as HTMLInputElement[];
+    expect(toggles).toHaveLength(2);
+    expect(toggles[0].checked).toBe(true);
+    expect(toggles[1].checked).toBe(true);
+    expect(el.querySelectorAll('.email-toggle')[1]?.textContent).toContain('Quote their last message');
+
+    // Click "Preview Email" button -> opens popup modal showing draft + quoted last message
+    const previewBtn = el.querySelector('.email-preview-trigger') as HTMLButtonElement;
+    expect(previewBtn).toBeTruthy();
+    previewBtn.click();
+    fixture.detectChanges();
+
+    const modal = el.querySelector('.email-preview-modal') as HTMLElement;
+    expect(modal).toBeTruthy();
+    expect(modal.textContent).toContain('Hi Lucas, all granted!');
+    expect(modal.textContent).toContain('Please check my Butterfly Form purchase.');
+    expect(modal.textContent).toContain('On Mon, Jun 1, 2026 at 12:00 PM UTC, Lucas Dixon <lucas.dixon@iliqchuan.com> wrote:');
+
+    // Unchecking quote inside the preview modal updates composer state & hides quote in preview
+    const modalQuoteCheckbox = modal.querySelector('.preview-quote-toggle input') as HTMLInputElement;
+    modalQuoteCheckbox.checked = false;
+    modalQuoteCheckbox.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+    expect(component.includeLastMessageInEmail()).toBe(false);
+    expect(modal.textContent).not.toContain('Please check my Butterfly Form purchase.');
+
+    // Clicking Send Reply inside the preview modal sends with includeLastMessageInEmail: false and closes modal
+    const modalSendBtn = modal.querySelector('.support-modal-footer .primary-button') as HTMLButtonElement;
+    modalSendBtn.click();
+    await Promise.resolve();
+    fixture.detectChanges();
+
+    expect(component.showEmailPreview()).toBe(false);
+    expect(replyToThreadSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        threadId: 'thr_1',
+        bodyText: 'Hi Lucas, all granted!',
+        sendEmail: true,
+        includeLastMessageInEmail: false,
+        asRole: 'admin',
+      }),
+    );
+
+    // Re-enabling quote (default behavior) sends includeLastMessageInEmail: true
+    component.openComposer('reply');
+    component.includeLastMessageInEmail.set(true);
+    component.draftText.set('Second reply with quote');
+    await component.submitComposer();
+    expect(replyToThreadSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        bodyText: 'Second reply with quote',
+        sendEmail: true,
+        includeLastMessageInEmail: true,
+      }),
+    );
   });
 });
