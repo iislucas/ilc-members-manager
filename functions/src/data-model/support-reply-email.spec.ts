@@ -206,4 +206,61 @@ describe('support-reply-email', () => {
     expect(built.html).not.toContain('gmail_quote');
     expect(built.text).not.toContain('wrote:');
   });
+
+  it('strips continuous trailing quoted blocks (including Outlook dividers and mobile signatures) while preserving genuine inline replies', () => {
+    // 1. Top-posted reply with continuous quoted block + trailing mobile signature -> strips entire quoted block
+    const topPostWithMobileSig = [
+      'Thanks Lucas, I can see Butterfly Form now!',
+      '',
+      'On Sun, Dec 20, 2026 at 3:55 PM UTC, Lucas Dixon — ILC Support <noreply@app.iliqchuan.com> wrote:',
+      '> Hi Sarah,',
+      '> We granted your access.',
+      '> ---',
+      '> Reference: [Ref: #thr_abc]',
+      '> On Sat, Dec 19, 2026 at 4:45 PM UTC, Sarah Chen <sarah.chen@example.com> wrote:',
+      '>> Previous message from Sarah',
+      '',
+      'Sent from my iPhone',
+    ].join('\n');
+    expect(stripQuotedEmailReply(topPostWithMobileSig)).toBe(
+      'Thanks Lucas, I can see Butterfly Form now!',
+    );
+
+    // 2. Outlook reply with horizontal underscore divider + From/Date header -> strips divider & quote
+    const outlookReply = [
+      'Got it, thank you!',
+      '',
+      '________________________________',
+      'From: Lucas Dixon — ILC Support <noreply@app.iliqchuan.com>',
+      'Date: Sunday, December 20, 2026 at 3:55 PM',
+      'Subject: Re: Membership renewal question [Ref: #thr_abc]',
+      '',
+      'Hi Sarah, we granted your access.',
+    ].join('\n');
+    expect(stripQuotedEmailReply(outlookReply)).toBe('Got it, thank you!');
+
+    // 3. Genuine inline reply interleaved with `>` quotes -> preserves inline answers and trims trailing quoted tail
+    const inlineReply = [
+      'See my answers inline:',
+      '',
+      'On Sun, Dec 20, 2026 at 3:55 PM UTC, Lucas Dixon — ILC Support <noreply@app.iliqchuan.com> wrote:',
+      '> Could you confirm your Vimeo email?',
+      'It is sarah.chen@example.com',
+      '',
+      '> Which bundle did you purchase?',
+      'Butterfly Form Parts 1 & 2',
+      '',
+      '> ---',
+      '> You can reply directly to this email or continue the conversation in the Members Portal.',
+      '> Reference: [Ref: #thr_abc]',
+      '> On Sat, Dec 19, 2026 at 4:45 PM UTC, Sarah Chen <sarah.chen@example.com> wrote:',
+      '>> Earlier message from Sarah',
+    ].join('\n');
+    const cleanedInline = stripQuotedEmailReply(inlineReply);
+    expect(cleanedInline).toContain('See my answers inline:');
+    expect(cleanedInline).toContain('It is sarah.chen@example.com');
+    expect(cleanedInline).toContain('Butterfly Form Parts 1 & 2');
+    expect(cleanedInline).not.toContain('Reference: [Ref: #thr_abc]');
+    expect(cleanedInline).not.toContain('Earlier message from Sarah');
+  });
 });

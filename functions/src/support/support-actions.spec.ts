@@ -1579,6 +1579,11 @@ describe('support-actions', () => {
     expect(defaultMail.message?.html).not.toContain('First message: I bought the Butterfly Form video.');
     expect(defaultMail.message?.html).not.toContain('Admin middle message');
     expect(defaultMail.message?.text).toContain('> Second message: here is my receipt #9988.');
+    // In-app chat message itself stores ONLY the admin's reply (never quoted history or email footer)
+    const defaultChatMsg = mem.getDoc(
+      `support_threads/${created.threadId}/messages/${defaultReply.messageId}`,
+    ) as { bodyText?: string };
+    expect(defaultChatMsg.bodyText).toBe('All set — we granted your access!');
 
     // 2. emailQuoteMode: 'all' quotes all prior public messages newest-first
     const allHistoryReply = await replyToSupportThreadCore(db, adminLucas, {
@@ -1598,6 +1603,10 @@ describe('support-actions', () => {
     expect(allHistoryMail.message?.html).toContain('Second message: here is my receipt #9988.');
     expect(allHistoryMail.message?.html).toContain('Admin middle message: Could you share your receipt number?');
     expect(allHistoryMail.message?.html).toContain('First message: I bought the Butterfly Form video.');
+    const allHistoryChatMsg = mem.getDoc(
+      `support_threads/${created.threadId}/messages/${allHistoryReply.messageId}`,
+    ) as { bodyText?: string };
+    expect(allHistoryChatMsg.bodyText).toBe('Including full history for reference.');
 
     // 3. Opting out via emailQuoteMode: 'none' omits all quoted blocks
     const unquotedReply = await replyToSupportThreadCore(db, adminLucas, {
