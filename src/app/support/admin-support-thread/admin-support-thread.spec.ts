@@ -777,4 +777,72 @@ describe('AdminSupportThreadComponent', () => {
     expect(component.savedDraft()).toBeNull();
     expect(el.querySelector('.saved-draft-panel')).toBeNull();
   });
+
+  it('collapses messages older than the last two speaker exchanges by default and toggles Show/Hide', () => {
+    const el = fixture.nativeElement as HTMLElement;
+
+    emitMessages?.([
+      makeMessage({
+        docId: 'm1',
+        authorRole: SupportMessageAuthorRole.Member,
+        bodyText: 'First member message (should be collapsed)',
+        createdAt: '2026-12-01T10:00:00.000Z',
+      }),
+      makeMessage({
+        docId: 'a1',
+        authorRole: SupportMessageAuthorRole.Admin,
+        authorName: 'Admin One',
+        authorEmail: 'admin@iliqchuan.com',
+        bodyText: 'First admin reply (should be collapsed)',
+        createdAt: '2026-12-02T10:00:00.000Z',
+      }),
+      makeMessage({
+        docId: 'm2',
+        authorRole: SupportMessageAuthorRole.Member,
+        bodyText: 'Second member message part 1',
+        createdAt: '2026-12-03T10:00:00.000Z',
+      }),
+      makeMessage({
+        docId: 'm3',
+        authorRole: SupportMessageAuthorRole.Member,
+        bodyText: 'Second member message part 2',
+        createdAt: '2026-12-03T10:05:00.000Z',
+      }),
+      makeMessage({
+        docId: 'a2',
+        authorRole: SupportMessageAuthorRole.Admin,
+        authorName: 'Admin One',
+        authorEmail: 'admin@iliqchuan.com',
+        bodyText: 'Latest admin reply',
+        createdAt: '2026-12-04T10:00:00.000Z',
+      }),
+    ]);
+    fixture.detectChanges();
+
+    // Only the last 2 exchanges ([m2, m3] and [a2]) render by default
+    const timelineEl = el.querySelector('.support-timeline') as HTMLElement;
+    expect(timelineEl.textContent).not.toContain('First member message (should be collapsed)');
+    expect(timelineEl.textContent).not.toContain('First admin reply (should be collapsed)');
+    expect(timelineEl.textContent).toContain('Second member message part 1');
+    expect(timelineEl.textContent).toContain('Second member message part 2');
+    expect(timelineEl.textContent).toContain('Latest admin reply');
+
+    // Toggle button shows "Show 2 previous messages"
+    const toggleBtn = el.querySelector('.earlier-messages-toggle') as HTMLButtonElement;
+    expect(toggleBtn).toBeTruthy();
+    expect(toggleBtn.textContent).toContain('Show 2 previous messages');
+
+    // Clicking expands all earlier messages and switches label to "Hide 2 previous messages"
+    toggleBtn.click();
+    fixture.detectChanges();
+    expect(timelineEl.textContent).toContain('First member message (should be collapsed)');
+    expect(timelineEl.textContent).toContain('First admin reply (should be collapsed)');
+    expect(toggleBtn.textContent).toContain('Hide 2 previous messages');
+
+    // Clicking again collapses them back
+    toggleBtn.click();
+    fixture.detectChanges();
+    expect(timelineEl.textContent).not.toContain('First member message (should be collapsed)');
+    expect(toggleBtn.textContent).toContain('Show 2 previous messages');
+  });
 });

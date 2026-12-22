@@ -241,7 +241,27 @@
         @if (isLoadingMessages()) {
           <app-spinner>Loading messages...</app-spinner>
         } @else {
-          @for (item of displayedMessages(); track item.message.clientMessageId || item.message.docId) {
+          @if (hiddenMessageCount() > 0) {
+            <div class="earlier-messages-bar">
+              <button
+                type="button"
+                class="earlier-messages-toggle"
+                [attr.aria-expanded]="showEarlierMessages()"
+                (click)="toggleEarlierMessages()"
+              >
+                <app-icon name="history" width="15px" height="15px"></app-icon>
+                <span>{{ earlierMessagesToggleLabel() }}</span>
+                <app-icon
+                  name="chevron_right"
+                  width="15px"
+                  height="15px"
+                  class="earlier-messages-chevron"
+                  [class.expanded]="showEarlierMessages()"
+                ></app-icon>
+              </button>
+            </div>
+          }
+          @for (item of visibleDisplayedMessages(); track item.message.clientMessageId || item.message.docId) {
             <app-support-message-card
               [message]="item.message"
               [deliveryState]="item.deliveryState"

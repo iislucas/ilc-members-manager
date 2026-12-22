@@ -40,8 +40,10 @@ import { SupportAiSkillModalComponent } from '../support-ai-skill-modal/support-
 import { SupportEmailPreviewModalComponent } from '../support-email-preview-modal/support-email-preview-modal';
 import {
   createClientMessageId,
+  formatEarlierMessagesToggleLabel,
   mergeDisplayedMessages,
   PendingSupportMessage,
+  splitTimelineByLastExchanges,
 } from '../support-message-utils';
 import { Member } from '../../../../functions/src/data-model/members';
 import {
@@ -675,6 +677,8 @@ export class AdminSupportThreadComponent {
     return this.admins().filter((a) => a.email !== t?.assigneeEmail);
   });
 
+  readonly showEarlierMessages = signal(false);
+
   readonly timeline = computed<SupportTimelineItem[]>(() => {
     const displayedMsgs = mergeDisplayedMessages(
       this.messages(),
@@ -699,6 +703,40 @@ export class AdminSupportThreadComponent {
     return items.sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''));
   });
 
+  readonly timelineSplit = computed(() =>
+    splitTimelineByLastExchanges(this.timeline(), (item) => {
+      if (item.kind !== 'message') return null;
+      return item.message.authorRole === SupportMessageAuthorRole.Admin ? 'admin' : 'requester';
+    }),
+  );
+
+  readonly hiddenMessageCount = computed(() => this.timelineSplit().hiddenMessageCount);
+
+  readonly hiddenInternalNoteCount = computed(
+    () =>
+      this.timelineSplit().hiddenItems.filter(
+        (item) =>
+          item.kind === 'internal_note' &&
+          item.note.kind !== SupportInternalNoteKind.StatusChange,
+      ).length,
+  );
+
+  readonly displayedTimeline = computed<SupportTimelineItem[]>(() =>
+    this.showEarlierMessages() ? this.timeline() : this.timelineSplit().visibleItems,
+  );
+
+  readonly earlierMessagesToggleLabel = computed(() =>
+    formatEarlierMessagesToggleLabel(
+      this.showEarlierMessages(),
+      this.hiddenMessageCount(),
+      this.hiddenInternalNoteCount(),
+    ),
+  );
+
+  toggleEarlierMessages(): void {
+    this.showEarlierMessages.update((open) => !open);
+  }
+
   private unsubs: Unsubscribe[] = [];
   private inFlightViewedIds = new Set<string>();
 
@@ -721,6 +759,7 @@ export class AdminSupportThreadComponent {
       this.isLoadingMessages.set(true);
       this.isLoadingNotes.set(true);
       this.isEditingSubject.set(false);
+      this.showEarlierMessages.set(false);
       this.pendingMessages.set([]);
       this.messageDocMeta.set({});
       this.attachmentLoadErrors.set({});

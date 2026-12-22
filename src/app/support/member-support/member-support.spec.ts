@@ -362,4 +362,115 @@ describe('MemberSupportComponent', () => {
     fixture.detectChanges();
     expect(el.textContent).not.toContain('Loading messages...');
   });
+
+  it('shows only the last two speaker exchanges by default in a member thread and toggles earlier messages', () => {
+    const thread: SupportThread = {
+      docId: 'thr_long',
+      requesterSpecifiedSubject: 'Long conversation',
+      status: SupportThreadStatus.WaitingOnMember,
+      channel: SupportChannel.InApp,
+      category: SupportCategory.Other,
+      requesterEmail: 'me@nik-orlov.com',
+      requesterName: 'Nik Orlov',
+      lastMessagePreview: 'Latest reply',
+      lastMessageAt: '2026-12-05T14:00:00.000Z',
+      lastMessageRole: SupportMessageAuthorRole.Member,
+      messageCount: 4,
+      internalNoteCount: 0,
+      hasAttachments: false,
+      unreadByAdmin: false,
+      unreadByMember: false,
+      createdAt: '2026-12-01T10:00:00.000Z',
+    };
+
+    mockSupportService.watchThread.mockImplementation(
+      (_id: string, cb: (t: SupportThread | null) => void) => {
+        cb(thread);
+        return () => {};
+      },
+    );
+    mockSupportService.watchMessages.mockImplementation(
+      (_id: string, cb: (msgs: unknown[]) => void) => {
+        cb([
+          {
+            docId: 'm1',
+            threadId: 'thr_long',
+            schemaVersion: 2,
+            authorRole: SupportMessageAuthorRole.Member,
+            authorEmail: 'me@nik-orlov.com',
+            authorName: 'Nik Orlov',
+            channel: SupportChannel.InApp,
+            bodyText: 'Oldest member message',
+            attachments: [],
+            createdAt: '2026-12-01T10:00:00.000Z',
+            editHistory: [],
+          },
+          {
+            docId: 'a1',
+            threadId: 'thr_long',
+            schemaVersion: 2,
+            authorRole: SupportMessageAuthorRole.Admin,
+            authorEmail: 'lucas.dixon@iliqchuan.com',
+            authorName: 'Lucas Dixon',
+            channel: SupportChannel.InApp,
+            bodyText: 'Admin middle reply',
+            attachments: [],
+            createdAt: '2026-12-02T10:00:00.000Z',
+            editHistory: [],
+          },
+          {
+            docId: 'm2',
+            threadId: 'thr_long',
+            schemaVersion: 2,
+            authorRole: SupportMessageAuthorRole.Member,
+            authorEmail: 'me@nik-orlov.com',
+            authorName: 'Nik Orlov',
+            channel: SupportChannel.InApp,
+            bodyText: 'Recent member message 1',
+            attachments: [],
+            createdAt: '2026-12-03T10:00:00.000Z',
+            editHistory: [],
+          },
+          {
+            docId: 'm3',
+            threadId: 'thr_long',
+            schemaVersion: 2,
+            authorRole: SupportMessageAuthorRole.Member,
+            authorEmail: 'me@nik-orlov.com',
+            authorName: 'Nik Orlov',
+            channel: SupportChannel.InApp,
+            bodyText: 'Recent member message 2',
+            attachments: [],
+            createdAt: '2026-12-03T10:05:00.000Z',
+            editHistory: [],
+          },
+        ]);
+        return () => {};
+      },
+    );
+
+    userSignal.set({
+      isAdmin: false,
+      firebaseUser: { email: 'me@nik-orlov.com' },
+      member: { docId: 'mem_nik', name: 'Nik Orlov' },
+    });
+    fixture.componentRef.setInput('threadId', 'thr_long');
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    const timelineEl = el.querySelector('.support-timeline') as HTMLElement;
+    expect(timelineEl.textContent).not.toContain('Oldest member message');
+    expect(timelineEl.textContent).toContain('Admin middle reply');
+    expect(timelineEl.textContent).toContain('Recent member message 1');
+    expect(timelineEl.textContent).toContain('Recent member message 2');
+
+    const toggleBtn = el.querySelector('.earlier-messages-toggle') as HTMLButtonElement;
+    expect(toggleBtn).toBeTruthy();
+    expect(toggleBtn.textContent).toContain('Show 1 previous message');
+
+    toggleBtn.click();
+    fixture.detectChanges();
+    expect(timelineEl.textContent).toContain('Oldest member message');
+    expect(toggleBtn.textContent).toContain('Hide 1 previous message');
+  });
 });
