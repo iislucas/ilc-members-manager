@@ -106,6 +106,8 @@ export interface SupportThread {
   lastMessageRole: SupportMessageAuthorRole;
   messageCount: number;
   internalNoteCount: number;
+  /** True when an unsent admin reply draft exists in `drafts/reply`. */
+  hasAdminDraft?: boolean;
   hasAttachments: boolean;
   unreadByAdmin: boolean;
   unreadByMember: boolean;
@@ -217,6 +219,31 @@ export interface SupportInternalNote {
   targetAdminEmail?: string;
   targetAdminName?: string;
   createdAt: string; // ISO string
+}
+
+/** Canonical document ID for a thread's saved admin reply draft under `drafts/{docId}`. */
+export const SUPPORT_REPLY_DRAFT_DOC_ID = 'reply';
+
+export type SupportReplyDraftSource = 'admin' | 'ai' | 'assistant';
+
+/**
+ * Stored in a SEPARATE admin-only subcollection `support_threads/{threadId}/drafts/reply`
+ * so members can never read unsent admin reply drafts. Automatically cleared when an
+ * admin sends a public reply on the thread.
+ */
+export interface SupportReplyDraft {
+  docId: string;
+  threadId: string;
+  bodyText: string;
+  emailQuoteMode?: SupportEmailQuoteMode;
+  /** Optional short context note (e.g. "Prepared after granting 2 Vimeo series"). */
+  note?: string;
+  source?: SupportReplyDraftSource;
+  authorEmail: string;
+  authorName: string;
+  authorMemberDocId?: string;
+  createdAt: string; // ISO string
+  updatedAt: string; // ISO string
 }
 
 export interface SupportEmailSyncState {
@@ -374,6 +401,29 @@ export interface AddSupportInternalNoteResponse {
   success: boolean;
   threadId: string;
   noteId: string;
+}
+
+export interface SaveSupportReplyDraftRequest {
+  threadId: string;
+  bodyText: string;
+  emailQuoteMode?: SupportEmailQuoteMode;
+  note?: string;
+  source?: SupportReplyDraftSource;
+}
+
+export interface SaveSupportReplyDraftResponse {
+  success: boolean;
+  threadId: string;
+  draft: SupportReplyDraft;
+}
+
+export interface DeleteSupportReplyDraftRequest {
+  threadId: string;
+}
+
+export interface DeleteSupportReplyDraftResponse {
+  success: boolean;
+  threadId: string;
 }
 
 export interface LinkSupportThreadMemberRequest {
@@ -846,6 +896,31 @@ export function firestoreDocToSupportInternalNote(doc: GenericFsDoc): SupportInt
     targetAdminEmail: data.targetAdminEmail,
     targetAdminName: data.targetAdminName,
     createdAt: data.createdAt || '',
+  };
+}
+
+export function firestoreDocToSupportReplyDraft(doc: GenericFsDoc): SupportReplyDraft {
+  const data = (doc.data() || {}) as Partial<SupportReplyDraft>;
+  const quoteMode =
+    data.emailQuoteMode === 'last' || data.emailQuoteMode === 'all' || data.emailQuoteMode === 'none'
+      ? data.emailQuoteMode
+      : undefined;
+  const source =
+    data.source === 'admin' || data.source === 'ai' || data.source === 'assistant'
+      ? data.source
+      : undefined;
+  return {
+    docId: doc.id,
+    threadId: data.threadId || '',
+    bodyText: data.bodyText || '',
+    ...(quoteMode ? { emailQuoteMode: quoteMode } : {}),
+    ...(data.note ? { note: data.note } : {}),
+    ...(source ? { source } : {}),
+    authorEmail: data.authorEmail || '',
+    authorName: data.authorName || '',
+    ...(data.authorMemberDocId ? { authorMemberDocId: data.authorMemberDocId } : {}),
+    createdAt: data.createdAt || '',
+    updatedAt: data.updatedAt || data.createdAt || '',
   };
 }
 

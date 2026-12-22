@@ -50,6 +50,8 @@ import {
   CreateSupportThreadResponse,
   DeleteSupportAttachmentRequest,
   DeleteSupportAttachmentResponse,
+  DeleteSupportReplyDraftRequest,
+  DeleteSupportReplyDraftResponse,
   EditSupportMessageRequest,
   EditSupportMessageResponse,
   HandoffSupportThreadRequest,
@@ -65,6 +67,9 @@ import {
   ReplyToSupportThreadRequest,
   ReplyToSupportThreadResponse,
   SUPPORT_MESSAGE_SCHEMA_VERSION,
+  SUPPORT_REPLY_DRAFT_DOC_ID,
+  SaveSupportReplyDraftRequest,
+  SaveSupportReplyDraftResponse,
   SplitSupportThreadRequest,
   SplitSupportThreadResponse,
   SupportAttachment,
@@ -76,6 +81,8 @@ import {
   SupportMessageAuthorRole,
   SupportMessageRevision,
   SupportMessageViewReceipt,
+  SupportReplyDraft,
+  SupportReplyDraftSource,
   SupportThread,
   SupportThreadStatus,
   UpdateSupportThreadParticipantsRequest,
@@ -961,9 +968,17 @@ export async function replyToSupportThreadCore(
       serverUpdatedAt: admin.firestore.FieldValue.serverTimestamp(),
     };
 
+    const draftRef = threadRef
+      .collection(FirestoreSubcollection.Drafts)
+      .doc(SUPPORT_REPLY_DRAFT_DOC_ID);
+    if (thread.hasAdminDraft) {
+      threadUpdate['hasAdminDraft'] = false;
+    }
+
     const batch = db.batch();
     batch.set(messageRef, messageData);
     batch.update(threadRef, threadUpdate);
+    batch.delete(draftRef);
 
     if (autoClaimed) {
       const noteRef = threadRef.collection(FirestoreSubcollection.InternalNotes).doc();
@@ -1656,6 +1671,115 @@ export async function addSupportInternalNoteCore(
   };
 }
 
+export async function saveSupportReplyDraftCore(
+  db: admin.firestore.Firestore,
+  adminCaller: SupportCallerContext,
+  req: SaveSupportReplyDraftRequest,
+): Promise<SaveSupportReplyDraftResponse> {
+  const threadId = (req.threadId || '').trim();
+  const bodyText = (req.bodyText || '').trim();
+  if (!threadId) {
+    throw new HttpsError('invalid-argument', 'threadId is required.');
+  }
+  if (bodyText.length < 1 || bodyText.length > MAX_BODY_LEN) {
+    throw new HttpsError(
+      'invalid-argument',
+      `Reply draft must be between 1 and ${MAX_BODY_LEN} characters.`,
+    );
+  }
+
+  const threadRef = db.collection(FirestoreCollection.SupportThreads).doc(threadId);
+  const threadSnap = await threadRef.get();
+  if (!threadSnap.exists) {
+    throw new HttpsError('not-found', 'Support thread not found.');
+  }
+
+  const draftRef = threadRef
+    .collection(FirestoreSubcollection.Drafts)
+    .doc(SUPPORT_REPLY_DRAFT_DOC_ID);
+  const existingDraftSnap = await draftRef.get();
+  const existingCreatedAt =
+    existingDraftSnap.exists && typeof existingDraftSnap.data()?.createdAt === 'string'
+      ? (existingDraftSnap.data()?.createdAt as string)
+      : '';
+
+  const adminEmail = normalizeEmail(adminCaller.email);
+  const adminName = adminCaller.displayName || adminEmail;
+  const nowIso = new Date().toISOString();
+  const emailQuoteMode =
+    req.emailQuoteMode === 'last' || req.emailQuoteMode === 'all' || req.emailQuoteMode === 'none'
+      ? req.emailQuoteMode
+      : undefined;
+  const note = (req.note || '').trim().slice(0, 300) || undefined;
+  const source: SupportReplyDraftSource =
+    req.source === 'ai' || req.source === 'assistant' || req.source === 'admin'
+      ? req.source
+      : 'admin';
+
+  const draftData: Omit<SupportReplyDraft, 'docId'> = {
+    threadId,
+    bodyText,
+    ...(emailQuoteMode ? { emailQuoteMode } : {}),
+    ...(note ? { note } : {}),
+    source,
+    authorEmail: adminEmail,
+    authorName: adminName,
+    ...(adminCaller.memberDocId ? { authorMemberDocId: adminCaller.memberDocId } : {}),
+    createdAt: existingCreatedAt || nowIso,
+    updatedAt: nowIso,
+  };
+
+  const batch = db.batch();
+  batch.set(draftRef, draftData);
+  batch.update(threadRef, {
+    hasAdminDraft: true,
+    lastUpdated: admin.firestore.FieldValue.serverTimestamp(),
+  });
+  await batch.commit();
+
+  return {
+    success: true,
+    threadId,
+    draft: {
+      docId: SUPPORT_REPLY_DRAFT_DOC_ID,
+      ...draftData,
+    },
+  };
+}
+
+export async function deleteSupportReplyDraftCore(
+  db: admin.firestore.Firestore,
+  _adminCaller: SupportCallerContext,
+  req: DeleteSupportReplyDraftRequest,
+): Promise<DeleteSupportReplyDraftResponse> {
+  const threadId = (req.threadId || '').trim();
+  if (!threadId) {
+    throw new HttpsError('invalid-argument', 'threadId is required.');
+  }
+
+  const threadRef = db.collection(FirestoreCollection.SupportThreads).doc(threadId);
+  const threadSnap = await threadRef.get();
+  if (!threadSnap.exists) {
+    throw new HttpsError('not-found', 'Support thread not found.');
+  }
+
+  const draftRef = threadRef
+    .collection(FirestoreSubcollection.Drafts)
+    .doc(SUPPORT_REPLY_DRAFT_DOC_ID);
+  const batch = db.batch();
+  batch.delete(draftRef);
+  batch.update(threadRef, {
+    hasAdminDraft: false,
+    lastUpdated: admin.firestore.FieldValue.serverTimestamp(),
+  });
+  await batch.commit();
+
+  return {
+    success: true,
+    threadId,
+  };
+}
+
 export async function linkSupportThreadMemberCore(
   db: admin.firestore.Firestore,
   adminCaller: SupportCallerContext,
@@ -1871,6 +1995,32 @@ export const addSupportInternalNote = onCall<
     db,
     adminCaller,
     request.data || ({} as AddSupportInternalNoteRequest),
+  );
+});
+
+export const saveSupportReplyDraft = onCall<
+  SaveSupportReplyDraftRequest,
+  Promise<SaveSupportReplyDraftResponse>
+>({ cors: allowedOrigins }, async (request) => {
+  const db = admin.firestore();
+  const adminCaller = await buildAdminCaller(db, request);
+  return saveSupportReplyDraftCore(
+    db,
+    adminCaller,
+    request.data || ({} as SaveSupportReplyDraftRequest),
+  );
+});
+
+export const deleteSupportReplyDraft = onCall<
+  DeleteSupportReplyDraftRequest,
+  Promise<DeleteSupportReplyDraftResponse>
+>({ cors: allowedOrigins }, async (request) => {
+  const db = admin.firestore();
+  const adminCaller = await buildAdminCaller(db, request);
+  return deleteSupportReplyDraftCore(
+    db,
+    adminCaller,
+    request.data || ({} as DeleteSupportReplyDraftRequest),
   );
 });
 

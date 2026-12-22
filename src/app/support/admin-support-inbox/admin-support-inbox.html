@@ -209,6 +209,9 @@
                 @if (thread.internalNoteCount > 0) {
                   <span class="admin-chip">{{ thread.internalNoteCount }} internal</span>
                 }
+                @if (thread.hasAdminDraft) {
+                  <span class="draft-chip" title="Saved reply draft ready for review">Draft</span>
+                }
               </div>
 
               <p class="thread-preview">{{ thread.lastMessagePreview }}</p>

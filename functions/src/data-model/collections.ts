@@ -49,6 +49,7 @@ export enum FirestoreSubcollection {
   VideoTimeRanges = 'videoTimeRanges',
   Messages = 'messages',
   InternalNotes = 'internal_notes',
+  Drafts = 'drafts',
   CheckInPreferences = 'checkInPreferences',
   ChatChannels = 'chat_channels',
   ChatMemberStates = 'chat_member_states',

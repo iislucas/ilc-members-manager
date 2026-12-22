@@ -13,6 +13,7 @@ export * from './gradings';
 export * from './events';
 export * from './vod';
 export * from './orders';
+export * from './support';
 
 // Re-export core domain types & enums for convenient single-import usage
 export {

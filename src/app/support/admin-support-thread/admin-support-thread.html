@@ -559,6 +559,71 @@
           </div>
         }
 
+        @if (savedDraft(); as draft) {
+          @if (!composerOpen()) {
+            <div class="saved-draft-panel" role="region" aria-label="Saved reply draft">
+              <div class="saved-draft-header">
+                <div class="saved-draft-title-row">
+                  <app-icon name="edit" width="16px" height="16px"></app-icon>
+                  <strong>Saved Reply Draft</strong>
+                  <span class="saved-draft-badge">
+                    {{
+                      draft.source === 'assistant'
+                        ? 'Prepared by Assistant'
+                        : draft.source === 'ai'
+                          ? 'AI Draft'
+                          : 'Draft'
+                    }}
+                  </span>
+                </div>
+                <span class="thread-meta">
+                  {{ draft.authorName }} · {{ draft.updatedAt | date: 'short' }}
+                </span>
+              </div>
+
+              @if (draft.note) {
+                <p class="saved-draft-note">{{ draft.note }}</p>
+              }
+
+              <div class="saved-draft-preview">
+                <app-markdown-viewer [markdown]="draft.bodyText"></app-markdown-viewer>
+              </div>
+
+              <div class="saved-draft-actions">
+                <button
+                  type="button"
+                  class="primary-button"
+                  [disabled]="isDeletingDraft()"
+                  (click)="editSavedDraft()"
+                >
+                  <app-icon name="edit" width="15px" height="15px"></app-icon>
+                  <span>Edit Draft</span>
+                </button>
+                @if (effectiveReplyByEmail()) {
+                  <button
+                    type="button"
+                    class="subtle-button"
+                    [disabled]="isDeletingDraft()"
+                    (click)="previewSavedDraftEmail()"
+                  >
+                    <app-icon name="visibility" width="15px" height="15px"></app-icon>
+                    <span>Preview Email</span>
+                  </button>
+                }
+                <button
+                  type="button"
+                  class="subtle-button saved-draft-discard-btn"
+                  [disabled]="isDeletingDraft()"
+                  (click)="discardSavedDraft()"
+                >
+                  <app-icon name="delete" width="15px" height="15px"></app-icon>
+                  <span>{{ isDeletingDraft() ? 'Discarding...' : 'Discard Draft' }}</span>
+                </button>
+              </div>
+            </div>
+          }
+        }
+
         @if (composerOpen()) {
           <app-chat-composer
             [initialValue]="draftInitialValue()"
@@ -569,14 +634,14 @@
             [sendButtonClass]="composerMode() === 'note' ? 'admin-button' : 'primary-button'"
             [sendDisabled]="(composerMode() === 'note' && isSavingNote()) || !draftText().trim()"
             [isWorking]="isComposerWorking()"
-            [workingLabel]="composerMode() === 'note' ? 'Saving internal note...' : 'Uploading attachment...'"
+            [workingLabel]="composerMode() === 'note' ? 'Saving internal note...' : (isSavingDraft() ? 'Saving reply draft...' : 'Uploading attachment...')"
             [isUploading]="isUploading()"
             [showAttachments]="composerMode() === 'reply'"
             attachmentAccept="image/png,image/jpeg,image/webp,image/gif,application/pdf"
             attachmentTitle="Attach image or PDF"
             [attachments]="composerMode() === 'reply' ? composerAttachmentChips() : []"
             [accentVariant]="composerMode() === 'note' ? 'note' : 'default'"
-            (draftChange)="draftText.set($event)"
+            (draftChange)="onDraftTextChange($event)"
             (filesSelected)="onFilesSelected($event)"
             (removeAttachment)="removePendingAttachment($event)"
             (previewAttachment)="openPendingAttachmentPreview($event)"
@@ -607,6 +672,34 @@
               </div>
               <div class="composer-top-right">
                 @if (composerMode() === 'reply') {
+                  @if (draftSavedMessage()) {
+                    <span class="draft-saved-status" role="status">
+                      <app-icon name="check" width="13px" height="13px"></app-icon>
+                      <span>{{ draftSavedMessage() }}</span>
+                    </span>
+                  }
+                  <button
+                    type="button"
+                    class="subtle-button save-draft-btn"
+                    [disabled]="!draftText().trim() || isSavingDraft() || !isDraftDirty()"
+                    title="Save this reply as an admin-only draft on the thread"
+                    (click)="saveReplyDraft()"
+                  >
+                    <app-icon name="save" width="15px" height="15px"></app-icon>
+                    <span>{{ isSavingDraft() ? 'Saving...' : (savedDraft() ? 'Update Draft' : 'Save Draft') }}</span>
+                  </button>
+                  @if (savedDraft()) {
+                    <button
+                      type="button"
+                      class="icon-only-button composer-discard-draft-btn"
+                      [disabled]="isDeletingDraft()"
+                      title="Discard saved draft"
+                      aria-label="Discard saved draft"
+                      (click)="discardSavedDraft()"
+                    >
+                      <app-icon name="delete" width="16px" height="16px"></app-icon>
+                    </button>
+                  }
                   <button
                     type="button"
                     class="subtle-button ai-inline-draft-btn"

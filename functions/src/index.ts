@@ -238,6 +238,8 @@ lazyAll(() => require('./support/support-actions') as typeof import('./support/s
   'handoffSupportThread',
   'updateSupportThreadStatus',
   'addSupportInternalNote',
+  'saveSupportReplyDraft',
+  'deleteSupportReplyDraft',
   'linkSupportThreadMember',
   'markSupportThreadRead',
   'deleteSupportAttachment',
