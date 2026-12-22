@@ -217,6 +217,18 @@
   border: 1px solid v.$theme-error-border-color;
 }
 
+.draft-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.1rem 0.45rem;
+  border-radius: 4px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: #1d4ed8;
+  background-color: #eff6ff;
+  border: 1px solid #bfdbfe;
+}
+
 .deleted-retention-note {
   margin: 0;
   font-size: 0.85rem;

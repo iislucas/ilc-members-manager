@@ -13,6 +13,7 @@ import {
   SupportInternalNote,
   SupportMessage,
   SupportMessageAuthorRole,
+  SupportReplyDraft,
   SupportThread,
   SupportThreadStatus,
 } from '../../../../functions/src/data-model/support';
@@ -78,8 +79,11 @@ describe('AdminSupportThreadComponent', () => {
   let emitThread: ((t: SupportThread | null) => void) | undefined;
   let emitMessages: ((msgs: SupportMessage[]) => void) | undefined;
   let emitNotes: ((notes: SupportInternalNote[]) => void) | undefined;
+  let emitDraft: ((draft: SupportReplyDraft | null) => void) | undefined;
   let claimThreadSpy: ReturnType<typeof vi.fn>;
   let replyToThreadSpy: ReturnType<typeof vi.fn>;
+  let saveReplyDraftSpy: ReturnType<typeof vi.fn>;
+  let deleteReplyDraftSpy: ReturnType<typeof vi.fn>;
   let analyzeThreadWithAiSpy: ReturnType<typeof vi.fn>;
   let suggestMergeCandidatesSpy: ReturnType<typeof vi.fn>;
   let mergeThreadsSpy: ReturnType<typeof vi.fn>;
@@ -95,6 +99,22 @@ describe('AdminSupportThreadComponent', () => {
   beforeEach(async () => {
     claimThreadSpy = vi.fn().mockResolvedValue({ success: true });
     replyToThreadSpy = vi.fn().mockResolvedValue(undefined);
+    saveReplyDraftSpy = vi.fn().mockImplementation(async (req: { bodyText: string; emailQuoteMode?: 'last' | 'all' | 'none' }) => ({
+      success: true,
+      threadId: 'thr_1',
+      draft: {
+        docId: 'reply',
+        threadId: 'thr_1',
+        bodyText: req.bodyText,
+        emailQuoteMode: req.emailQuoteMode ?? 'last',
+        source: 'admin',
+        authorEmail: 'admin@iliqchuan.com',
+        authorName: 'Admin One',
+        createdAt: '2026-12-22T20:00:00.000Z',
+        updatedAt: '2026-12-22T20:05:00.000Z',
+      } as SupportReplyDraft,
+    }));
+    deleteReplyDraftSpy = vi.fn().mockResolvedValue({ success: true, threadId: 'thr_1' });
     analyzeThreadWithAiSpy = vi.fn().mockResolvedValue({
       success: true,
       threadId: 'thr_1',
@@ -206,6 +226,10 @@ describe('AdminSupportThreadComponent', () => {
         emitNotes = cb;
         return () => {};
       }),
+      watchReplyDraft: vi.fn((_id: string, cb: (draft: SupportReplyDraft | null) => void) => {
+        emitDraft = cb;
+        return () => {};
+      }),
       markRead: vi.fn().mockResolvedValue(undefined),
       claimThread: claimThreadSpy,
       handoffThread: vi.fn().mockResolvedValue(undefined),
@@ -213,6 +237,8 @@ describe('AdminSupportThreadComponent', () => {
       updateSubject: vi.fn().mockResolvedValue(undefined),
       replyToThread: replyToThreadSpy,
       addInternalNote: vi.fn().mockResolvedValue(undefined),
+      saveReplyDraft: saveReplyDraftSpy,
+      deleteReplyDraft: deleteReplyDraftSpy,
       analyzeThreadWithAi: analyzeThreadWithAiSpy,
       suggestMergeCandidates: suggestMergeCandidatesSpy,
       mergeThreads: mergeThreadsSpy,
@@ -665,5 +691,90 @@ describe('AdminSupportThreadComponent', () => {
         emailQuoteMode: 'none',
       }),
     );
+  });
+
+  it('displays a saved reply draft banner, supports Edit Draft, Preview Email, Save/Update Draft, and Discard Draft', async () => {
+    const el = fixture.nativeElement as HTMLElement;
+
+    // 1. Emit an assistant-prepared saved draft -> .saved-draft-panel renders while composer is closed
+    emitDraft?.({
+      docId: 'reply',
+      threadId: 'thr_1',
+      bodyText: 'Hi Lucas,\n\nYour two video series have been added to My Videos!',
+      emailQuoteMode: 'last',
+      source: 'assistant',
+      note: 'Prepared after granting series 485500 and 35945',
+      authorEmail: 'admin@iliqchuan.com',
+      authorName: 'Admin One',
+      createdAt: '2026-12-22T20:00:00.000Z',
+      updatedAt: '2026-12-22T20:01:00.000Z',
+    });
+    fixture.detectChanges();
+
+    const draftPanel = el.querySelector('.saved-draft-panel') as HTMLElement;
+    expect(draftPanel).toBeTruthy();
+    expect(draftPanel.textContent).toContain('Saved Reply Draft');
+    expect(draftPanel.textContent).toContain('Prepared by Assistant');
+    expect(draftPanel.textContent).toContain('Prepared after granting series 485500 and 35945');
+    expect(draftPanel.textContent).toContain('Your two video series have been added to My Videos!');
+
+    // 2. Clicking "Preview Email" on the saved draft opens the Email Preview modal directly
+    const previewDraftBtn = Array.from(draftPanel.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Preview Email'),
+    ) as HTMLButtonElement;
+    expect(previewDraftBtn).toBeTruthy();
+    previewDraftBtn.click();
+    fixture.detectChanges();
+
+    expect(component.showEmailPreview()).toBe(true);
+    expect(component.draftText()).toContain('Your two video series have been added to My Videos!');
+    component.closeEmailPreview();
+    fixture.detectChanges();
+
+    // 3. Clicking "Edit Draft" opens the composer with the saved draft loaded
+    const editDraftBtn = Array.from(draftPanel.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Edit Draft'),
+    ) as HTMLButtonElement;
+    expect(editDraftBtn).toBeTruthy();
+    editDraftBtn.click();
+    fixture.detectChanges();
+    expect(component.composerOpen()).toBe(true);
+
+    // 4. Modifying draft text enables "Update Draft" and saves via SupportService.saveReplyDraft
+    const saveDraftBtn = el.querySelector('.save-draft-btn') as HTMLButtonElement;
+    expect(saveDraftBtn).toBeTruthy();
+    expect(saveDraftBtn.disabled).toBe(true); // unchanged so not dirty
+
+    component.onDraftTextChange('Hi Lucas,\n\nUpdated reply text with extra details!');
+    fixture.detectChanges();
+    expect(saveDraftBtn.disabled).toBe(false);
+    expect(saveDraftBtn.textContent).toContain('Update Draft');
+
+    saveDraftBtn.click();
+    await Promise.resolve();
+    await Promise.resolve();
+    fixture.detectChanges();
+
+    expect(saveReplyDraftSpy).toHaveBeenCalledWith({
+      threadId: 'thr_1',
+      bodyText: 'Hi Lucas,\n\nUpdated reply text with extra details!',
+      emailQuoteMode: 'last',
+      source: 'admin',
+    });
+    expect(component.draftSavedMessage()).toBe('Draft saved');
+
+    // 4. Closing composer and clicking "Discard Draft" deletes the saved draft
+    component.closeComposer();
+    fixture.detectChanges();
+    const discardBtn = el.querySelector('.saved-draft-discard-btn') as HTMLButtonElement;
+    expect(discardBtn).toBeTruthy();
+    discardBtn.click();
+    await Promise.resolve();
+    await Promise.resolve();
+    fixture.detectChanges();
+
+    expect(deleteReplyDraftSpy).toHaveBeenCalledWith({ threadId: 'thr_1' });
+    expect(component.savedDraft()).toBeNull();
+    expect(el.querySelector('.saved-draft-panel')).toBeNull();
   });
 });

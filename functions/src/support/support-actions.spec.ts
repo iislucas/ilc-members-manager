@@ -5,6 +5,7 @@ import {
   claimSupportThreadCore,
   createSupportThreadCore,
   deleteSupportAttachmentCore,
+  deleteSupportReplyDraftCore,
   editSupportMessageCore,
   handoffSupportThreadCore,
   linkSupportThreadMemberCore,
@@ -13,6 +14,7 @@ import {
   mergeSupportThreadsCore,
   purgeExpiredDeletedSupportThreadsCore,
   replyToSupportThreadCore,
+  saveSupportReplyDraftCore,
   splitSupportThreadCore,
   SupportCallerContext,
   updateSupportThreadParticipantsCore,
@@ -22,6 +24,7 @@ import {
 } from './support-actions';
 import {
   SUPPORT_MESSAGE_SCHEMA_VERSION,
+  SUPPORT_REPLY_DRAFT_DOC_ID,
   SupportCategory,
   SupportChannel,
   SupportInternalNoteKind,
@@ -1626,5 +1629,92 @@ describe('support-actions', () => {
     expect(unquotedMail.metadata?.includedQuotedLastMessage).toBe(false);
     expect(unquotedMail.message?.html).not.toContain('gmail_quote');
     expect(unquotedMail.message?.text).not.toContain('> Second message');
+  });
+
+  it('saves, updates, deletes, and auto-clears admin-only reply drafts on support threads', async () => {
+    const created = await createSupportThreadCore(db, memberNik, {
+      subject: 'Vimeo video access',
+      bodyText: 'Please check my Functions of Basic Exercises video.',
+      category: SupportCategory.Videos,
+    });
+
+    const draftPath = `support_threads/${created.threadId}/drafts/${SUPPORT_REPLY_DRAFT_DOC_ID}`;
+    const threadPath = `support_threads/${created.threadId}`;
+
+    // 1. Save initial assistant-prepared draft
+    const firstSave = await saveSupportReplyDraftCore(db, adminLucas, {
+      threadId: created.threadId,
+      bodyText: 'Hi Nik, your Functions of Basic Exercises series is now unlocked!',
+      emailQuoteMode: 'last',
+      source: 'assistant',
+      note: 'Prepared after granting series 485500',
+    });
+    expect(firstSave.success).toBe(true);
+    expect(firstSave.draft.docId).toBe(SUPPORT_REPLY_DRAFT_DOC_ID);
+    expect(firstSave.draft.source).toBe('assistant');
+    expect(firstSave.draft.note).toBe('Prepared after granting series 485500');
+    expect(mem.getDoc(threadPath)?.hasAdminDraft).toBe(true);
+    expect(mem.getDoc(draftPath)?.bodyText).toBe(
+      'Hi Nik, your Functions of Basic Exercises series is now unlocked!',
+    );
+
+    const originalCreatedAt = firstSave.draft.createdAt;
+
+    // 2. Update draft preserves createdAt while updating bodyText, emailQuoteMode, and source
+    const updatedSave = await saveSupportReplyDraftCore(db, adminYen, {
+      threadId: created.threadId,
+      bodyText: 'Hi Nik, both your series are now unlocked — enjoy!',
+      emailQuoteMode: 'all',
+      source: 'admin',
+    });
+    expect(updatedSave.draft.createdAt).toBe(originalCreatedAt);
+    expect(updatedSave.draft.bodyText).toBe('Hi Nik, both your series are now unlocked — enjoy!');
+    expect(updatedSave.draft.emailQuoteMode).toBe('all');
+    expect(updatedSave.draft.authorEmail).toBe('yen@iliqchuan.com');
+    expect(mem.getDoc(threadPath)?.hasAdminDraft).toBe(true);
+
+    // 3. A follow-up message from the member does NOT erase the admin's saved draft
+    await replyToSupportThreadCore(db, memberNik, {
+      threadId: created.threadId,
+      bodyText: 'Thanks so much!',
+      asRole: 'member',
+    });
+    expect(mem.getDoc(draftPath)?.bodyText).toBe(
+      'Hi Nik, both your series are now unlocked — enjoy!',
+    );
+    expect(mem.getDoc(threadPath)?.hasAdminDraft).toBe(true);
+
+    // 4. Sending an admin reply automatically deletes the saved draft and clears hasAdminDraft
+    await replyToSupportThreadCore(db, adminLucas, {
+      threadId: created.threadId,
+      bodyText: 'Hi Nik, both your series are now unlocked — enjoy!',
+      asRole: 'admin',
+      sendEmail: false,
+    });
+    expect(mem.getDoc(draftPath)).toBeUndefined();
+    expect(mem.getDoc(threadPath)?.hasAdminDraft).toBe(false);
+
+    // 5. Explicitly deleting a saved draft removes the doc and clears hasAdminDraft
+    await saveSupportReplyDraftCore(db, adminLucas, {
+      threadId: created.threadId,
+      bodyText: 'Temporary follow-up draft',
+    });
+    expect(mem.getDoc(draftPath)).toBeTruthy();
+    expect(mem.getDoc(threadPath)?.hasAdminDraft).toBe(true);
+
+    const delRes = await deleteSupportReplyDraftCore(db, adminLucas, {
+      threadId: created.threadId,
+    });
+    expect(delRes.success).toBe(true);
+    expect(mem.getDoc(draftPath)).toBeUndefined();
+    expect(mem.getDoc(threadPath)?.hasAdminDraft).toBe(false);
+
+    // 6. Blank draft body is rejected
+    await expect(
+      saveSupportReplyDraftCore(db, adminLucas, {
+        threadId: created.threadId,
+        bodyText: '   ',
+      }),
+    ).rejects.toThrow(/between 1 and/i);
   });
 });

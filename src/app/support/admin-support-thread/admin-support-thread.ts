@@ -63,6 +63,7 @@ import {
   SupportInternalNoteKind,
   SupportMessage,
   SupportMessageAuthorRole,
+  SupportReplyDraft,
   SupportStatusAction,
   SupportThread,
   SupportThreadStatus,
@@ -185,6 +186,21 @@ export class AdminSupportThreadComponent {
   readonly subjectDraft = signal('');
   readonly isSavingSubject = signal(false);
 
+  // Persistent admin-only reply draft state (`support_threads/{threadId}/drafts/reply`)
+  readonly savedDraft = signal<SupportReplyDraft | null>(null);
+  readonly isSavingDraft = signal(false);
+  readonly isDeletingDraft = signal(false);
+  readonly draftSavedMessage = signal('');
+
+  readonly isDraftDirty = computed(() => {
+    const trimmed = this.draftText().trim();
+    if (!trimmed) return false;
+    const saved = this.savedDraft();
+    if (!saved) return true;
+    const savedMode = saved.emailQuoteMode || 'last';
+    return trimmed !== (saved.bodyText || '').trim() || this.emailQuoteMode() !== savedMode;
+  });
+
   // Composer state (collapsed by default so the full support request is readable)
   readonly composerOpen = signal(false);
   readonly composerMode = signal<'reply' | 'note'>('reply');
@@ -302,7 +318,7 @@ export class AdminSupportThreadComponent {
     this.pendingMessages().some((p) => p.state === 'sending'),
   );
   readonly isComposerWorking = computed(
-    () => this.isSavingNote() || this.isUploading(),
+    () => this.isSavingNote() || this.isSavingDraft() || this.isUploading(),
   );
 
   // Handoff & inline Member Context panel state
@@ -316,6 +332,12 @@ export class AdminSupportThreadComponent {
 
   openComposer(mode: 'reply' | 'note'): void {
     this.composerMode.set(mode);
+    if (mode === 'reply' && !this.draftText().trim()) {
+      const saved = this.savedDraft();
+      if (saved?.bodyText?.trim()) {
+        this.loadSavedDraftIntoState(saved, false);
+      }
+    }
     this.composerOpen.set(true);
     setTimeout(() => {
       this.chatComposerRef()?.focus();
@@ -324,6 +346,93 @@ export class AdminSupportThreadComponent {
 
   closeComposer(): void {
     this.composerOpen.set(false);
+  }
+
+  onDraftTextChange(text: string): void {
+    this.draftText.set(text);
+    if (this.draftSavedMessage()) {
+      this.draftSavedMessage.set('');
+    }
+  }
+
+  private loadSavedDraftIntoState(draft: SupportReplyDraft, bumpResetKey: boolean): void {
+    const body = draft.bodyText || '';
+    this.draftInitialValue.set(body);
+    this.draftText.set(body);
+    if (draft.emailQuoteMode) {
+      this.emailQuoteMode.set(draft.emailQuoteMode);
+    }
+    if (bumpResetKey) {
+      this.draftResetKey.update((k) => k + 1);
+    }
+  }
+
+  editSavedDraft(): void {
+    const draft = this.savedDraft();
+    if (!draft) return;
+    const wasOpen = this.composerOpen();
+    this.composerMode.set('reply');
+    this.loadSavedDraftIntoState(draft, wasOpen);
+    this.draftSavedMessage.set('');
+    this.composerOpen.set(true);
+    setTimeout(() => {
+      this.chatComposerRef()?.focus();
+    }, 0);
+  }
+
+  previewSavedDraftEmail(): void {
+    const draft = this.savedDraft();
+    if (!draft) return;
+    this.composerMode.set('reply');
+    this.loadSavedDraftIntoState(draft, this.composerOpen());
+    this.showEmailPreview.set(true);
+  }
+
+  async saveReplyDraft(): Promise<void> {
+    const t = this.thread();
+    const text = this.draftText().trim();
+    if (!t || !text || this.isSavingDraft()) return;
+    this.isSavingDraft.set(true);
+    this.errorMessage.set('');
+    this.draftSavedMessage.set('');
+    try {
+      const res = await this.supportService.saveReplyDraft({
+        threadId: t.docId,
+        bodyText: text,
+        emailQuoteMode: this.emailQuoteMode(),
+        source: 'admin',
+      });
+      if (res?.draft) {
+        this.savedDraft.set(res.draft);
+      }
+      this.draftSavedMessage.set('Draft saved');
+    } catch (err: unknown) {
+      this.errorMessage.set(err instanceof Error ? err.message : 'Failed to save reply draft.');
+    } finally {
+      this.isSavingDraft.set(false);
+    }
+  }
+
+  async discardSavedDraft(): Promise<void> {
+    const t = this.thread();
+    const currentSaved = this.savedDraft();
+    if (!t || this.isDeletingDraft()) return;
+    this.isDeletingDraft.set(true);
+    this.errorMessage.set('');
+    this.draftSavedMessage.set('');
+    try {
+      await this.supportService.deleteReplyDraft({ threadId: t.docId });
+      this.savedDraft.set(null);
+      if (currentSaved && this.draftText().trim() === (currentSaved.bodyText || '').trim()) {
+        this.draftInitialValue.set('');
+        this.draftText.set('');
+        this.draftResetKey.update((k) => k + 1);
+      }
+    } catch (err: unknown) {
+      this.errorMessage.set(err instanceof Error ? err.message : 'Failed to discard reply draft.');
+    } finally {
+      this.isDeletingDraft.set(false);
+    }
   }
 
   async analyzeWithAi(useCustomInstructions = false): Promise<void> {
@@ -622,6 +731,8 @@ export class AdminSupportThreadComponent {
       this.composerOpen.set(false);
       this.draftInitialValue.set('');
       this.draftText.set('');
+      this.savedDraft.set(null);
+      this.draftSavedMessage.set('');
       this.aiAnalysis.set(null);
       this.aiCustomInstructions.set('');
       this.showMergeModal.set(false);
@@ -687,6 +798,17 @@ export class AdminSupportThreadComponent {
           },
         ),
       );
+      if (this.supportService.watchReplyDraft) {
+        this.unsubs.push(
+          this.supportService.watchReplyDraft(
+            id,
+            (draft) => {
+              this.savedDraft.set(draft);
+            },
+            () => {},
+          ),
+        );
+      }
     });
   }
 
@@ -973,6 +1095,8 @@ export class AdminSupportThreadComponent {
     this.draftText.set('');
     this.draftResetKey.update((k) => k + 1);
     this.pendingAttachments.set([]);
+    this.savedDraft.set(null);
+    this.draftSavedMessage.set('');
     this.composerOpen.set(false);
     this.showEmailPreview.set(false);
     this.errorMessage.set('');

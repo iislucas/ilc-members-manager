@@ -37,6 +37,8 @@ import {
   CreateSupportThreadResponse,
   DeleteSupportAttachmentRequest,
   DeleteSupportAttachmentResponse,
+  DeleteSupportReplyDraftRequest,
+  DeleteSupportReplyDraftResponse,
   EditSupportMessageRequest,
   EditSupportMessageResponse,
   GetSupportAiSkillResponse,
@@ -52,8 +54,11 @@ import {
   MergeSupportThreadsResponse,
   ReplyToSupportThreadRequest,
   ReplyToSupportThreadResponse,
+  SUPPORT_REPLY_DRAFT_DOC_ID,
   SaveSupportAiSkillRequest,
   SaveSupportAiSkillResponse,
+  SaveSupportReplyDraftRequest,
+  SaveSupportReplyDraftResponse,
   SplitSupportThreadRequest,
   SplitSupportThreadResponse,
   SuggestSupportMergeRequest,
@@ -63,6 +68,7 @@ import {
   SupportAttachment,
   SupportInternalNote,
   SupportMessage,
+  SupportReplyDraft,
   SupportThread,
   SupportThreadStatus,
   SyncInboundSupportEmailsResponse,
@@ -76,6 +82,7 @@ import {
   UpdateSupportThreadSubjectResponse,
   firestoreDocToSupportInternalNote,
   firestoreDocToSupportMessage,
+  firestoreDocToSupportReplyDraft,
   firestoreDocToSupportThread,
 } from '../../../functions/src/data-model/support';
 import { FirestoreCollection, FirestoreSubcollection } from '../../../functions/src/data-model/collections';
@@ -435,6 +442,31 @@ export class SupportService {
     );
   }
 
+  watchReplyDraft(
+    threadId: string,
+    onData: (draft: SupportReplyDraft | null) => void,
+    onError?: (err: Error) => void,
+  ): Unsubscribe {
+    const draftRef = doc(
+      this.requireDb(),
+      FirestoreCollection.SupportThreads,
+      threadId,
+      FirestoreSubcollection.Drafts,
+      SUPPORT_REPLY_DRAFT_DOC_ID,
+    );
+    return onSnapshot(
+      draftRef,
+      (snap) => {
+        if (!snap.exists()) {
+          onData(null);
+          return;
+        }
+        onData(firestoreDocToSupportReplyDraft(snap));
+      },
+      (err) => onError?.(err),
+    );
+  }
+
   watchAdminsDirectory(
     onData: (admins: SupportAdminOption[]) => void,
     onError?: (err: Error) => void,
@@ -537,6 +569,26 @@ export class SupportService {
     const fn = httpsCallable<AddSupportInternalNoteRequest, AddSupportInternalNoteResponse>(
       this.requireFunctions(),
       'addSupportInternalNote',
+    );
+    return (await fn(req)).data;
+  }
+
+  async saveReplyDraft(
+    req: SaveSupportReplyDraftRequest,
+  ): Promise<SaveSupportReplyDraftResponse> {
+    const fn = httpsCallable<SaveSupportReplyDraftRequest, SaveSupportReplyDraftResponse>(
+      this.requireFunctions(),
+      'saveSupportReplyDraft',
+    );
+    return (await fn(req)).data;
+  }
+
+  async deleteReplyDraft(
+    req: DeleteSupportReplyDraftRequest,
+  ): Promise<DeleteSupportReplyDraftResponse> {
+    const fn = httpsCallable<DeleteSupportReplyDraftRequest, DeleteSupportReplyDraftResponse>(
+      this.requireFunctions(),
+      'deleteSupportReplyDraft',
     );
     return (await fn(req)).data;
   }
