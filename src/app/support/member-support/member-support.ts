@@ -36,8 +36,10 @@ import {
   createClientMessageId,
   DisplayedSupportMessage,
   formatAttachmentSize,
+  formatEarlierMessagesToggleLabel,
   mergeDisplayedMessages,
   PendingSupportMessage,
+  splitTimelineByLastExchanges,
 } from '../support-message-utils';
 import {
   SUPPORT_MESSAGE_SCHEMA_VERSION,
@@ -150,9 +152,33 @@ export class MemberSupportComponent {
   readonly subjectDraft = signal('');
   readonly isSavingSubject = signal(false);
 
+  readonly showEarlierMessages = signal(false);
+
   readonly displayedMessages = computed<DisplayedSupportMessage[]>(() =>
     mergeDisplayedMessages(this.messages(), this.pendingMessages(), this.messageDocMeta()),
   );
+
+  readonly displayedMessagesSplit = computed(() =>
+    splitTimelineByLastExchanges(this.displayedMessages(), (item) =>
+      item.message.authorRole === SupportMessageAuthorRole.Admin ? 'admin' : 'requester',
+    ),
+  );
+
+  readonly hiddenMessageCount = computed(() => this.displayedMessagesSplit().hiddenMessageCount);
+
+  readonly visibleDisplayedMessages = computed<DisplayedSupportMessage[]>(() =>
+    this.showEarlierMessages()
+      ? this.displayedMessages()
+      : this.displayedMessagesSplit().visibleItems,
+  );
+
+  readonly earlierMessagesToggleLabel = computed(() =>
+    formatEarlierMessagesToggleLabel(this.showEarlierMessages(), this.hiddenMessageCount()),
+  );
+
+  toggleEarlierMessages(): void {
+    this.showEarlierMessages.update((open) => !open);
+  }
 
   // New message / Guest contact form state
   readonly guestName = signal('');
@@ -309,6 +335,7 @@ export class MemberSupportComponent {
       this.isLoadingThread.set(true);
       this.isLoadingMessages.set(true);
       this.isEditingSubject.set(false);
+      this.showEarlierMessages.set(false);
       this.pendingMessages.set([]);
       this.messageDocMeta.set({});
       this.attachmentLoadErrors.set({});

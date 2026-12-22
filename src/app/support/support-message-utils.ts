@@ -134,3 +134,95 @@ export function formatAttachmentSize(bytes?: number): string {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1).replace(/\.0$/, '')} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1).replace(/\.0$/, '')} MB`;
 }
+
+export type TimelineSpeakerSide = 'admin' | 'requester';
+
+export interface TimelineExchangeSlice<T> {
+  hiddenItems: T[];
+  visibleItems: T[];
+  hiddenMessageCount: number;
+}
+
+/**
+ * Splits a chronologically ordered support timeline so only the last
+ * `maxSpeakerRuns` consecutive speaker blocks (default 2: i.e. at most one
+ * alternation of speaker, such as `[their messages, your messages]` or
+ * `[your messages, their messages]`) are shown by default.
+ *
+ * Consecutive messages from the same side stay grouped together in one run.
+ * Non-message items (e.g. admin internal notes / system events where
+ * `getSpeakerSide(item)` returns `null`) do not count as speaker alternations:
+ * notes inside or after the last 2 exchanges remain visible, while notes before
+ * the earliest visible message are collapsed alongside earlier messages.
+ */
+export function splitTimelineByLastExchanges<T>(
+  items: T[],
+  getSpeakerSide: (item: T) => TimelineSpeakerSide | null,
+  maxSpeakerRuns = 2,
+): TimelineExchangeSlice<T> {
+  if (items.length === 0 || maxSpeakerRuns <= 0) {
+    return {
+      hiddenItems: [],
+      visibleItems: items,
+      hiddenMessageCount: 0,
+    };
+  }
+
+  let lastSide: TimelineSpeakerSide | null = null;
+  let runsSeen = 0;
+  let cutoffIndex = 0;
+  let hasEarlierExchange = false;
+
+  for (let i = items.length - 1; i >= 0; i--) {
+    const side = getSpeakerSide(items[i]);
+    if (!side) continue;
+
+    if (side !== lastSide) {
+      if (runsSeen === maxSpeakerRuns) {
+        hasEarlierExchange = true;
+        break;
+      }
+      runsSeen++;
+      lastSide = side;
+    }
+    cutoffIndex = i;
+  }
+
+  if (!hasEarlierExchange || cutoffIndex <= 0) {
+    return {
+      hiddenItems: [],
+      visibleItems: items,
+      hiddenMessageCount: 0,
+    };
+  }
+
+  const hiddenItems = items.slice(0, cutoffIndex);
+  const visibleItems = items.slice(cutoffIndex);
+  const hiddenMessageCount = hiddenItems.filter((item) => getSpeakerSide(item) !== null).length;
+
+  return {
+    hiddenItems,
+    visibleItems,
+    hiddenMessageCount,
+  };
+}
+
+/**
+ * Builds the Show/Hide toggle label for collapsed earlier messages in a support thread.
+ */
+export function formatEarlierMessagesToggleLabel(
+  expanded: boolean,
+  hiddenMessageCount: number,
+  hiddenNoteCount = 0,
+): string {
+  const verb = expanded ? 'Hide' : 'Show';
+  const msgText =
+    hiddenMessageCount === 1
+      ? '1 previous message'
+      : `${hiddenMessageCount} previous messages`;
+  if (hiddenNoteCount > 0) {
+    const noteText = hiddenNoteCount === 1 ? '1 note' : `${hiddenNoteCount} notes`;
+    return `${verb} ${msgText} (${noteText})`;
+  }
+  return `${verb} ${msgText}`;
+}

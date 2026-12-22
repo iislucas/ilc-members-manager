@@ -409,7 +409,27 @@
         @if (isLoadingMessages() || isLoadingNotes()) {
           <app-spinner>Loading messages...</app-spinner>
         } @else {
-          @for (item of timeline(); track item.id) {
+          @if (hiddenMessageCount() > 0) {
+            <div class="earlier-messages-bar">
+              <button
+                type="button"
+                class="earlier-messages-toggle"
+                [attr.aria-expanded]="showEarlierMessages()"
+                (click)="toggleEarlierMessages()"
+              >
+                <app-icon name="history" width="15px" height="15px"></app-icon>
+                <span>{{ earlierMessagesToggleLabel() }}</span>
+                <app-icon
+                  name="chevron_right"
+                  width="15px"
+                  height="15px"
+                  class="earlier-messages-chevron"
+                  [class.expanded]="showEarlierMessages()"
+                ></app-icon>
+              </button>
+            </div>
+          }
+          @for (item of displayedTimeline(); track item.id) {
             @if (item.kind === 'internal_note') {
               @if (item.note.kind === SupportInternalNoteKind.StatusChange) {
                 <div class="system-event">
