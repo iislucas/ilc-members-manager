@@ -41,7 +41,6 @@ import { Member, MemberUpdates, MemberSubscriptionItem, MembershipType, firestor
 import { NotificationKind } from './data-model/notifications';
 import { MemberOrder, MemberOrderKind, MemberOrderType, MemberOrderPaymentStatus, MemberOrderFulfillmentStatus, OrderItemCategory, StripeOrder, StripeOrderType, StripeOrderLineItem, StripeCheckoutMode, OrderStatus, OrderKind } from './data-model/orders';
 import { initSchool, School } from './data-model/schools';
-import { ACL } from './data-model/system';
 import { VideoGrant, VideoGrantKind, firestoreDocToVideoItem } from './data-model/vod';
 import { assignNextMemberId, assignNextInstructorId, assignNextSchoolId } from './counters';
 import { resolveCountryCode, resolveCountryName } from './country-codes';
@@ -58,6 +57,7 @@ import {
   unixSecondsToDateString,
 } from './stripe-subscriptions';
 import { resolveEventVideoGrantTargets } from './proposed-events';
+import { ensureMemberDocsForEmailOrCreateGuest } from './member-docs-for-email';
 
 /**
  * Add N years to an existing date string (YYYY-MM-DD), ensuring that if the
@@ -191,63 +191,47 @@ export async function createGuestMemberForStripeOrder(
   const countryCode = countryInput ? resolveCountryCode(countryInput) : undefined;
   const country = countryCode ? resolveCountryName(countryCode) : countryInput;
 
-  const memberRef = db.collection(FirestoreCollection.Members).doc();
-  const memberDocId = memberRef.id;
-  const nowIso = new Date().toISOString();
-
-  const guestMember: Member = {
-    ...initMember(),
-    docId: memberDocId,
-    name: (order.customerName || '').trim(),
-    emails: [email],
-    country,
-    stripeCustomerId: order.stripeCustomerId || '',
-    membershipType: MembershipType.NotYetAMember,
-    lastUpdated: nowIso,
-  };
-
-  const { docId: _docId, lastUpdated: _lastUpdated, ...dbData } = guestMember;
-  const memberFirestoreData = {
-    ...dbData,
-    lastUpdated: admin.firestore.FieldValue.serverTimestamp(),
-  };
-
-  const aclRef = db.collection(FirestoreCollection.Acl).doc(email);
-  const aclSnap = await aclRef.get();
-  const existingAcl = aclSnap.exists ? (aclSnap.data() as Partial<ACL>) : null;
-
-  const batch = db.batch();
-  batch.set(memberRef, memberFirestoreData);
-  if (existingAcl) {
-    const existingIds = Array.isArray(existingAcl.memberDocIds)
-      ? existingAcl.memberDocIds
-      : [];
-    const nextIds = existingIds.includes(memberDocId)
-      ? existingIds
-      : [...existingIds, memberDocId];
-    const aclUpdate: Partial<ACL> = {
-      memberDocIds: nextIds,
-      ...(existingIds.length === 0 ? { notYetLinkedToMember: true } : {}),
-    };
-    batch.update(aclRef, aclUpdate);
-  } else {
-    const aclData: Partial<ACL> = {
-      memberDocIds: [memberDocId],
-      instructorIds: [],
-      isAdmin: false,
-      notYetLinkedToMember: true,
-    };
-    batch.set(aclRef, aclData);
-  }
-  await batch.commit();
-
-  logger.info('Created guest member profile for Stripe order', {
-    memberDocId,
-    email,
-    stripeObjectId: order.stripeObjectId,
+  const txResult = await ensureMemberDocsForEmailOrCreateGuest(db, email, {
+    rawEmail: order.customerEmail,
+    guestFields: {
+      name: (order.customerName || '').trim(),
+      country,
+      stripeCustomerId: order.stripeCustomerId || '',
+    },
   });
 
-  return guestMember;
+  if (txResult.createdGuest) {
+    logger.info('Created guest member profile for Stripe order', {
+      memberDocId: txResult.createdGuest.docId,
+      email,
+      stripeObjectId: order.stripeObjectId,
+    });
+    return txResult.createdGuest;
+  }
+
+  if (txResult.memberDocs.length > 0) {
+    if (txResult.aclNeedsRepair) {
+      const aclRef = db.collection(FirestoreCollection.Acl).doc(email);
+      const aclUpdate: Record<string, unknown> = {
+        memberDocIds: txResult.memberDocs.map((doc) => doc.id),
+      };
+      if (!txResult.acl) {
+        aclUpdate['instructorIds'] = [];
+        aclUpdate['isAdmin'] = false;
+        aclUpdate['notYetLinkedToMember'] = false;
+      }
+      await aclRef.set(aclUpdate, { merge: true });
+    }
+    const existing = firestoreDocToMember(txResult.memberDocs[0]);
+    logger.info('Reusing existing member profile found during guest creation transaction', {
+      memberDocId: existing.docId,
+      email,
+      stripeObjectId: order.stripeObjectId,
+    });
+    return existing;
+  }
+
+  return null;
 }
 
 /**

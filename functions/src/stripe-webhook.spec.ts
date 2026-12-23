@@ -397,6 +397,16 @@ describe('upsertStripeOrder idempotency', () => {
 
     const mockDb: any = {
       batch: vi.fn(() => ({ set: batchSetSpy, update: vi.fn(), commit: batchCommitSpy })),
+      runTransaction: vi.fn(async (fn: any) => {
+        const tx = {
+          get: vi.fn((target: any) => target.get()),
+          set: batchSetSpy,
+          update: vi.fn(),
+        };
+        const result = await fn(tx);
+        await batchCommitSpy();
+        return result;
+      }),
       collection: vi.fn((colName: string) => {
         if (colName === 'orders') {
           return {
@@ -412,6 +422,7 @@ describe('upsertStripeOrder idempotency', () => {
           return {
             doc: vi.fn((id?: string) => (id ? newGuestRef : newGuestRef)),
             where: vi.fn().mockReturnValue({
+              get: vi.fn().mockResolvedValue({ empty: true, docs: [] }),
               limit: vi.fn().mockReturnValue({
                 get: vi.fn().mockResolvedValue({ empty: true, docs: [] }),
               }),

@@ -1324,11 +1324,15 @@ export class MemberDetailsComponent {
     if (!this.allMembers || !member) {
       return [];
     }
-    const currentEmails = (member.emails || []).map((e) => e.toLowerCase());
+    const currentEmails = (this.form.emails().value() || [])
+      .map((e) => e.trim().toLowerCase())
+      .filter((e) => e.length > 0);
     if (currentEmails.length === 0) return [];
     return this.allMembers().filter((m) => {
       if (m.docId === member.docId) return false;
-      const otherEmails = (m.emails || []).map((e) => e.toLowerCase());
+      const otherEmails = (m.emails || [])
+        .map((e) => e.trim().toLowerCase())
+        .filter((e) => e.length > 0);
       return currentEmails.some((e) => otherEmails.includes(e));
     });
   });
@@ -1456,6 +1460,23 @@ export class MemberDetailsComponent {
       }
       if (this.countryWithCode()) {
         member.country = this.countryWithCode()!.name;
+      }
+
+      if (!member.docId && member.emails.length > 0) {
+        const dupMembers = this.duplicateMembersForEmail();
+        if (dupMembers.length > 0 && typeof window !== 'undefined' && typeof window.confirm === 'function') {
+          const names = dupMembers
+            .map((m) => (m.memberId ? `${m.name || 'Unnamed'} (${m.memberId})` : m.name || m.docId))
+            .join(', ');
+          const confirmed = window.confirm(
+            `This email is already used by ${names}.\n\n` +
+              `Are you sure you want to create another member sharing this email (for example, a family/child account)?`,
+          );
+          if (!confirmed) {
+            this.isSaving.set(false);
+            return;
+          }
+        }
       }
 
       const memberIdAssignment = this.memberIdAssignment().kind;
