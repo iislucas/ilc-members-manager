@@ -1324,7 +1324,7 @@ export class MemberDetailsComponent {
     if (!this.allMembers || !member) {
       return [];
     }
-    const currentEmails = (member.emails || [])
+    const currentEmails = (this.form.emails().value() || [])
       .map((e) => e.trim().toLowerCase())
       .filter((e) => e.length > 0);
     if (currentEmails.length === 0) return [];

@@ -987,6 +987,7 @@ export class FirebaseStateService implements OnDestroy {
 
   public async logout(): Promise<LogoutResult> {
     try {
+      this.inFlightFetchUserDetails.clear();
       if (this.unsubscribeFromMember) {
         this.unsubscribeFromMember();
         this.unsubscribeFromMember = null;

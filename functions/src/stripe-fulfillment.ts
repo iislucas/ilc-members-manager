@@ -210,6 +210,18 @@ export async function createGuestMemberForStripeOrder(
   }
 
   if (txResult.memberDocs.length > 0) {
+    if (txResult.aclNeedsRepair) {
+      const aclRef = db.collection(FirestoreCollection.Acl).doc(email);
+      const aclUpdate: Record<string, unknown> = {
+        memberDocIds: txResult.memberDocs.map((doc) => doc.id),
+      };
+      if (!txResult.acl) {
+        aclUpdate['instructorIds'] = [];
+        aclUpdate['isAdmin'] = false;
+        aclUpdate['notYetLinkedToMember'] = false;
+      }
+      await aclRef.set(aclUpdate, { merge: true });
+    }
     const existing = firestoreDocToMember(txResult.memberDocs[0]);
     logger.info('Reusing existing member profile found during guest creation transaction', {
       memberDocId: existing.docId,

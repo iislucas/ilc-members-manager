@@ -22,6 +22,7 @@
  */
 
 import * as admin from 'firebase-admin';
+import { FieldValue } from 'firebase-admin/firestore';
 import { ACL } from './data-model/system';
 import { FirestoreCollection } from './data-model/collections';
 import { Member, MembershipType, initMember } from './data-model/members';
@@ -149,7 +150,7 @@ export async function ensureMemberDocsForEmailOrCreateGuest(
     const { docId: _docId, lastUpdated: _lastUpdated, ...dbData } = guestMember;
     const memberFirestoreData = {
       ...dbData,
-      lastUpdated: admin.firestore.FieldValue.serverTimestamp(),
+      lastUpdated: FieldValue.serverTimestamp(),
     };
 
     tx.set(memberRef, memberFirestoreData);

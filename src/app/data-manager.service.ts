@@ -954,6 +954,22 @@ export class DataManagerService implements OnDestroy {
   }
 
   /**
+   * Primitive auth/permission key tracked by single-doc `watch*` methods so
+   * callers' `effect()`s re-attach on login, logout, profile switch, or role
+   * change — while ignoring unrelated field edits on `user.member`, `members`,
+   * or `schools` that would otherwise cause unsubscribe/resubscribe cycles.
+   */
+  private watchAuthKey = computed(() => {
+    if (!this.firebaseService.isAuthReady()) return '';
+    const user = this.firebaseService.user();
+    if (!user) return '';
+    const uid = user.firebaseUser?.uid ?? '';
+    const memberDocId = user.member?.docId ?? '';
+    const schools = (user.schoolsManaged ?? []).join(',');
+    return `${uid}|${memberDocId}|${user.isAdmin ? '1' : '0'}|${schools}`;
+  });
+
+  /**
    * Attaches a live single-document `onSnapshot` listener for an individual member
    * profile while it is open (e.g. in Admin Members Manager or My Students).
    * Server-confirmed snapshots immediately update the in-memory SearchableSet and
@@ -963,11 +979,7 @@ export class DataManagerService implements OnDestroy {
     const cleanDocId = (memberDocId || '').trim();
     if (!cleanDocId) return () => {};
 
-    // Track only isAuthReady() so an effect calling watchMember() retries once
-    // auth settles, without subscribing the caller's effect to this.members,
-    // this.myStudents, or this.firebaseService.user() — which persistMemberLocally
-    // updates and would otherwise cause an infinite unsubscribe/resubscribe cycle.
-    if (!this.firebaseService.isAuthReady()) {
+    if (!this.watchAuthKey()) {
       return () => {};
     }
 
@@ -1042,7 +1054,7 @@ export class DataManagerService implements OnDestroy {
     const cleanDocId = (gradingDocId || '').trim();
     if (!cleanDocId) return () => {};
 
-    if (!this.firebaseService.isAuthReady()) {
+    if (!this.watchAuthKey()) {
       return () => {};
     }
     const user = untracked(() => this.firebaseService.user());
@@ -1150,7 +1162,7 @@ export class DataManagerService implements OnDestroy {
     const cleanDocId = (orderDocId || '').trim();
     if (!cleanDocId) return () => {};
 
-    if (!this.firebaseService.isAuthReady()) {
+    if (!this.watchAuthKey()) {
       return () => {};
     }
     const user = untracked(() => this.firebaseService.user());
