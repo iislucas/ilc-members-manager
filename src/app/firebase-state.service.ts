@@ -388,7 +388,26 @@ export class FirebaseStateService implements OnDestroy {
     });
   }
 
-  public async fetchUserDetails(
+  private inFlightFetchUserDetails = new Map<string, Promise<void>>();
+
+  public fetchUserDetails(
+    user: User,
+    options?: { backgroundRefresh?: boolean },
+  ): Promise<void> {
+    const existing = this.inFlightFetchUserDetails.get(user.uid);
+    if (existing) {
+      return existing;
+    }
+    const run = this.runFetchUserDetails(user, options).finally(() => {
+      if (this.inFlightFetchUserDetails.get(user.uid) === run) {
+        this.inFlightFetchUserDetails.delete(user.uid);
+      }
+    });
+    this.inFlightFetchUserDetails.set(user.uid, run);
+    return run;
+  }
+
+  private async runFetchUserDetails(
     user: User,
     options?: { backgroundRefresh?: boolean },
   ): Promise<void> {

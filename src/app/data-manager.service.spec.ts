@@ -1,4 +1,4 @@
-import { signal } from '@angular/core';
+import { effect, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { DataManagerService } from './data-manager.service';
 import { IncrementalSyncService } from './incremental-sync.service';
@@ -1731,6 +1731,116 @@ describe('DataManagerService', () => {
 
       unsub();
       expect(unsubSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('watchMember and watchSchool do not trigger unsubscribe/resubscribe cycles when called inside an Angular effect', async () => {
+      const firebaseService = TestBed.inject(FirebaseStateService);
+      const syncService = TestBed.inject(IncrementalSyncService);
+      const adminUser: UserDetails = {
+        isAdmin: true,
+        schoolsManaged: [],
+        member: { ...initMember(), docId: 'admin-doc', memberId: 'US1', name: 'Lucas' },
+        memberProfiles: [],
+        firebaseUser: { uid: 'uid-lucas', email: 'lucas@iliqchuan.com' } as any,
+      };
+      firebaseService.isAuthReady.set(true);
+      vi.mocked(firebaseService.user as unknown as ReturnType<typeof vi.fn>).mockReturnValue(adminUser);
+
+      const initialMember: Member = {
+        ...initMember(),
+        docId: 'cycle-member',
+        memberId: 'US524',
+        name: 'Nikolay',
+      };
+      service.members.setEntries([initialMember]);
+
+      const initialSchool: School = {
+        ...initSchool(),
+        docId: 'cycle-school',
+        schoolId: 'US-01',
+        schoolName: 'Charlottesville',
+      };
+      service.schools.setEntries([initialSchool]);
+
+      const callbacks: Array<(snap: any) => void> = [];
+      const unsubSpies: Array<ReturnType<typeof vi.fn>> = [];
+      // Flush DataManagerService's own auth/init effects before capturing watch* subscriptions
+      TestBed.tick();
+      vi.mocked(onSnapshot).mockClear();
+      vi.mocked(onSnapshot).mockImplementation((_ref: any, _opts: any, next: any) => {
+        callbacks.push(next);
+        const u = vi.fn();
+        unsubSpies.push(u);
+        return u;
+      });
+
+      const memberEffectRef = TestBed.runInInjectionContext(() =>
+        effect((onCleanup) => {
+          const unsub = service.watchMember('cycle-member');
+          onCleanup(() => unsub());
+        }),
+      );
+      const schoolEffectRef = TestBed.runInInjectionContext(() =>
+        effect((onCleanup) => {
+          const unsub = service.watchSchool('cycle-school');
+          onCleanup(() => unsub());
+        }),
+      );
+      TestBed.tick();
+
+      expect(callbacks).toHaveLength(2);
+      const [memberSnapNext, schoolSnapNext] = callbacks;
+
+      // Deliver a server update to both — neither effect may tear down or resubscribe!
+      memberSnapNext({
+        id: 'cycle-member',
+        exists: () => true,
+        metadata: { fromCache: false },
+        data: () => ({
+          memberId: 'US524',
+          name: 'Nikolay Updated',
+          lastUpdated: '2026-12-23T15:00:00.000Z',
+        }),
+      });
+      schoolSnapNext({
+        id: 'cycle-school',
+        exists: () => true,
+        metadata: { fromCache: false },
+        data: () => ({
+          schoolId: 'US-01',
+          schoolName: 'Charlottesville Updated',
+          lastUpdated: '2026-12-23T15:00:00.000Z',
+        }),
+      });
+      TestBed.tick();
+      await new Promise((r) => setTimeout(r, 10));
+      TestBed.tick();
+
+      expect(callbacks).toHaveLength(2);
+      expect(unsubSpies[0]).not.toHaveBeenCalled();
+      expect(unsubSpies[1]).not.toHaveBeenCalled();
+      expect(service.members.get('cycle-member')?.name).toBe('Nikolay Updated');
+      expect(service.schools.get('US-01')?.schoolName).toBe('Charlottesville Updated');
+
+      // Delivering an identical server snapshot skips redundant IndexedDB writes.
+      vi.mocked(syncService.upsertCachedEntry).mockClear();
+      memberSnapNext({
+        id: 'cycle-member',
+        exists: () => true,
+        metadata: { fromCache: false },
+        data: () => ({
+          memberId: 'US524',
+          name: 'Nikolay Updated',
+          lastUpdated: '2026-12-23T15:00:00.000Z',
+        }),
+      });
+      await new Promise((r) => setTimeout(r, 10));
+      expect(syncService.upsertCachedEntry).not.toHaveBeenCalled();
+
+      memberEffectRef.destroy();
+      schoolEffectRef.destroy();
+      expect(unsubSpies[0]).toHaveBeenCalledTimes(1);
+      expect(unsubSpies[1]).toHaveBeenCalledTimes(1);
     });
   });
 });

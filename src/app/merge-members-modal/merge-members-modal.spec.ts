@@ -212,4 +212,77 @@ describe('MergeMembersModalComponent', () => {
     expect(beforeRemoveSpy).toHaveBeenCalledWith(mockResponse);
     expect(emitSpy).toHaveBeenCalledWith(mockResponse);
   });
+
+  it('does not re-fetch video grants when the same member pair receives unrelated field updates', async () => {
+    component.selectOtherMember(memberB);
+    fixture.detectChanges();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    fixture.detectChanges();
+
+    const callsBefore = dataManagerMock.getMemberVideoGrants.mock.calls.length;
+    expect(callsBefore).toBeGreaterThan(0);
+    expect(component.isLoadingVideoGrants()).toBe(false);
+
+    // Emit a fresh object reference for memberA with the same docId
+    fixture.componentRef.setInput('member', { ...memberA, notes: 'updated note' });
+    fixture.detectChanges();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    fixture.detectChanges();
+
+    expect(dataManagerMock.getMemberVideoGrants.mock.calls.length).toBe(callsBefore);
+    expect(component.isLoadingVideoGrants()).toBe(false);
+  });
+
+  it('cancels stale in-flight video grant fetches via onCleanup when switching removeMember', async () => {
+    let resolveSlowB!: (grants: VideoGrant[]) => void;
+    const slowBPromise = new Promise<VideoGrant[]>((resolve) => {
+      resolveSlowB = resolve;
+    });
+
+    dataManagerMock.getMemberVideoGrants.mockImplementation((docId: string) => {
+      if (docId === 'doc-b') return slowBPromise;
+      if (docId === 'doc-c') {
+        return Promise.resolve([
+          {
+            docId: 'v-c',
+            videoId: 'v-c',
+            memberDocId: 'doc-c',
+            memberEmail: 'bob@example.com',
+            grantKind: VideoGrantKind.AdminGrant,
+            grantedAt: '2025-05-01T00:00:00Z',
+          },
+        ]);
+      }
+      return Promise.resolve([]);
+    });
+
+    component.selectOtherMember(memberB);
+    fixture.detectChanges();
+    expect(component.isLoadingVideoGrants()).toBe(true);
+
+    // Switch to memberC before memberB resolves
+    component.selectOtherMember(memberC);
+    fixture.detectChanges();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    fixture.detectChanges();
+
+    expect(component.isLoadingVideoGrants()).toBe(false);
+    expect(component.removeVideoGrants().map((g) => g.videoId)).toEqual(['v-c']);
+
+    // Now resolve the stale memberB fetch — it must be ignored
+    resolveSlowB([
+      {
+        docId: 'v-stale',
+        videoId: 'v-stale',
+        memberDocId: 'doc-b',
+        memberEmail: 'alice.paris@example.com',
+        grantKind: VideoGrantKind.AdminGrant,
+        grantedAt: '2025-02-01T00:00:00Z',
+      },
+    ]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    fixture.detectChanges();
+
+    expect(component.removeVideoGrants().map((g) => g.videoId)).toEqual(['v-c']);
+  });
 });

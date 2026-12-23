@@ -235,4 +235,33 @@ describe('FirebaseStateService', () => {
 
     expect(setPropsSpy).toHaveBeenCalledWith(null);
   });
+
+  it('deduplicates concurrent in-flight fetchUserDetails calls for the same UID', async () => {
+    let resolveRun!: () => void;
+    const runSpy = vi
+      .spyOn(service as unknown as { runFetchUserDetails: () => Promise<void> }, 'runFetchUserDetails')
+      .mockImplementation(
+        () =>
+          new Promise<void>((resolve) => {
+            resolveRun = resolve;
+          }),
+      );
+
+    const mockUser = { uid: 'uid-dedup', email: 'dedup@example.com' } as User;
+    const p1 = service.fetchUserDetails(mockUser);
+    const p2 = service.fetchUserDetails(mockUser);
+    const p3 = service.fetchUserDetails(mockUser, { backgroundRefresh: true });
+
+    expect(runSpy).toHaveBeenCalledTimes(1);
+    expect(p2).toBe(p1);
+    expect(p3).toBe(p1);
+
+    resolveRun();
+    await Promise.all([p1, p2, p3]);
+
+    // After completion, a subsequent call starts a fresh fetch.
+    runSpy.mockResolvedValueOnce(undefined);
+    await service.fetchUserDetails(mockUser);
+    expect(runSpy).toHaveBeenCalledTimes(2);
+  });
 });

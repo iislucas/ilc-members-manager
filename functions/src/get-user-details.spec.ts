@@ -148,4 +148,25 @@ describe('getUserDetailsHelper', () => {
     expect(fake.ids('members')).toEqual([]);
     expect(fake.ids('acl')).toEqual([]);
   });
+
+  it('creates only a single guest profile when concurrent calls race for a new email', async () => {
+    const fake = new InMemoryFirestore();
+    useDb(fake);
+
+    const [r1, r2, r3] = await Promise.all([
+      getUserDetailsHelper(request()),
+      getUserDetailsHelper(request()),
+      getUserDetailsHelper(request()),
+    ]);
+
+    expect(fake.ids('members')).toHaveLength(1);
+    const onlyDocId = fake.ids('members')[0];
+    expect(r1.userMemberProfiles.map((m) => m.docId)).toEqual([onlyDocId]);
+    expect(r2.userMemberProfiles.map((m) => m.docId)).toEqual([onlyDocId]);
+    expect(r3.userMemberProfiles.map((m) => m.docId)).toEqual([onlyDocId]);
+    expect(fake.data('acl', EMAIL)).toMatchObject({
+      memberDocIds: [onlyDocId],
+      notYetLinkedToMember: true,
+    });
+  });
 });

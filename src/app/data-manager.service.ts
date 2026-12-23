@@ -7,6 +7,7 @@ import {
   linkedSignal,
   OnDestroy,
   signal,
+  untracked,
 } from '@angular/core';
 import {
   collection,
@@ -962,12 +963,22 @@ export class DataManagerService implements OnDestroy {
     const cleanDocId = (memberDocId || '').trim();
     if (!cleanDocId) return () => {};
 
-    const user = this.firebaseService.user();
-    if (!user || !this.firebaseService.isAuthReady()) {
+    // Track only isAuthReady() so an effect calling watchMember() retries once
+    // auth settles, without subscribing the caller's effect to this.members,
+    // this.myStudents, or this.firebaseService.user() — which persistMemberLocally
+    // updates and would otherwise cause an infinite unsubscribe/resubscribe cycle.
+    if (!this.firebaseService.isAuthReady()) {
       return () => {};
     }
 
-    const existing = this.members.get(cleanDocId) ?? this.myStudents.get(cleanDocId);
+    const { user, existing } = untracked(() => ({
+      user: this.firebaseService.user(),
+      existing: this.members.get(cleanDocId) ?? this.myStudents.get(cleanDocId),
+    }));
+    if (!user) {
+      return () => {};
+    }
+
     const canReadCanonical =
       user.isAdmin ||
       user.member.docId === cleanDocId ||
@@ -991,18 +1002,27 @@ export class DataManagerService implements OnDestroy {
       docRef,
       firestoreDocToMember,
       (fresh) => {
+        const current = untracked(
+          () => this.members.get(cleanDocId) ?? this.myStudents.get(cleanDocId),
+        );
+        if (current && deepObjEq(current, fresh)) {
+          return;
+        }
         void this.persistMemberLocally(
           fresh,
-          existing?.primarySchoolDocId || existing?.primarySchoolId,
-          existing?.instructorId,
+          current?.primarySchoolDocId || current?.primarySchoolId,
+          current?.instructorId,
         );
       },
       canReadCanonical
         ? () => {
+            const current = untracked(
+              () => this.members.get(cleanDocId) ?? this.myStudents.get(cleanDocId),
+            );
             void this.removeMemberLocally(
               cleanDocId,
-              existing?.primarySchoolDocId || existing?.primarySchoolId,
-              existing?.instructorId,
+              current?.primarySchoolDocId || current?.primarySchoolId,
+              current?.instructorId,
             );
           }
         : null,
@@ -1022,8 +1042,11 @@ export class DataManagerService implements OnDestroy {
     const cleanDocId = (gradingDocId || '').trim();
     if (!cleanDocId) return () => {};
 
-    const user = this.firebaseService.user();
-    if (!user || !this.firebaseService.isAuthReady()) {
+    if (!this.firebaseService.isAuthReady()) {
+      return () => {};
+    }
+    const user = untracked(() => this.firebaseService.user());
+    if (!user) {
       return () => {};
     }
 
@@ -1031,7 +1054,15 @@ export class DataManagerService implements OnDestroy {
       doc(this.db, 'gradings', cleanDocId),
       firestoreDocToGrading,
       (fresh) => {
-        this.applyLocalGradingUpdate(fresh);
+        const current = untracked(
+          () =>
+            this.gradings.get(cleanDocId) ??
+            this.myGradings.get(cleanDocId) ??
+            this.myGradingsAssessed.get(cleanDocId),
+        );
+        if (!current || !deepObjEq(current, fresh)) {
+          this.applyLocalGradingUpdate(fresh);
+        }
         onUpdate?.(fresh);
       },
       () => {
@@ -1055,17 +1086,24 @@ export class DataManagerService implements OnDestroy {
     const cleanDocId = (schoolDocId || '').trim();
     if (!cleanDocId) return () => {};
 
-    const existing = this.schools.entries().find((s) => s.docId === cleanDocId);
     return this.watchServerDoc(
       doc(this.db, 'schools', cleanDocId),
       firestoreDocToSchool,
       (fresh) => {
-        void this.persistSchoolLocally(fresh, existing?.schoolId);
+        const current = untracked(() =>
+          this.schools.entries().find((s) => s.docId === cleanDocId),
+        );
+        if (!current || !deepObjEq(current, fresh)) {
+          void this.persistSchoolLocally(fresh, current?.schoolId);
+        }
         onUpdate?.(fresh);
       },
       () => {
-        if (existing?.schoolId) {
-          void this.removeSchoolLocally(existing.schoolId);
+        const current = untracked(() =>
+          this.schools.entries().find((s) => s.docId === cleanDocId),
+        );
+        if (current?.schoolId) {
+          void this.removeSchoolLocally(current.schoolId);
         }
         onUpdate?.(null);
       },
@@ -1087,7 +1125,10 @@ export class DataManagerService implements OnDestroy {
       doc(this.db, 'events', cleanDocId),
       firestoreDocToIlcEvent,
       (fresh) => {
-        void this.persistEventLocally(fresh);
+        const current = untracked(() => this.events.get(cleanDocId));
+        if (!current || !deepObjEq(current, fresh)) {
+          void this.persistEventLocally(fresh);
+        }
         onUpdate?.(fresh);
       },
       () => {
@@ -1109,8 +1150,11 @@ export class DataManagerService implements OnDestroy {
     const cleanDocId = (orderDocId || '').trim();
     if (!cleanDocId) return () => {};
 
-    const user = this.firebaseService.user();
-    if (!user?.isAdmin || !this.firebaseService.isAuthReady()) {
+    if (!this.firebaseService.isAuthReady()) {
+      return () => {};
+    }
+    const user = untracked(() => this.firebaseService.user());
+    if (!user?.isAdmin) {
       return () => {};
     }
 
@@ -1118,8 +1162,11 @@ export class DataManagerService implements OnDestroy {
       doc(this.db, 'orders', cleanDocId),
       firestoreDocToOrder,
       (fresh) => {
-        this.orders.upsert(fresh);
-        void this.syncService.upsertCachedEntry(this.orders.currentCacheKey, 'docId', fresh);
+        const current = untracked(() => this.orders.get(cleanDocId));
+        if (!current || !deepObjEq(current, fresh)) {
+          this.orders.upsert(fresh);
+          void this.syncService.upsertCachedEntry(this.orders.currentCacheKey, 'docId', fresh);
+        }
         onUpdate?.(fresh);
       },
       () => {

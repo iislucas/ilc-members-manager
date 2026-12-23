@@ -9,6 +9,7 @@ import {
   encodeQuestionResponsesToMetadata,
   RegistrationQuestionKind,
 } from './data-model/events';
+import { InMemoryFirestore } from './testing/in-memory-firestore';
 import {
   cleanSubscriptionPlanName,
   createGuestMemberForStripeOrder,
@@ -2207,27 +2208,7 @@ describe('stripe-fulfillment', () => {
       });
 
       it('creates a NotYetAMember profile and ACL doc for a guest VOD buyer', async () => {
-        const batchSet = vi.fn();
-        const batchUpdate = vi.fn();
-        const batchCommit = vi.fn().mockResolvedValue(undefined);
-        const newMemberRef = { id: 'guest_mem_001' };
-        const aclDocRef = {
-          id: 'ottavio@example.com',
-          get: vi.fn().mockResolvedValue({ exists: false }),
-        };
-
-        const db: any = {
-          batch: vi.fn(() => ({ set: batchSet, update: batchUpdate, commit: batchCommit })),
-          collection: vi.fn((colName: string) => {
-            if (colName === 'members') {
-              return { doc: vi.fn(() => newMemberRef) };
-            }
-            if (colName === 'acl') {
-              return { doc: vi.fn(() => aclDocRef) };
-            }
-            return {};
-          }),
-        };
+        const fake = new InMemoryFirestore();
 
         const order: StripeOrder = {
           docId: 'order_guest_1',
@@ -2248,9 +2229,9 @@ describe('stripe-fulfillment', () => {
           lineItems: [],
         };
 
-        const created = await createGuestMemberForStripeOrder(db, order);
+        const created = await createGuestMemberForStripeOrder(fake.asFirestore(), order);
         expect(created).not.toBeNull();
-        expect(created?.docId).toBe('guest_mem_001');
+        expect(created?.docId).toBeTruthy();
         expect(created?.name).toBe('Ottavio Lazzarotti');
         expect(created?.emails).toEqual(['ottavio@example.com']);
         expect(created?.membershipType).toBe(MembershipType.NotYetAMember);
@@ -2258,45 +2239,27 @@ describe('stripe-fulfillment', () => {
         expect(created?.stripeCustomerId).toBe('cus_guest_1');
         expect(created?.country).toBe('France');
 
-        expect(batchSet).toHaveBeenCalledWith(
-          newMemberRef,
-          expect.objectContaining({
-            name: 'Ottavio Lazzarotti',
-            emails: ['ottavio@example.com'],
-            membershipType: MembershipType.NotYetAMember,
-            stripeCustomerId: 'cus_guest_1',
-          }),
-        );
-        expect(batchSet).toHaveBeenCalledWith(aclDocRef, {
-          memberDocIds: ['guest_mem_001'],
+        expect(fake.data('members', created!.docId)).toMatchObject({
+          name: 'Ottavio Lazzarotti',
+          emails: ['ottavio@example.com'],
+          membershipType: MembershipType.NotYetAMember,
+          stripeCustomerId: 'cus_guest_1',
+          country: 'France',
+        });
+        expect(fake.data('acl', 'ottavio@example.com')).toEqual({
+          memberDocIds: [created!.docId],
           instructorIds: [],
           isAdmin: false,
           notYetLinkedToMember: true,
         });
-        expect(batchCommit).toHaveBeenCalledTimes(1);
       });
 
       it('preserves existing ACL fields (e.g. isAdmin) when linking a newly created guest member', async () => {
-        const batchSet = vi.fn();
-        const batchUpdate = vi.fn();
-        const batchCommit = vi.fn().mockResolvedValue(undefined);
-        const newMemberRef = { id: 'guest_mem_002' };
-        const aclDocRef = {
-          id: 'admin-no-member@example.com',
-          get: vi.fn().mockResolvedValue({
-            exists: true,
-            data: () => ({ memberDocIds: [], isAdmin: true }),
-          }),
-        };
-
-        const db: any = {
-          batch: vi.fn(() => ({ set: batchSet, update: batchUpdate, commit: batchCommit })),
-          collection: vi.fn((colName: string) => {
-            if (colName === 'members') return { doc: vi.fn(() => newMemberRef) };
-            if (colName === 'acl') return { doc: vi.fn(() => aclDocRef) };
-            return {};
-          }),
-        };
+        const fake = new InMemoryFirestore({
+          acl: {
+            'admin-no-member@example.com': { memberDocIds: [], isAdmin: true },
+          },
+        });
 
         const order: StripeOrder = {
           docId: 'order_guest_2',
@@ -2314,16 +2277,47 @@ describe('stripe-fulfillment', () => {
           lineItems: [],
         };
 
-        const created = await createGuestMemberForStripeOrder(db, order);
-        expect(created?.docId).toBe('guest_mem_002');
-        expect(batchUpdate).toHaveBeenCalledWith(aclDocRef, {
-          memberDocIds: ['guest_mem_002'],
+        const created = await createGuestMemberForStripeOrder(fake.asFirestore(), order);
+        expect(created?.docId).toBeTruthy();
+        expect(fake.data('acl', 'admin-no-member@example.com')).toEqual({
+          memberDocIds: [created!.docId],
+          isAdmin: true,
           notYetLinkedToMember: true,
         });
       });
 
+      it('creates only one guest member when concurrent Stripe orders race for the same email', async () => {
+        const fake = new InMemoryFirestore();
+
+        const order: StripeOrder = {
+          docId: 'order_guest_race',
+          lastUpdated: '2026-11-22T12:54:24.000Z',
+          ilcAppOrderKind: OrderKind.Stripe,
+          stripeOrderType: StripeOrderType.Checkout,
+          stripeObjectId: 'cs_guest_race',
+          mode: StripeCheckoutMode.Payment,
+          paymentStatus: StripePaymentStatus.Paid,
+          customerEmail: 'race@example.com',
+          customerName: 'Race Guest',
+          amountTotal: 2000,
+          currency: 'usd',
+          created: '2026-11-22T12:54:24.000Z',
+          metadata: { orderType: 'vod', videoId: 'vimeo_1' },
+          lineItems: [],
+        };
+
+        const [m1, m2] = await Promise.all([
+          createGuestMemberForStripeOrder(fake.asFirestore(), order),
+          createGuestMemberForStripeOrder(fake.asFirestore(), order),
+        ]);
+
+        expect(fake.ids('members')).toHaveLength(1);
+        expect(m1?.docId).toBe(fake.ids('members')[0]);
+        expect(m2?.docId).toBe(fake.ids('members')[0]);
+      });
+
       it('returns null when customerEmail is missing or invalid', async () => {
-        const db: any = { batch: vi.fn(), collection: vi.fn() };
+        const db: any = { runTransaction: vi.fn(), batch: vi.fn(), collection: vi.fn() };
         const order: StripeOrder = {
           docId: 'order_no_email',
           lastUpdated: '2026-11-22T12:54:24.000Z',
@@ -2340,7 +2334,7 @@ describe('stripe-fulfillment', () => {
         };
 
         expect(await createGuestMemberForStripeOrder(db, order)).toBeNull();
-        expect(db.batch).not.toHaveBeenCalled();
+        expect(db.runTransaction).not.toHaveBeenCalled();
       });
     });
   });

@@ -99,6 +99,8 @@ export class InMemoryFirestore {
     return Promise.all(refs.map((ref) => ref.get()));
   }
 
+  private txQueue: Promise<unknown> = Promise.resolve();
+
   batch() {
     const ops: Array<() => Promise<void>> = [];
     return {
@@ -112,6 +114,38 @@ export class InMemoryFirestore {
         for (const op of ops) await op();
       },
     };
+  }
+
+  runTransaction<T>(
+    updateFunction: (tx: {
+      get: (target: FakeDocRef | { get: () => Promise<unknown> }) => Promise<unknown>;
+      set: (ref: FakeDocRef, data: DocData, options?: { merge?: boolean }) => unknown;
+      update: (ref: FakeDocRef, data: DocData) => unknown;
+    }) => Promise<T>,
+  ): Promise<T> {
+    // Serialize concurrent transactions just like Firestore's optimistic lock
+    // + retry on shared document paths, and commit writes atomically at the end.
+    const run = this.txQueue.then(async () => {
+      const ops: Array<() => Promise<void>> = [];
+      const tx = {
+        get: (target: FakeDocRef | { get: () => Promise<unknown> }) => target.get(),
+        set: (ref: FakeDocRef, data: DocData, options?: { merge?: boolean }) => {
+          ops.push(() => ref.set(data, options));
+          return tx;
+        },
+        update: (ref: FakeDocRef, data: DocData) => {
+          ops.push(() => ref.update(data));
+          return tx;
+        },
+      };
+      const result = await updateFunction(tx);
+      for (const op of ops) {
+        await op();
+      }
+      return result;
+    });
+    this.txQueue = run.catch(() => undefined);
+    return run;
   }
 
   // The stored data for one document, or undefined if it does not exist.

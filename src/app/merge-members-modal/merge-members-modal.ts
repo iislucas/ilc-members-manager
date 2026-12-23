@@ -298,6 +298,16 @@ export class MergeMembersModalComponent {
     );
   });
 
+  // Track only the primitive pair key so unrelated field updates on the kept or
+  // removed member do not re-trigger video-grant fetches.
+  private videoGrantsPairKey = computed<string>(() => {
+    if (!this.isOpen()) return '';
+    const keepDocId = this.keepMember().docId;
+    if (!keepDocId) return '';
+    const removeDocId = this.removeMember()?.docId ?? '';
+    return `${keepDocId}|${removeDocId}`;
+  });
+
   constructor() {
     // Reset modal state whenever opened or closed
     effect(() => {
@@ -307,17 +317,21 @@ export class MergeMembersModalComponent {
     });
 
     // Load video grants for both members whenever keep/remove pair changes while open
-    effect(() => {
-      const open = this.isOpen();
-      const keepDocId = this.keepMember().docId;
-      const removeDocId = this.removeMember()?.docId ?? '';
-      if (!open || !keepDocId) {
+    effect((onCleanup) => {
+      const pairKey = this.videoGrantsPairKey();
+      if (!pairKey) {
         this.keepVideoGrants.set([]);
         this.removeVideoGrants.set([]);
+        this.isLoadingVideoGrants.set(false);
         return;
       }
 
+      const [keepDocId, removeDocId] = pairKey.split('|');
       let cancelled = false;
+      onCleanup(() => {
+        cancelled = true;
+      });
+
       this.isLoadingVideoGrants.set(true);
       Promise.all([
         this.dataService.getMemberVideoGrants(keepDocId),
@@ -341,10 +355,6 @@ export class MergeMembersModalComponent {
             this.isLoadingVideoGrants.set(false);
           }
         });
-
-      return () => {
-        cancelled = true;
-      };
     });
   }
 

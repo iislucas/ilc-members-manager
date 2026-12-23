@@ -20,11 +20,14 @@ import {
 import * as logger from 'firebase-functions/logger';
 import * as admin from 'firebase-admin';
 import { allowedOrigins } from './common';
-import { Member, MembershipType, firestoreDocToMember, initMember } from './data-model/members';
+import { Member, firestoreDocToMember } from './data-model/members';
 import { ACL, FetchUserDetailsResult } from './data-model/system';
 import { normalizeEmail } from './data-model/email';
 import { FirestoreCollection } from './data-model/collections';
-import { findMemberDocsForEmail } from './member-docs-for-email';
+import {
+  ensureMemberDocsForEmailOrCreateGuest,
+  findMemberDocsForEmail,
+} from './member-docs-for-email';
 import { refreshACLAdminStatus } from './on-member-update';
 
 export async function getUserDetailsHelper(request: CallableRequest<unknown>) {
@@ -58,59 +61,36 @@ export async function getUserDetailsHelper(request: CallableRequest<unknown>) {
       };
     }
 
-    const { acl, memberDocs, aclNeedsRepair } = await findMemberDocsForEmail(db, email, user.email);
+    let { acl, memberDocs, aclNeedsRepair } = await findMemberDocsForEmail(db, email, user.email);
     const aclRef = db.collection(FirestoreCollection.Acl).doc(email);
-    const isAdmin = acl?.isAdmin === true;
 
     if (memberDocs.length === 0) {
       // No existing member document for this email: the ACL is missing, or
-      // lists only deleted members (or none, e.g. an admin-only entry). Give
-      // the user a guest profile rather than an empty list, which the client
-      // can only answer with "We could not find your profile" and a sign-out.
-      logger.info('Creating guest profile for user', { email, hadAcl: !!acl });
-
-      const memberRef = db.collection(FirestoreCollection.Members).doc();
-      const memberDocId = memberRef.id;
-
-      const guestMember: Member = {
-        ...initMember(),
-        docId: memberDocId,
-        emails: [email],
-        membershipType: MembershipType.NotYetAMember,
-      };
-
-      const { docId, lastUpdated, ...dbData } = guestMember;
-      const memberFirestoreData = {
-        ...dbData,
-        lastUpdated: admin.firestore.FieldValue.serverTimestamp(),
-      };
-
-      const batch = db.batch();
-      batch.set(memberRef, memberFirestoreData);
-      if (acl) {
-        // Replace the stale IDs; keep everything else (notably isAdmin).
-        const aclUpdate: Partial<ACL> = {
-          memberDocIds: [memberDocId],
-          notYetLinkedToMember: true,
+      // lists only deleted members (or none, e.g. an admin-only entry). Create
+      // the guest profile inside a Firestore transaction locking `/acl/{email}`
+      // so concurrent first-login requests cannot create duplicates.
+      const txResult = await ensureMemberDocsForEmailOrCreateGuest(db, email, {
+        rawEmail: user.email,
+      });
+      if (txResult.createdGuest) {
+        logger.info('Created guest profile for user', {
+          email,
+          memberDocId: txResult.createdGuest.docId,
+          hadAcl: !!txResult.acl,
+        });
+        return {
+          userMemberProfiles: [txResult.createdGuest],
+          isAdmin: txResult.acl?.isAdmin === true,
+          schoolsManaged: [],
         };
-        batch.update(aclRef, aclUpdate);
-      } else {
-        const aclData: Partial<ACL> = {
-          memberDocIds: [memberDocId],
-          instructorIds: [],
-          isAdmin: false,
-          notYetLinkedToMember: true,
-        };
-        batch.set(aclRef, aclData);
       }
-      await batch.commit();
-
-      return {
-        userMemberProfiles: [guestMember],
-        isAdmin,
-        schoolsManaged: [],
-      };
+      // A concurrent request created or linked a member before our transaction ran.
+      acl = txResult.acl;
+      memberDocs = txResult.memberDocs;
+      aclNeedsRepair = txResult.aclNeedsRepair;
     }
+
+    const isAdmin = acl?.isAdmin === true;
 
     if (aclNeedsRepair) {
       // Members list this email but the ACL is missing or points elsewhere.
