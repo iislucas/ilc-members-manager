@@ -882,7 +882,7 @@ export const DATA_TYPES_CATALOG: DataTypeEntry[] = [
     fields: [
       { name: 'to', type: 'string | string[]', required: true, description: 'Recipient email address(es)' },
       { name: 'from', type: 'string', required: false, description: 'Sender email (e.g. notifications@iliqchuan.com)' },
-      { name: 'replyTo', type: 'string', required: false, description: 'Reply-to mailbox (e.g. web-helper-team@iliqchuan.com)' },
+      { name: 'replyTo', type: 'string', required: false, description: 'Reply-to mailbox (e.g. support@iliqchuan.com)' },
       { name: 'subject', type: 'string', required: false, description: 'Subject line' },
       { name: 'text', type: 'string', required: false, description: 'Plain-text body' },
       { name: 'html', type: 'string', required: false, description: 'Rendered HTML email body' },

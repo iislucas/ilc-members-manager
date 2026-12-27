@@ -12,6 +12,7 @@ import {
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Unsubscribe } from 'firebase/firestore';
+import { environment } from '../../../environments/environment';
 import { SupportService } from '../support.service';
 import { FirebaseStateService } from '../../firebase-state.service';
 import { FeatureFlagsService } from '../../feature-flags.service';
@@ -101,6 +102,7 @@ export class MemberSupportComponent {
   readonly threadParticipantEmails = getThreadParticipantEmails;
   readonly additionalParticipantEmails = getAdditionalParticipantEmails;
   readonly formatSize = formatAttachmentSize;
+  readonly supportEmail = environment.adminEmail || 'support@iliqchuan.com';
 
   canEditMessage(thread: SupportThread, msg: SupportMessage): boolean {
     if (msg.authorRole === SupportMessageAuthorRole.Admin) return false;

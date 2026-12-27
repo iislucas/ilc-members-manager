@@ -22,7 +22,7 @@ export const environment: FunctionsEnvironment = {
   // - Store the PRIVATE key in Cloud Secret Manager (`firebase functions:secrets:set VAPID_PRIVATE_KEY`).
   // - Leave '' (empty) in both files to disable Web Push. Verified on deploy by `pnpm env:check`.
   vapidPublicKey: '',
-  pushContactEmail: 'mailto:admin@example.com',
+  pushContactEmail: 'mailto:support@iliqchuan.com',
   // Where the links in notifications and emails point. `appBase` is only needed
   // to make email links absolute; in-app links use the paths on their own.
   links: {
@@ -37,7 +37,7 @@ export const environment: FunctionsEnvironment = {
   email: {
     from: 'support@iliqchuan.com', // Outbound sender address (e.g. 'support@iliqchuan.com')
     fromName: 'I Liq Chuan Association',
-    contact: 'web-helper-team@iliqchuan.com',
+    contact: 'support@iliqchuan.com',
     smtpHost: 'smtp.gmail.com', // 'smtp.gmail.com' for Google Workspace App Passwords, or 'smtp-relay.gmail.com'
     smtpPort: 465, // 465 for SSL/TLS, 587 for STARTTLS
     smtpUser: 'support@iliqchuan.com', // Google Workspace authenticating account

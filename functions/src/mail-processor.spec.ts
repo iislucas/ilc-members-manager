@@ -329,7 +329,7 @@ describe('mail-processor', () => {
         expect.objectContaining({
           to: ['admin@iliqchuan.com'],
           from: environment.email.from,
-          replyTo: 'web-helper-team@iliqchuan.com',
+          replyTo: environment.email.contact,
           status: MailDeliveryState.Pending,
           delivery: expect.objectContaining({
             state: MailDeliveryState.Pending,

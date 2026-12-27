@@ -71,7 +71,7 @@ export class SupportEmailPreviewModalComponent {
       bodyText: this.draftBody(),
       attachments: this.attachments(),
       fromAddress: environment.passwordResetEmailSender || 'noreply@app.iliqchuan.com',
-      contactEmail: environment.adminEmail || 'web-helper-team@iliqchuan.com',
+      contactEmail: environment.adminEmail || 'support@iliqchuan.com',
       appBaseUrl,
       quotedMessages: selectedQuotes,
     });

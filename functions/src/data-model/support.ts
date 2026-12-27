@@ -707,9 +707,11 @@ export function extractNormalizedEmail(raw?: string): string {
   return emailMatch ? emailMatch[1].trim().toLowerCase() : '';
 }
 
-const DEFAULT_SUPPORT_INTERNAL_EMAILS = new Set([
+export const LEGACY_SUPPORT_GROUP_EMAIL = 'web-helper-team@iliqchuan.com';
+
+export const DEFAULT_SUPPORT_INTERNAL_EMAILS = new Set([
   'support@iliqchuan.com',
-  'web-helper-team@iliqchuan.com',
+  LEGACY_SUPPORT_GROUP_EMAIL,
 ]);
 
 /**

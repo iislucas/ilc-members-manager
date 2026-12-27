@@ -124,7 +124,7 @@ describe('MemberSupportComponent', () => {
     const el = fixture.nativeElement as HTMLElement;
     expect(el.querySelector('.early-access-card')).toBeTruthy();
     expect(el.textContent).toContain('early access');
-    expect(el.textContent).toContain('web-helper-team@iliqchuan.com');
+    expect(el.textContent).toContain('support@iliqchuan.com');
   });
 
   it('validates guest email format and submits a signed-out support message', async () => {

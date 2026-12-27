@@ -118,7 +118,7 @@ export class SupportMessageCardComponent implements AfterViewInit {
     const defaultTo =
       msg.authorRole === SupportMessageAuthorRole.Admin
         ? this.requesterEmail()
-        : this.threadEmailTo() || 'web-helper-team@iliqchuan.com';
+        : this.threadEmailTo() || 'support@iliqchuan.com';
     const to = (meta?.to || defaultTo || '').trim();
     const cc = (meta?.cc || this.threadEmailCc().join(', ') || '').trim();
     const replyTo = (meta?.replyTo || '').trim();

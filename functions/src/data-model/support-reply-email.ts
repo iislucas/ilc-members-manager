@@ -330,7 +330,7 @@ export function buildSupportReplyEmail(
   params: BuildSupportReplyEmailParams,
 ): BuiltSupportReplyEmail {
   const fromAddress = (params.fromAddress || 'noreply@app.iliqchuan.com').trim();
-  const contactEmail = (params.contactEmail || 'web-helper-team@iliqchuan.com').trim();
+  const contactEmail = (params.contactEmail || 'support@iliqchuan.com').trim();
   const recipients = getThreadParticipantEmails(params.thread, [fromAddress, contactEmail]);
   const primaryRecipient = recipients[0] || '';
   const ccRecipients = recipients.slice(1);
