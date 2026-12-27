@@ -812,4 +812,29 @@ describe('ingestInboundEmailMessage', () => {
     ]);
     expect(updatedThread.emailCc).toEqual(['bob@example.com', 'carol@example.com']);
   });
+
+  it('continues unwrapping legacy web-helper-team@ DMARC-rewritten emails even when primary contact is support@iliqchuan.com', async () => {
+    const res = await ingestInboundEmailMessage(
+      db,
+      mockWriter,
+      baseEmail({
+        gmailMessageId: 'gm_legacy_dmarc_1',
+        gmailThreadId: 'gt_legacy_dmarc_1',
+        messageIdHeader: '<legacy-dmarc-1@yahoo.com>',
+        fromRaw: `"'Chris Wood' via web-helper-team" <web-helper-team@iliqchuan.com>`,
+        replyToRaw: 'Chris Wood <christoferw@yahoo.com>',
+        toRaw: 'web-helper-team@iliqchuan.com',
+        ccRaw: 'support@iliqchuan.com',
+        subject: 'Legacy group question',
+        bodyText: 'I emailed the older web-helper-team address.',
+      }),
+    );
+
+    expect(res.action).toBe('created');
+    const thread = mem.getDoc(`support_threads/${res.threadId}`)!;
+    expect(thread.requesterEmail).toBe('christoferw@yahoo.com');
+    expect(thread.requesterName).toBe('Chris Wood');
+    expect(thread.participantEmails).toEqual(['christoferw@yahoo.com']);
+    expect(thread.emailCc).toBeUndefined();
+  });
 });

@@ -466,7 +466,7 @@ export interface QueuedSupportReplyEmail {
 
 /**
  * Queues an outbound threaded email in `/mail` when an admin replies to a support thread.
- * Includes the replying admin's specific name, Reply-To web-helper-team@iliqchuan.com,
+ * Includes the replying admin's specific name, Reply-To support@iliqchuan.com,
  * deterministic RFC 5322 Message-ID + threading headers, escaped Markdown HTML,
  * attachments, and loop-prevention headers.
  */
@@ -484,7 +484,7 @@ export async function queueSupportReplyEmail(
   },
 ): Promise<QueuedSupportReplyEmail | undefined> {
   const fromAddress = environment.email?.from;
-  const contactEmail = environment.email?.contact || 'web-helper-team@iliqchuan.com';
+  const contactEmail = environment.email?.contact || 'support@iliqchuan.com';
   const recipients = getThreadParticipantEmails(params.thread, [fromAddress || '', contactEmail]);
   if (!fromAddress || recipients.length === 0) {
     return undefined;
@@ -626,9 +626,10 @@ export async function assertSupportChatEnabledForCaller(
   });
 
   if (!allowed) {
+    const contactEmail = environment.email?.contact || 'support@iliqchuan.com';
     throw new HttpsError(
       'permission-denied',
-      'In-app support chat is currently in early access. Please email web-helper-team@iliqchuan.com for assistance.',
+      `In-app support chat is currently in early access. Please email ${contactEmail} for assistance.`,
     );
   }
 }

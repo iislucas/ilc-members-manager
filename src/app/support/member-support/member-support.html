@@ -11,7 +11,7 @@
           <h3>In-App Support Chat (Early Access)</h3>
           <p>
             In-app support chat is currently in early access. Please email our team at
-            <a href="mailto:web-helper-team@iliqchuan.com">web-helper-team&#64;iliqchuan.com</a>.
+            <a [href]="'mailto:' + supportEmail">{{ supportEmail }}</a>.
           </p>
         </div>
       </div>
@@ -360,7 +360,7 @@
     @if (activeTab() === 'new') {
       <p class="support-intro">
         Message the ILC admin team directly here — or email
-        <a href="mailto:web-helper-team@iliqchuan.com">web-helper-team&#64;iliqchuan.com</a>.
+        <a [href]="'mailto:' + supportEmail">{{ supportEmail }}</a>.
       </p>
 
       <form class="support-form" (ngSubmit)="submitMemberNewThread()">

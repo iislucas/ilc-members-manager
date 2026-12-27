@@ -29,7 +29,7 @@ export const environment: AppEnvironment = {
   production: false,
   useEmulator: false,
   firebase: firebaseConfig,
-  adminEmail: 'web-helper-team@iliqchuan.com',
+  adminEmail: 'support@iliqchuan.com',
   passwordResetEmailSender: 'noreply@app.iliqchuan.com',
   // Web Push VAPID public key: an 87-char base64url uncompressed P-256 public key
   // (starts with 'B', decodes to 65 bytes starting with 0x04 — NOT a Stripe `pk_...`

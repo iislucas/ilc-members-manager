@@ -107,15 +107,15 @@ export const SETUP_CATALOG: SetupGuideEntry[] = [
     title: 'Outbound Email, Google Workspace SMTP & Dispatch State Setup',
     category: SetupCategory.ThirdPartyIntegrations,
     summary:
-      'Configuring Google Workspace Gmail SMTP credentials, routing mail through notifications@iliqchuan.com with web-helper-team@iliqchuan.com reply-to, managing the 3-state dispatch lifecycle (Off, Paused, Active), and verifying connectivity via the Test Email Sender tool.',
+      'Configuring Google Workspace Gmail SMTP credentials, routing mail through support@iliqchuan.com (with web-helper-team@iliqchuan.com kept as a backup Google Group), managing the 3-state dispatch lifecycle (Off, Paused, Active), and verifying connectivity via the Test Email Sender tool.',
     prerequisites: [
       'Google Workspace administrator access with Gmail App Passwords enabled',
-      'Google Group web-helper-team@iliqchuan.com configured as collaborative inbox',
+      'support@iliqchuan.com mailbox configured for outbound/inbound support (optionally kept as a member of backup Google Group web-helper-team@iliqchuan.com)',
       'Administrator account for accessing /email-notifications',
     ],
     commands: [
       { command: 'firebase functions:secrets:set SMTP_PASSWORD', explanation: 'Stores Google Workspace 16-character App Password securely in GCP Secret Manager' },
-      { command: "printf '{}' | firebase functions:secrets:set GMAIL_SUPPORT_CREDENTIALS", explanation: 'Sets a no-op placeholder so Support Inbox deploys in-app chat first; replace later with a Gmail API Service Account JSON key to enable inbound web-helper-team@ email sync' },
+      { command: "printf '{}' | firebase functions:secrets:set GMAIL_SUPPORT_CREDENTIALS", explanation: 'Sets a no-op placeholder so Support Inbox deploys in-app chat first; replace later with a Gmail API Service Account JSON key to enable inbound support@ email sync' },
       { command: 'pnpm --prefix functions test functions/src/mail-processor.spec.ts', explanation: 'Runs local unit tests verifying zero-write Off enforcement, placeholder queuing, and adminTest bypass' },
       { command: 'pnpm --prefix functions test functions/src/unsubscribe-handler.spec.ts', explanation: 'Runs unit tests for RFC 8058 one-click unsubscribe and token verification' },
     ],

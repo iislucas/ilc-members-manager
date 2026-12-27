@@ -1,8 +1,8 @@
 /* inbound-email-sync.ts
  *
- * Bridges emails delivered to `web-helper-team@iliqchuan.com` (via the
- * `support@iliqchuan.com` Workspace mailbox added to the Google Group)
- * into the portal's unified `support_threads` Firestore collection.
+ * Bridges emails delivered to `support@iliqchuan.com` (and legacy backup group
+ * `web-helper-team@iliqchuan.com`, of which `support@iliqchuan.com` remains a
+ * member) into the portal's unified `support_threads` Firestore collection.
  *
  * Authentication (stored in a single optional Cloud Secret `GMAIL_SUPPORT_CREDENTIALS`):
  *   1. Service Account JSON with Domain-Wide Delegation enabled for Gmail scope
@@ -28,6 +28,8 @@ import { FirestoreCollection, FirestoreSubcollection } from '../data-model/colle
 import { normalizeEmail } from '../data-model/email';
 import { NotificationAudience, NotificationKind } from '../data-model/notifications';
 import {
+  DEFAULT_SUPPORT_INTERNAL_EMAILS,
+  LEGACY_SUPPORT_GROUP_EMAIL,
   SUPPORT_MESSAGE_SCHEMA_VERSION,
   SupportAttachment,
   SupportCategory,
@@ -211,18 +213,22 @@ export function parseAddressListHeader(raw: string): Array<{ name: string; email
  */
 export function resolveInboundSender(
   parsed: Pick<ParsedInboundEmail, 'fromRaw' | 'replyToRaw' | 'headers'>,
-  groupAddress: string,
+  groupAddresses: string | Iterable<string>,
 ): { name: string; email: string } {
   const from = parseAddressHeader(parsed.fromRaw);
-  const normalizedGroup = normalizeEmail(groupAddress);
+  const groupSet = new Set<string>(
+    typeof groupAddresses === 'string'
+      ? [normalizeEmail(groupAddresses)].filter(Boolean)
+      : Array.from(groupAddresses, (addr) => normalizeEmail(addr)).filter(Boolean),
+  );
 
-  if (from.email && from.email !== normalizedGroup) {
+  if (from.email && !groupSet.has(from.email)) {
     return from;
   }
 
   // Google Groups DMARC rewrite — inspect Reply-To and X-Original-Sender
   const replyTo = parseAddressHeader(parsed.replyToRaw);
-  if (replyTo.email && replyTo.email !== normalizedGroup) {
+  if (replyTo.email && !groupSet.has(replyTo.email)) {
     return {
       name: replyTo.name || from.name || replyTo.email.split('@')[0],
       email: replyTo.email,
@@ -234,7 +240,7 @@ export function resolveInboundSender(
     lowerHeaders[k.toLowerCase()] = v;
   }
   const origSender = parseAddressHeader(lowerHeaders['x-original-sender'] || '');
-  if (origSender.email && origSender.email !== normalizedGroup) {
+  if (origSender.email && !groupSet.has(origSender.email)) {
     return {
       name: from.name || origSender.name || origSender.email.split('@')[0],
       email: origSender.email,
@@ -367,9 +373,13 @@ export async function ingestInboundEmailMessage(
     return { action: 'skipped', reason: 'portal_outbound_echo' };
   }
 
-  const groupEmail = normalizeEmail(environment.email?.contact || 'web-helper-team@iliqchuan.com');
+  const contactEmail = normalizeEmail(environment.email?.contact || 'support@iliqchuan.com');
   const portalFromEmail = normalizeEmail(environment.email?.from || 'support@iliqchuan.com');
-  const sender = resolveInboundSender(parsed, groupEmail);
+  const mailboxEmail = normalizeEmail(environment.email?.smtpUser || '');
+  const internalSupportEmails = new Set<string>(
+    [...DEFAULT_SUPPORT_INTERNAL_EMAILS, contactEmail, portalFromEmail, mailboxEmail].filter(Boolean),
+  );
+  const sender = resolveInboundSender(parsed, internalSupportEmails);
 
   if (!sender.email) {
     return { action: 'skipped', reason: 'missing_sender_email' };
@@ -519,11 +529,7 @@ export async function ingestInboundEmailMessage(
       ...parseAddressListHeader(parsed.ccRaw),
     ];
     for (const recipient of candidateRecipients) {
-      if (
-        recipient.email === groupEmail ||
-        recipient.email === portalFromEmail ||
-        recipient.email === sender.email
-      ) {
+      if (internalSupportEmails.has(recipient.email) || recipient.email === sender.email) {
         continue;
       }
       if (await isActiveAdminEmail(db, recipient.email)) {
@@ -605,12 +611,7 @@ export async function ingestInboundEmailMessage(
   const externalHeaderSeen = new Set<string>();
   const maybeAddExternalEmail = async (rawEmail: string) => {
     const email = normalizeEmail(rawEmail);
-    if (
-      !email ||
-      email === groupEmail ||
-      email === portalFromEmail ||
-      externalHeaderSeen.has(email)
-    ) {
+    if (!email || internalSupportEmails.has(email) || externalHeaderSeen.has(email)) {
       return;
     }
     if (email === sender.email && senderIsAdmin) return;
@@ -663,7 +664,7 @@ export async function ingestInboundEmailMessage(
       : authorName;
     const participantEmails = getThreadParticipantEmails(
       { requesterEmail, participantEmails: externalHeaderEmails },
-      [groupEmail, portalFromEmail],
+      Array.from(internalSupportEmails),
     );
     const additionalCcEmails = participantEmails.filter((e) => e !== requesterEmail);
 
@@ -777,7 +778,7 @@ export async function ingestInboundEmailMessage(
       ],
       emailCc: existingThread.emailCc,
     },
-    [groupEmail, portalFromEmail],
+    Array.from(internalSupportEmails),
   );
   const mergedAdditionalCc = mergedParticipantEmails.filter(
     (e) => e !== normalizeEmail(existingThread.requesterEmail),
@@ -1138,8 +1139,9 @@ export async function runInboundEmailSync(
   const mailboxEmail = normalizeEmail(
     environment.email?.smtpUser || environment.email?.from || 'support@iliqchuan.com',
   );
-  const contactGroup = normalizeEmail(
-    environment.email?.contact || 'web-helper-team@iliqchuan.com',
+  const contactEmail = normalizeEmail(environment.email?.contact || 'support@iliqchuan.com');
+  const queryAddresses = Array.from(
+    new Set([contactEmail, LEGACY_SUPPORT_GROUP_EMAIL].filter(Boolean)),
   );
 
   const trimmedSecret = (rawSecret || '').trim();
@@ -1159,8 +1161,9 @@ export async function runInboundEmailSync(
   const headers = { Authorization: `Bearer ${accessToken}` };
   const labelId = await ensureGmailLabel(accessToken, SYNCED_LABEL_NAME);
 
-  // Query recent unsynced emails sent to web-helper-team@ (or direct replies to support@)
-  const q = `-label:${SYNCED_LABEL_NAME} (to:${contactGroup} OR list:${contactGroup} OR in:inbox) newer_than:14d`;
+  // Query recent unsynced emails sent directly to support@ or forwarded via the legacy backup group web-helper-team@
+  const recipientTerms = queryAddresses.flatMap((addr) => [`to:${addr}`, `list:${addr}`]);
+  const q = `-label:${SYNCED_LABEL_NAME} (${recipientTerms.join(' OR ')} OR in:inbox) newer_than:14d`;
   const listRes = await axios.get('https://gmail.googleapis.com/gmail/v1/users/me/messages', {
     headers,
     params: { q, maxResults: 30 },
