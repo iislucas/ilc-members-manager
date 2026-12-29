@@ -48,7 +48,171 @@ const VALID_SEARCH_FIELDS: SearchField[] = [
   'memberDocId',
 ];
 
+export enum OrderSortField {
+  Default = 'default',
+  Date = 'date',
+  OrderId = 'orderId',
+  LastUpdated = 'lastUpdated',
+  Name = 'name',
+  Email = 'email',
+  Description = 'description',
+  Kind = 'kind',
+  Amount = 'amount',
+  Status = 'status',
+}
+
+export const ORDER_SORT_FIELD_LABELS: { value: OrderSortField; label: string }[] = [
+  { value: OrderSortField.Default, label: 'Status then Date (Default)' },
+  { value: OrderSortField.Date, label: 'Order Date' },
+  { value: OrderSortField.OrderId, label: 'Order ID' },
+  { value: OrderSortField.LastUpdated, label: 'Last Updated' },
+  { value: OrderSortField.Name, label: 'Name' },
+  { value: OrderSortField.Email, label: 'Email' },
+  { value: OrderSortField.Description, label: 'Description' },
+  { value: OrderSortField.Kind, label: 'Order Source' },
+  { value: OrderSortField.Amount, label: 'Amount' },
+  { value: OrderSortField.Status, label: 'Status' },
+];
+
+const VALID_SORT_FIELDS: OrderSortField[] = Object.values(OrderSortField);
+
 const RECENT_ORDERS_LIMIT = 50;
+
+function parseDateMs(raw: string | undefined | null): number | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const ms = Date.parse(trimmed);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+function compareNullableNumbers(a: number | null, b: number | null, mul: number): number {
+  if (a === null && b === null) return 0;
+  if (a === null) return 1;
+  if (b === null) return -1;
+  return mul * (a - b);
+}
+
+function compareStringsEmptyLast(
+  a: string,
+  b: string,
+  mul: number,
+  options: Intl.CollatorOptions = { sensitivity: 'base' },
+): number {
+  const normA = a.trim();
+  const normB = b.trim();
+  if (!normA && !normB) return 0;
+  if (!normA) return 1;
+  if (!normB) return -1;
+  return mul * normA.localeCompare(normB, undefined, options);
+}
+
+export function getOrderDisplayId(order: Order): string {
+  switch (order.ilcAppOrderKind) {
+    case OrderKind.Squarespace:
+      return (order.orderNumber || order.docId || '').trim();
+    case OrderKind.Stripe:
+      return (order.docId || '').trim();
+    default:
+      return (order.referenceNumber || order.docId || '').trim();
+  }
+}
+
+export function getOrderCustomerName(order: Order): string {
+  switch (order.ilcAppOrderKind) {
+    case OrderKind.Squarespace:
+      return [order.billingAddress?.firstName, order.billingAddress?.lastName]
+        .filter(Boolean)
+        .join(' ')
+        .trim();
+    case OrderKind.Stripe:
+      return (order.customerName || '').trim();
+    default:
+      return [order.firstName, order.lastName].filter(Boolean).join(' ').trim();
+  }
+}
+
+export function getOrderCustomerEmail(order: Order): string {
+  switch (order.ilcAppOrderKind) {
+    case OrderKind.Squarespace:
+      return (order.customerEmail || order.billingAddress?.email || '').trim();
+    case OrderKind.Stripe:
+      return (order.customerEmail || '').trim();
+    default:
+      return (order.email || '').trim();
+  }
+}
+
+export function getOrderDescription(order: Order): string {
+  switch (order.ilcAppOrderKind) {
+    case OrderKind.Squarespace:
+      return (order.lineItems || [])
+        .map((li) => (li.productName || li.sku || '').trim())
+        .filter(Boolean)
+        .join(', ');
+    case OrderKind.Stripe:
+      return (order.lineItems || [])
+        .map((li) => (li.description || li.priceId || '').trim())
+        .filter(Boolean)
+        .join(', ');
+    default:
+      return [order.paidFor, order.orderType].filter(Boolean).join(' ').trim();
+  }
+}
+
+export function getOrderKindLabel(order: Order): string {
+  switch (order.ilcAppOrderKind) {
+    case OrderKind.Squarespace:
+      return 'squarespace';
+    case OrderKind.Stripe:
+      return 'stripe';
+    default:
+      return 'sheets';
+  }
+}
+
+export function getOrderAmountMajor(order: Order): number | null {
+  switch (order.ilcAppOrderKind) {
+    case OrderKind.Squarespace: {
+      const raw = order.grandTotal?.value ?? order.subtotal?.value;
+      if (raw === undefined || raw === null || raw === '') return null;
+      const parsed = Number.parseFloat(String(raw).replace(/[^0-9.-]/g, ''));
+      return Number.isFinite(parsed) ? parsed : null;
+    }
+    case OrderKind.Stripe: {
+      if (typeof order.amountTotal !== 'number' || !Number.isFinite(order.amountTotal)) {
+        return null;
+      }
+      return order.amountTotal / 100;
+    }
+    default: {
+      const raw = order.costUsd || order.collected;
+      if (!raw) return null;
+      const parsed = Number.parseFloat(String(raw).replace(/[^0-9.-]/g, ''));
+      return Number.isFinite(parsed) ? parsed : null;
+    }
+  }
+}
+
+function compareDateStrings(rawA: string | undefined | null, rawB: string | undefined | null, mul: number): number {
+  const msA = parseDateMs(rawA);
+  const msB = parseDateMs(rawB);
+  if (msA !== null || msB !== null) {
+    return compareNullableNumbers(msA, msB, mul);
+  }
+  return compareStringsEmptyLast(rawA || '', rawB || '', mul);
+}
+
+function compareOrdersByOrderDate(a: Order, b: Order, mul: number): number {
+  const dateDiff = compareDateStrings(orderSortDate(a), orderSortDate(b), mul);
+  if (dateDiff !== 0) return dateDiff;
+  const idDiff = compareStringsEmptyLast(getOrderDisplayId(a), getOrderDisplayId(b), mul, {
+    numeric: true,
+    sensitivity: 'base',
+  });
+  if (idDiff !== 0) return idDiff;
+  return mul * a.docId.localeCompare(b.docId);
+}
 
 function getOrderRank(order: Order): number {
   if (order.ilcAppOrderStatus === OrderStatus.Error) {
@@ -72,7 +236,66 @@ function compareOrdersByDefault(a: Order, b: Order): number {
   if (rA !== rB) {
     return rA - rB;
   }
-  return (b.lastUpdated || '').localeCompare(a.lastUpdated || '');
+  return compareOrdersByOrderDate(a, b, -1);
+}
+
+function compareOrdersByField(a: Order, b: Order, field: OrderSortField, dir: 'asc' | 'desc'): number {
+  const mul = dir === 'asc' ? 1 : -1;
+  switch (field) {
+    case OrderSortField.Default: {
+      const res = compareOrdersByDefault(a, b);
+      return dir === 'asc' ? -res : res;
+    }
+    case OrderSortField.Date:
+      return compareOrdersByOrderDate(a, b, mul);
+    case OrderSortField.OrderId: {
+      const idDiff = compareStringsEmptyLast(getOrderDisplayId(a), getOrderDisplayId(b), mul, {
+        numeric: true,
+        sensitivity: 'base',
+      });
+      if (idDiff !== 0) return idDiff;
+      return compareOrdersByOrderDate(a, b, mul);
+    }
+    case OrderSortField.LastUpdated: {
+      const updatedDiff = compareDateStrings(a.lastUpdated, b.lastUpdated, mul);
+      if (updatedDiff !== 0) return updatedDiff;
+      return compareOrdersByOrderDate(a, b, mul);
+    }
+    case OrderSortField.Name: {
+      const nameDiff = compareStringsEmptyLast(getOrderCustomerName(a), getOrderCustomerName(b), mul);
+      if (nameDiff !== 0) return nameDiff;
+      const emailDiff = compareStringsEmptyLast(getOrderCustomerEmail(a), getOrderCustomerEmail(b), mul);
+      if (emailDiff !== 0) return emailDiff;
+      return compareOrdersByOrderDate(a, b, -1);
+    }
+    case OrderSortField.Email: {
+      const emailDiff = compareStringsEmptyLast(getOrderCustomerEmail(a), getOrderCustomerEmail(b), mul);
+      if (emailDiff !== 0) return emailDiff;
+      return compareOrdersByOrderDate(a, b, -1);
+    }
+    case OrderSortField.Description: {
+      const descDiff = compareStringsEmptyLast(getOrderDescription(a), getOrderDescription(b), mul);
+      if (descDiff !== 0) return descDiff;
+      return compareOrdersByOrderDate(a, b, -1);
+    }
+    case OrderSortField.Kind: {
+      const kindDiff = compareStringsEmptyLast(getOrderKindLabel(a), getOrderKindLabel(b), mul);
+      if (kindDiff !== 0) return kindDiff;
+      return compareOrdersByOrderDate(a, b, -1);
+    }
+    case OrderSortField.Amount: {
+      const amountDiff = compareNullableNumbers(getOrderAmountMajor(a), getOrderAmountMajor(b), mul);
+      if (amountDiff !== 0) return amountDiff;
+      return compareOrdersByOrderDate(a, b, -1);
+    }
+    case OrderSortField.Status: {
+      const statusDiff = compareStringsEmptyLast(a.ilcAppOrderStatus || '', b.ilcAppOrderStatus || '', mul);
+      if (statusDiff !== 0) return statusDiff;
+      return compareOrdersByOrderDate(a, b, -1);
+    }
+    default:
+      return 0;
+  }
 }
 
 function matchesOrderTerm(o: Order, field: SearchField, termLower: string): boolean {
@@ -138,6 +361,8 @@ export class OrderList {
   protected readonly SquarespaceFulfillmentStatus = SquarespaceFulfillmentStatus;
   protected readonly StripePaymentStatus = StripePaymentStatus;
   protected readonly SearchMode = SearchMode;
+  protected readonly OrderSortField = OrderSortField;
+  protected readonly sortFieldOptions = ORDER_SORT_FIELD_LABELS;
   protected readonly isRefundableStripeOrder = isRefundableStripeOrder;
   private dataService = inject(DataManagerService);
   private routingService: RoutingService<AppPathPatterns> = inject(RoutingService<AppPathPatterns>);
@@ -149,7 +374,7 @@ export class OrderList {
   public startDate = signal<string>('');
   public endDate = signal<string>('');
 
-  public sortField = signal<string>('default');
+  public sortField = signal<OrderSortField>(OrderSortField.Default);
   public sortDirection = signal<'asc' | 'desc'>('desc');
   public statusFilter = signal<string>('');
   public kindFilter = signal<string>('');
@@ -198,24 +423,7 @@ export class OrderList {
       filtered = filtered.slice(0, RECENT_ORDERS_LIMIT);
     }
 
-    const mul = dir === 'asc' ? 1 : -1;
-
-    return [...filtered].sort((a, b) => {
-      if (sortField === 'default') {
-        const res = compareOrdersByDefault(a, b);
-        return dir === 'asc' ? -res : res;
-      }
-      if (sortField === 'date') {
-        return mul * (a.lastUpdated || '').localeCompare(b.lastUpdated || '');
-      }
-      if (sortField === 'status') {
-        const sA = a.ilcAppOrderStatus || '';
-        const sB = b.ilcAppOrderStatus || '';
-        if (sA !== sB) return mul * sA.localeCompare(sB);
-        return mul * (a.lastUpdated || '').localeCompare(b.lastUpdated || '');
-      }
-      return 0;
-    });
+    return [...filtered].sort((a, b) => compareOrdersByField(a, b, sortField, dir));
   });
 
   public syncing = signal(false);
@@ -240,7 +448,7 @@ export class OrderList {
       const urlQ = this.orderSignals.urlParams.q();
       const urlStart = this.orderSignals.urlParams.startDate();
       const urlEnd = this.orderSignals.urlParams.endDate();
-      const urlSortBy = this.orderSignals.urlParams.sortBy();
+      const urlSortBy = this.orderSignals.urlParams.sortBy() as OrderSortField;
       const urlSortDir = this.orderSignals.urlParams.sortDir();
       const urlStatus = this.orderSignals.urlParams.status();
       const urlKind = this.orderSignals.urlParams.kind();
@@ -256,13 +464,16 @@ export class OrderList {
       const field: SearchField = VALID_SEARCH_FIELDS.includes(urlField)
         ? urlField
         : (urlOrderId ? 'orderId' : 'email');
+      const sortField: OrderSortField = VALID_SORT_FIELDS.includes(urlSortBy)
+        ? urlSortBy
+        : OrderSortField.Default;
 
       this.searchMode.set(mode);
       this.searchField.set(field);
       this.searchTerm.set(effectiveTerm);
       this.startDate.set(urlStart || '');
       this.endDate.set(urlEnd || '');
-      this.sortField.set(urlSortBy || 'default');
+      this.sortField.set(sortField);
       this.sortDirection.set((urlSortDir === 'asc' || urlSortDir === 'desc') ? urlSortDir : 'desc');
       this.statusFilter.set(urlStatus || '');
       this.kindFilter.set(urlKind || '');
@@ -404,6 +615,29 @@ export class OrderList {
 
   toggleMenu() {
     this.menuOpen.update((v) => !v);
+  }
+
+  onSortFieldChange(field: OrderSortField) {
+    if (!VALID_SORT_FIELDS.includes(field)) return;
+    this.sortField.set(field);
+    this.syncUrlParams();
+  }
+
+  toggleColumnSort(field: OrderSortField) {
+    if (this.sortField() === field) {
+      this.sortDirection.update((d) => (d === 'asc' ? 'desc' : 'asc'));
+    } else {
+      this.sortField.set(field);
+      const defaultDescFields = new Set<OrderSortField>([
+        OrderSortField.Default,
+        OrderSortField.Date,
+        OrderSortField.OrderId,
+        OrderSortField.LastUpdated,
+        OrderSortField.Amount,
+      ]);
+      this.sortDirection.set(defaultDescFields.has(field) ? 'desc' : 'asc');
+    }
+    this.syncUrlParams();
   }
 
   toggleSortDirection() {

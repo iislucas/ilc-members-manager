@@ -15,11 +15,11 @@
         <select
           id="sort-field-select"
           [ngModel]="sortField()"
-          (ngModelChange)="sortField.set($event); syncUrlParams()"
+          (ngModelChange)="onSortFieldChange($event)"
         >
-          <option value="default">Date then status (Default)</option>
-          <option value="date">Date</option>
-          <option value="status">Status</option>
+          @for (opt of sortFieldOptions; track opt.value) {
+            <option [value]="opt.value">{{ opt.label }}</option>
+          }
         </select>
         <button
           class="sort-direction-btn"
@@ -200,11 +200,71 @@
       <table>
         <thead>
           <tr>
-            <th>Date</th>
-            <th>Order #</th>
-            <th>Name / Email</th>
-            <th>Description</th>
-            <th>Status</th>
+            <th
+              scope="col"
+              class="sortable"
+              (click)="toggleColumnSort(OrderSortField.Date)"
+              title="Sort by Order Date"
+            >
+              <div class="th-content">
+                <span>Date</span>
+                @if (sortField() === OrderSortField.Date) {
+                  <app-icon [name]="sortDirection() === 'asc' ? 'arrow_downward' : 'arrow_upward'"></app-icon>
+                }
+              </div>
+            </th>
+            <th
+              scope="col"
+              class="sortable"
+              (click)="toggleColumnSort(OrderSortField.OrderId)"
+              title="Sort by Order ID"
+            >
+              <div class="th-content">
+                <span>Order #</span>
+                @if (sortField() === OrderSortField.OrderId) {
+                  <app-icon [name]="sortDirection() === 'asc' ? 'arrow_downward' : 'arrow_upward'"></app-icon>
+                }
+              </div>
+            </th>
+            <th
+              scope="col"
+              class="sortable"
+              (click)="toggleColumnSort(OrderSortField.Name)"
+              title="Sort by Name"
+            >
+              <div class="th-content">
+                <span>Name / Email</span>
+                @if (sortField() === OrderSortField.Name || sortField() === OrderSortField.Email) {
+                  <app-icon [name]="sortDirection() === 'asc' ? 'arrow_downward' : 'arrow_upward'"></app-icon>
+                }
+              </div>
+            </th>
+            <th
+              scope="col"
+              class="sortable"
+              (click)="toggleColumnSort(OrderSortField.Description)"
+              title="Sort by Description"
+            >
+              <div class="th-content">
+                <span>Description</span>
+                @if (sortField() === OrderSortField.Description) {
+                  <app-icon [name]="sortDirection() === 'asc' ? 'arrow_downward' : 'arrow_upward'"></app-icon>
+                }
+              </div>
+            </th>
+            <th
+              scope="col"
+              class="sortable"
+              (click)="toggleColumnSort(OrderSortField.Status)"
+              title="Sort by Status"
+            >
+              <div class="th-content">
+                <span>Status</span>
+                @if (sortField() === OrderSortField.Status) {
+                  <app-icon [name]="sortDirection() === 'asc' ? 'arrow_downward' : 'arrow_upward'"></app-icon>
+                }
+              </div>
+            </th>
             <th></th>
           </tr>
         </thead>
