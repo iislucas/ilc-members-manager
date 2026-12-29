@@ -175,6 +175,29 @@
         background: var(--surface-variant, #f9f9f9);
         font-weight: 600;
         color: var(--text-primary, #333);
+
+        &.sortable {
+          cursor: pointer;
+          user-select: none;
+          transition: background-color 0.15s ease;
+
+          &:hover {
+            background-color: rgba(0, 0, 0, 0.04);
+          }
+
+          .th-content {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.3em;
+
+            app-icon {
+              font-size: 1em;
+              width: 1em;
+              height: 1em;
+              color: v.$heading-accent-color;
+            }
+          }
+        }
       }
 
       tr.ignored td:not(:last-child) {
