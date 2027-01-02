@@ -31,6 +31,8 @@ import {
   findSeriesForVideo,
   isVideoGrantActive,
   VodAccessTier,
+  VodPlaybackSource,
+  VodPreferredPlaybackSource,
   VodStatus,
   VideoProgress,
   VideoTimeRange,
@@ -54,7 +56,7 @@ import { VodOfflineStorageService } from '../vod-offline-storage.service';
 export interface PlaybackSessionState {
   authorized: boolean;
   manifestUrl?: string;
-  playbackSource?: 'bunny' | 'firebase';
+  playbackSource?: VodPlaybackSource;
   hasBunnyStream?: boolean;
   bunnyStatus?: VodStatus;
   title?: string;
@@ -91,6 +93,7 @@ export class VideoViewComponent implements OnInit {
   public offlineStorage = inject(VodOfflineStorageService);
 
   readonly Views = Views;
+  readonly VodPlaybackSource = VodPlaybackSource;
 
   private viewSignals = this.routingService.signals[Views.VideoView];
 
@@ -124,12 +127,11 @@ export class VideoViewComponent implements OnInit {
   purchaseSuccessDismissed = signal<boolean>(false);
 
   // Admin Bunny Stream Canary Switcher State
-  preferredPlaybackSource = signal<'auto' | 'bunny' | 'firebase'>('auto');
   isSwitchingPlaybackSource = signal<boolean>(false);
   playbackSourceSwitchError = signal<string | null>(null);
 
-  activePlaybackSource = computed<'bunny' | 'firebase'>(
-    () => this.sessionState()?.playbackSource || 'firebase',
+  activePlaybackSource = computed<VodPlaybackSource>(
+    () => this.sessionState()?.playbackSource || VodPlaybackSource.Firebase,
   );
 
   showAdminPlaybackSourceBar = computed(() =>
@@ -137,7 +139,7 @@ export class VideoViewComponent implements OnInit {
       this.isAdmin() &&
       !this.isPlayingTrailer() &&
       this.sessionState()?.authorized &&
-      (this.sessionState()?.hasBunnyStream || this.video()?.bunnyVideoId),
+      this.sessionState()?.hasBunnyStream,
     ),
   );
 
@@ -359,12 +361,16 @@ export class VideoViewComponent implements OnInit {
     this.isGiftPurchase.set(false);
     this.isGiftModalOpen.set(false);
     this.giftValidationError.set(null);
+    this.isSwitchingPlaybackSource.set(false);
     this.playbackSourceSwitchError.set(null);
 
-    const rawUrlSource = this.viewSignals.urlParams?.source?.();
-    const initialSource: 'auto' | 'bunny' | 'firebase' =
-      rawUrlSource === 'bunny' || rawUrlSource === 'firebase' ? rawUrlSource : 'auto';
-    this.preferredPlaybackSource.set(initialSource);
+    const rawUrlSource = this.viewSignals.urlParams.source();
+    const initialSource: VodPreferredPlaybackSource =
+      rawUrlSource === VodPreferredPlaybackSource.Bunny
+        ? VodPreferredPlaybackSource.Bunny
+        : rawUrlSource === VodPreferredPlaybackSource.Firebase
+          ? VodPreferredPlaybackSource.Firebase
+          : VodPreferredPlaybackSource.Auto;
 
     // Scroll back to top when switching videos
     if (typeof window !== 'undefined') {
@@ -401,7 +407,7 @@ export class VideoViewComponent implements OnInit {
 
       // 3. Request Playback Session
       const session =
-        initialSource !== 'auto'
+        initialSource !== VodPreferredPlaybackSource.Auto
           ? await this.dataService.getVideoPlaybackSession(id, initialSource)
           : await this.dataService.getVideoPlaybackSession(id);
       if (this.videoId() !== id) return;
@@ -443,35 +449,47 @@ export class VideoViewComponent implements OnInit {
     }
   }
 
-  /**
-   * Admin-only canary A/B playback source switcher (`bunny` vs `firebase`).
-   * Keeps current playback position and re-fetches a signed session without
-   * affecting any regular users.
-   */
-  async switchPlaybackSource(source: 'bunny' | 'firebase'): Promise<void> {
+  // Admin-only canary A/B playback source switcher (`bunny` vs `firebase`).
+  // Keeps current playback position and re-fetches a signed session without
+  // affecting any regular users.
+  async switchPlaybackSource(source: VodPlaybackSource): Promise<void> {
     const v = this.video();
-    if (!v || !this.isAdmin() || this.isSwitchingPlaybackSource()) return;
+    if (
+      !v ||
+      !this.isAdmin() ||
+      this.isSwitchingPlaybackSource() ||
+      source === this.activePlaybackSource()
+    ) {
+      return;
+    }
+
+    const preferred =
+      source === VodPlaybackSource.Bunny
+        ? VodPreferredPlaybackSource.Bunny
+        : VodPreferredPlaybackSource.Firebase;
 
     this.isSwitchingPlaybackSource.set(true);
     this.playbackSourceSwitchError.set(null);
-    const resumeAt = this.currentPlayerTime();
-    if (resumeAt > 0) {
-      this.initialPositionSeconds.set(resumeAt);
+    const liveTime = this.videoPlayer?.currentTime() || this.currentPlayerTime();
+    if (liveTime > 0) {
+      this.initialPositionSeconds.set(liveTime);
     }
 
     try {
-      const session = await this.dataService.getVideoPlaybackSession(v.docId, source);
+      const session = await this.dataService.getVideoPlaybackSession(v.docId, preferred);
       if (this.videoId() !== v.docId) return;
-      this.preferredPlaybackSource.set(source);
       this.sessionState.set(session);
       this.streamingStats.set(null);
     } catch (err: unknown) {
+      if (this.videoId() !== v.docId) return;
       console.error('Failed to switch playback source:', err);
       this.playbackSourceSwitchError.set(
         err instanceof Error ? err.message : 'Failed to switch playback source.',
       );
     } finally {
-      this.isSwitchingPlaybackSource.set(false);
+      if (this.videoId() === v.docId) {
+        this.isSwitchingPlaybackSource.set(false);
+      }
     }
   }
 
@@ -808,6 +826,13 @@ export class VideoViewComponent implements OnInit {
   @ViewChild(VideoPlayerComponent) videoPlayer?: VideoPlayerComponent;
 
   getVideoResolutions(video: VideoItem): string[] {
+    if (
+      this.activePlaybackSource() === VodPlaybackSource.Bunny &&
+      video.bunnyResolutions &&
+      video.bunnyResolutions.length > 0
+    ) {
+      return video.bunnyResolutions;
+    }
     if (video.resolutions && video.resolutions.length > 0) {
       return video.resolutions;
     }

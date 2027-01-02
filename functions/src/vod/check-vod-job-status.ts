@@ -9,7 +9,8 @@ import * as logger from 'firebase-functions/logger';
 import * as admin from 'firebase-admin';
 import { FieldValue } from 'firebase-admin/firestore';
 import { assertAdmin, allowedOrigins } from '../common';
-import { VodStatus, firestoreDocToVideoItem } from '../data-model/vod';
+import { FirestoreCollection } from '../data-model/collections';
+import { VideoItemFsDoc, VodStatus, firestoreDocToVideoItem } from '../data-model/vod';
 import {
   bunnyStreamConfig,
   getBunnyVideo,
@@ -33,7 +34,7 @@ export const checkVodJobStatus = onCall(
     }
 
     const db = admin.firestore();
-    const videoRef = db.collection('videos').doc(data.videoId);
+    const videoRef = db.collection(FirestoreCollection.Videos).doc(data.videoId);
     const videoSnap = await videoRef.get();
 
     if (!videoSnap.exists) {
@@ -157,22 +158,22 @@ export const checkVodJobStatus = onCall(
       }
     }
 
-    const updatePayload: Record<string, unknown> = {
+    const updatePayload: Partial<VideoItemFsDoc> = {
       vodStatus: updatedStatus,
       vodError: vodError || '',
       lastUpdated: FieldValue.serverTimestamp(),
     };
     if (video.bunnyVideoId) {
-      if (updatedBunnyStatus) updatePayload['bunnyStatus'] = updatedBunnyStatus;
+      if (updatedBunnyStatus) updatePayload.bunnyStatus = updatedBunnyStatus;
       if (updatedBunnyResolutions && updatedBunnyResolutions.length > 0) {
-        updatePayload['bunnyResolutions'] = updatedBunnyResolutions;
+        updatePayload.bunnyResolutions = updatedBunnyResolutions;
       }
       if (typeof updatedBunnyStorageSizeBytes === 'number') {
-        updatePayload['bunnyStorageSizeBytes'] = updatedBunnyStorageSizeBytes;
+        updatePayload.bunnyStorageSizeBytes = updatedBunnyStorageSizeBytes;
       }
-      updatePayload['bunnyError'] = updatedBunnyError || '';
+      updatePayload.bunnyError = updatedBunnyError || '';
       if (updatedDurationSeconds && updatedDurationSeconds !== video.durationSeconds) {
-        updatePayload['durationSeconds'] = updatedDurationSeconds;
+        updatePayload.durationSeconds = updatedDurationSeconds;
       }
     }
 

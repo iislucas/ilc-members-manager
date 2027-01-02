@@ -48,6 +48,21 @@ describe('handleBunnyStreamWebhook', () => {
     expect(mock.getStatus()).toBe(405);
   });
 
+  it('fails closed with 503 when webhookSecret is not configured', async () => {
+    const mock = createMockRes();
+    await handleBunnyStreamWebhook(
+      {
+        method: 'POST',
+        body: { VideoLibraryId: 123456, VideoGuid: 'guid-1', Status: 3 },
+      },
+      mock.res,
+      {
+        getConfig: () => ({ ...TEST_CONFIG, webhookSecret: undefined }),
+      },
+    );
+    expect(mock.getStatus()).toBe(503);
+  });
+
   it('rejects invalid webhook secret with 403', async () => {
     const mock = createMockRes();
     await handleBunnyStreamWebhook(
@@ -62,18 +77,30 @@ describe('handleBunnyStreamWebhook', () => {
     expect(mock.getStatus()).toBe(403);
   });
 
-  it('rejects mismatched VideoLibraryId with 400', async () => {
-    const mock = createMockRes();
+  it('rejects missing or mismatched VideoLibraryId with 400', async () => {
+    const mockMissing = createMockRes();
+    await handleBunnyStreamWebhook(
+      {
+        method: 'POST',
+        query: { secret: 'super-secret-hook' },
+        body: { VideoGuid: 'guid-1', Status: 3 },
+      },
+      mockMissing.res,
+      { getConfig: () => TEST_CONFIG },
+    );
+    expect(mockMissing.getStatus()).toBe(400);
+
+    const mockMismatch = createMockRes();
     await handleBunnyStreamWebhook(
       {
         method: 'POST',
         query: { secret: 'super-secret-hook' },
         body: { VideoLibraryId: 999999, VideoGuid: 'guid-1', Status: 3 },
       },
-      mock.res,
+      mockMismatch.res,
       { getConfig: () => TEST_CONFIG },
     );
-    expect(mock.getStatus()).toBe(400);
+    expect(mockMismatch.getStatus()).toBe(400);
   });
 
   it('fetches authoritative Bunny status and updates Firestore without overwriting Firebase manifestUrl', async () => {
@@ -133,6 +160,7 @@ describe('handleBunnyStreamWebhook', () => {
     expect(mock.getBody()).toMatchObject({
       ok: true,
       matched: 1,
+      updated: 1,
       bunnyStatus: VodStatus.Ready,
       resolutions: ['360p', '480p', '720p', '1080p'],
     });
@@ -146,6 +174,119 @@ describe('handleBunnyStreamWebhook', () => {
     expect(payload['durationSeconds']).toBe(1235);
     expect(payload['manifestUrl']).toBeUndefined();
     expect(payload['vodStatus']).toBeUndefined();
+  });
+
+  it('skips Firestore write when duplicate webhook delivers unchanged metadata', async () => {
+    const updateMock = vi.fn().mockResolvedValue(undefined);
+    const existingDoc = {
+      id: 'vid_noop',
+      ref: { update: updateMock },
+      data: () => ({
+        ...initVideoItem(),
+        manifestUrl: 'https://firebasestorage.googleapis.com/v0/b/proj/o/orig.mp4?alt=media',
+        vodStatus: VodStatus.Ready,
+        bunnyVideoId: 'guid-noop',
+        bunnyLibraryId: '123456',
+        bunnyStatus: VodStatus.Ready,
+        bunnyResolutions: ['360p', '720p'],
+        bunnyStorageSizeBytes: 5000,
+        bunnyError: '',
+        durationSeconds: 120,
+      }),
+    };
+
+    const fakeDb = {
+      collection: vi.fn().mockReturnValue({
+        where: vi.fn().mockReturnValue({
+          get: vi.fn().mockResolvedValue({
+            empty: false,
+            size: 1,
+            docs: [existingDoc],
+          }),
+        }),
+      }),
+    } as unknown as import('firebase-admin').firestore.Firestore;
+
+    const mock = createMockRes();
+    await handleBunnyStreamWebhook(
+      {
+        method: 'POST',
+        query: { secret: 'super-secret-hook' },
+        body: { VideoLibraryId: 123456, VideoGuid: 'guid-noop', Status: 3 },
+      },
+      mock.res,
+      {
+        db: fakeDb,
+        getConfig: () => TEST_CONFIG,
+        fetchBunnyVideo: vi.fn().mockResolvedValue({
+          videoLibraryId: 123456,
+          guid: 'guid-noop',
+          title: 'Same',
+          status: 4,
+          length: 120,
+          storageSize: 5000,
+          availableResolutions: '360p,720p',
+        }),
+      },
+    );
+
+    expect(mock.getStatus()).toBe(200);
+    expect(mock.getBody()).toMatchObject({ ok: true, matched: 1, updated: 0 });
+    expect(updateMock).not.toHaveBeenCalled();
+  });
+
+  it('mirrors vodStatus for Bunny-only videos with no Firebase manifestUrl', async () => {
+    const updateMock = vi.fn().mockResolvedValue(undefined);
+    const existingDoc = {
+      id: 'vid_bunny_only',
+      ref: { update: updateMock },
+      data: () => ({
+        ...initVideoItem(),
+        manifestUrl: '',
+        vodStatus: VodStatus.Transcoding,
+        bunnyVideoId: 'guid-only',
+        bunnyLibraryId: '123456',
+        bunnyStatus: VodStatus.Transcoding,
+        bunnyUseForPlayback: true,
+      }),
+    };
+
+    const fakeDb = {
+      collection: vi.fn().mockReturnValue({
+        where: vi.fn().mockReturnValue({
+          get: vi.fn().mockResolvedValue({
+            empty: false,
+            size: 1,
+            docs: [existingDoc],
+          }),
+        }),
+      }),
+    } as unknown as import('firebase-admin').firestore.Firestore;
+
+    const mock = createMockRes();
+    await handleBunnyStreamWebhook(
+      {
+        method: 'POST',
+        headers: { 'x-bunny-webhook-secret': 'super-secret-hook' },
+        body: { VideoLibraryId: 123456, VideoGuid: 'guid-only', Status: 3 },
+      },
+      mock.res,
+      {
+        db: fakeDb,
+        getConfig: () => TEST_CONFIG,
+        fetchBunnyVideo: vi.fn().mockResolvedValue({
+          videoLibraryId: 123456,
+          guid: 'guid-only',
+          title: 'Bunny Only',
+          status: 4,
+          availableResolutions: '720p',
+        }),
+      },
+    );
+
+    expect(mock.getStatus()).toBe(200);
+    const payload = updateMock.mock.calls[0][0] as Record<string, unknown>;
+    expect(payload['vodStatus']).toBe(VodStatus.Ready);
   });
 
   it('keeps vodStatus=Ready when Bunny transcoding fails on a video that still has a Firebase fallback', async () => {

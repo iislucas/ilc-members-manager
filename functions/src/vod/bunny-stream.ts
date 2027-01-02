@@ -10,8 +10,8 @@
  *   "libraryId": "123456",
  *   "apiKey": "<stream-library-api-key>",
  *   "cdnHostname": "vz-xxxxxxxx-xxx.b-cdn.net",
- *   "tokenAuthKey": "<pull-zone-token-auth-key>",   // optional; enables HS256 path tokens
- *   "webhookSecret": "<random-shared-secret>",       // optional; protects bunnyStreamWebhook
+ *   "tokenAuthKey": "<pull-zone-token-auth-key>",   // recommended (mandatory for gated videos)
+ *   "webhookSecret": "<random-shared-secret>",       // required to enable bunnyStreamWebhook
  *   "collectionId": "<optional-collection-guid>",    // optional
  *   "tokenTtlSeconds": 21600,                        // optional; defaults to 6 hours
  *   "useForNewUploads": false                        // optional; enable Bunny on new uploads
@@ -24,15 +24,17 @@
 
 import * as crypto from 'node:crypto';
 import { defineSecret } from 'firebase-functions/params';
-import { VideoItem, VodStatus } from '../data-model/vod';
+import {
+  VideoItem,
+  VodPlaybackSource,
+  VodPreferredPlaybackSource,
+  VodStatus,
+} from '../data-model/vod';
 
 export const bunnyStreamConfig = defineSecret('BUNNY_STREAM_CONFIG');
 
 export const DEFAULT_BUNNY_TOKEN_TTL_SECONDS = 6 * 60 * 60; // 6 hours
 export const BUNNY_STREAM_API_BASE = 'https://video.bunnycdn.com';
-
-export type PlaybackSource = 'bunny' | 'firebase';
-export type PreferredPlaybackSource = 'auto' | PlaybackSource;
 
 export interface BunnyStreamConfig {
   libraryId: string;
@@ -49,11 +51,9 @@ export interface BunnyVideoApiResponse {
   videoLibraryId: number;
   guid: string;
   title: string;
-  /**
-   * Bunny Stream REST API status enum:
-   * 0 = Created, 1 = Uploaded, 2 = Processing, 3 = Transcoding,
-   * 4 = Finished, 5 = Error, 6 = UploadFailed.
-   */
+  // Bunny Stream REST API status enum:
+  // 0 = Created, 1 = Uploaded, 2 = Processing, 3 = Transcoding,
+  // 4 = Finished, 5 = Error, 6 = UploadFailed.
   status: number;
   encodeProgress?: number;
   length?: number;
@@ -78,7 +78,7 @@ export interface BunnyFetchVideoResponse {
 
 type FetchLike = typeof fetch;
 
-/** Normalizes a CDN hostname (strips protocol and slashes). */
+// Normalizes a CDN hostname (strips protocol and slashes).
 export function normalizeCdnHostname(raw: string): string {
   return raw
     .trim()
@@ -86,10 +86,8 @@ export function normalizeCdnHostname(raw: string): string {
     .replace(/\/+$/, '');
 }
 
-/**
- * Parses the JSON stored in `BUNNY_STREAM_CONFIG`. Returns `null` when
- * unconfigured (empty string, `{}` or missing required library fields).
- */
+// Parses the JSON stored in `BUNNY_STREAM_CONFIG`. Returns `null` when
+// unconfigured (empty string, `{}` or missing required library fields).
 export function parseBunnyStreamConfig(raw?: string | null): BunnyStreamConfig | null {
   const trimmed = (raw || '').trim();
   if (!trimmed || trimmed === '{}') {
@@ -134,10 +132,8 @@ export function parseBunnyStreamConfig(raw?: string | null): BunnyStreamConfig |
   };
 }
 
-/**
- * Reads `BUNNY_STREAM_CONFIG` safely at runtime (never throws if the secret
- * has not been bound in local dev or unit tests).
- */
+// Reads `BUNNY_STREAM_CONFIG` safely at runtime (never throws if the secret
+// has not been bound in local dev or unit tests).
 export function readBunnyStreamConfigSafe(): BunnyStreamConfig | null {
   try {
     const raw = bunnyStreamConfig.value() || process.env['BUNNY_STREAM_CONFIG'] || '';
@@ -147,8 +143,7 @@ export function readBunnyStreamConfigSafe(): BunnyStreamConfig | null {
   }
 }
 
-/**
- * Generates a Bunny Stream HLS playlist URL, signed with Bunny CDN's official
+/* Generates a Bunny Stream HLS playlist URL, signed with Bunny CDN's official
  * Advanced Token Authentication path-based directory token (`HS256-`) when
  * `securityKey` is configured.
  *
@@ -225,42 +220,44 @@ export function signBunnyHlsUrl(options: {
   return `https://${host}/bcdn_token=${token}${tail}&expires=${expires}${playlistPath}`;
 }
 
-/**
- * Resolves the effective playback URL and source (`bunny` vs `firebase`) for an
+/* Resolves the effective playback URL and source (`bunny` vs `firebase`) for an
  * authorized playback session.
  *
  * - Regular users only receive Bunny HLS when `video.bunnyVideoId` is set,
  *   `video.bunnyStatus === VodStatus.Ready`, and `video.bunnyUseForPlayback === true`.
- * - Admins may pass `preferredSource: 'bunny'` to test a staged (`bunnyUseForPlayback: false`)
- *   Bunny video live in the portal without affecting any non-admin users, or
- *   `preferredSource: 'firebase'` to compare against the original Firebase Storage file.
+ * - Admins may pass `preferredSource: VodPreferredPlaybackSource.Bunny` to test
+ *   a staged (`bunnyUseForPlayback: false`) Bunny video live in the portal
+ *   without affecting any non-admin users, or `Firebase` to compare against the
+ *   original Firebase Storage file.
  */
 export function resolveVideoPlaybackManifest(
   video: Pick<VideoItem, 'manifestUrl' | 'bunnyVideoId' | 'bunnyStatus' | 'bunnyUseForPlayback'>,
   config: BunnyStreamConfig | null,
   options?: {
     isAdmin?: boolean;
-    preferredSource?: PreferredPlaybackSource;
+    preferredSource?: VodPreferredPlaybackSource;
     expiresAt?: number;
   },
 ): {
   manifestUrl: string;
-  playbackSource: PlaybackSource;
+  playbackSource: VodPlaybackSource;
   hasBunnyStream: boolean;
 } {
   const bunnyGuid = (video.bunnyVideoId || '').trim();
   const hasBunnyStream = Boolean(bunnyGuid && config);
   const isAdmin = Boolean(options?.isAdmin);
-  const preferred: PreferredPlaybackSource = isAdmin ? (options?.preferredSource || 'auto') : 'auto';
+  const preferred: VodPreferredPlaybackSource = isAdmin
+    ? (options?.preferredSource || VodPreferredPlaybackSource.Auto)
+    : VodPreferredPlaybackSource.Auto;
 
   const canUseBunnyForAuto = Boolean(
     hasBunnyStream && video.bunnyUseForPlayback && video.bunnyStatus === VodStatus.Ready,
   );
   const adminForcedBunny = Boolean(
-    hasBunnyStream && isAdmin && preferred === 'bunny',
+    hasBunnyStream && isAdmin && preferred === VodPreferredPlaybackSource.Bunny,
   );
   const adminForcedFirebase = Boolean(
-    isAdmin && preferred === 'firebase' && video.manifestUrl,
+    isAdmin && preferred === VodPreferredPlaybackSource.Firebase && video.manifestUrl,
   );
 
   if (!adminForcedFirebase && (adminForcedBunny || canUseBunnyForAuto) && config) {
@@ -272,19 +269,19 @@ export function resolveVideoPlaybackManifest(
         expirationSeconds: config.tokenTtlSeconds,
         expiresAt: options?.expiresAt,
       }),
-      playbackSource: 'bunny',
+      playbackSource: VodPlaybackSource.Bunny,
       hasBunnyStream: true,
     };
   }
 
   return {
     manifestUrl: video.manifestUrl,
-    playbackSource: 'firebase',
+    playbackSource: VodPlaybackSource.Firebase,
     hasBunnyStream,
   };
 }
 
-/** Parses Bunny's comma-separated `availableResolutions` string (e.g. "360p,480p,720p,1080p"). */
+// Parses Bunny's comma-separated `availableResolutions` string (e.g. "360p,480p,720p,1080p").
 export function parseBunnyResolutions(raw?: string | null): string[] {
   if (!raw || typeof raw !== 'string') return [];
   return raw
@@ -293,7 +290,7 @@ export function parseBunnyResolutions(raw?: string | null): string[] {
     .filter((r) => r.length > 0);
 }
 
-/** Maps Bunny Stream REST API `GET /videos/{guid}` status codes to `VodStatus`. */
+// Maps Bunny Stream REST API `GET /videos/{guid}` status codes to `VodStatus`.
 export function mapBunnyApiStatusToVodStatus(status: number): VodStatus {
   switch (status) {
     case 0: // Created
@@ -312,27 +309,16 @@ export function mapBunnyApiStatusToVodStatus(status: number): VodStatus {
   }
 }
 
-/** Creates a SHA-256 hex TUS resumable upload signature for direct browser-to-Bunny uploads. */
-export function createBunnyTusUploadSignature(
-  config: Pick<BunnyStreamConfig, 'libraryId' | 'apiKey'>,
-  videoGuid: string,
-  expirationUnixSeconds: number,
-): string {
-  const payload = `${config.libraryId}${config.apiKey}${expirationUnixSeconds}${videoGuid}`;
-  return crypto.createHash('sha256').update(payload).digest('hex');
-}
-
-/** Timing-safe verification of the optional Bunny webhook query secret. */
+// Fail-closed constant-time verification of the Bunny webhook shared secret.
+// Returns `false` when `expectedSecret` is unset so misconfigured webhooks
+// can never accept unauthenticated traffic.
 export function verifyBunnyWebhookSecret(
   expectedSecret: string | undefined,
   providedSecret: string | undefined,
 ): boolean {
   const expected = (expectedSecret || '').trim();
-  if (!expected) {
-    return true;
-  }
   const provided = (providedSecret || '').trim();
-  if (!provided) {
+  if (!expected || !provided) {
     return false;
   }
   const a = Buffer.from(expected, 'utf8');
@@ -343,44 +329,8 @@ export function verifyBunnyWebhookSecret(
   return crypto.timingSafeEqual(a, b);
 }
 
-/** Creates an empty Bunny Stream video entry (used before TUS upload or fetch). */
-export async function createBunnyVideo(
-  config: BunnyStreamConfig,
-  title: string,
-  options?: { collectionId?: string; fetchImpl?: FetchLike },
-): Promise<BunnyVideoApiResponse> {
-  const fetchFn = options?.fetchImpl ?? fetch;
-  const body: Record<string, string> = { title: title.trim() || 'Untitled Video' };
-  const collectionId = options?.collectionId ?? config.collectionId;
-  if (collectionId) {
-    body['collectionId'] = collectionId;
-  }
-
-  const res = await fetchFn(
-    `${BUNNY_STREAM_API_BASE}/library/${encodeURIComponent(config.libraryId)}/videos`,
-    {
-      method: 'POST',
-      headers: {
-        AccessKey: config.apiKey,
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      },
-      body: JSON.stringify(body),
-    },
-  );
-
-  if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    throw new Error(`Bunny createVideo failed (${res.status}): ${text.slice(0, 300)}`);
-  }
-
-  return (await res.json()) as BunnyVideoApiResponse;
-}
-
-/**
- * Tells Bunny Stream to pull a video directly from a remote URL (e.g. Firebase Storage)
- * and automatically transcode it into multi-bitrate HLS.
- */
+// Tells Bunny Stream to pull a video directly from a remote URL (e.g. Firebase Storage)
+// and automatically transcode it into multi-bitrate HLS.
 export async function fetchBunnyVideoFromUrl(
   config: BunnyStreamConfig,
   params: {
@@ -428,7 +378,7 @@ export async function fetchBunnyVideoFromUrl(
   return (await res.json()) as BunnyFetchVideoResponse;
 }
 
-/** Retrieves authoritative metadata and transcoding progress for a Bunny Stream video. */
+// Retrieves authoritative metadata and transcoding progress for a Bunny Stream video.
 export async function getBunnyVideo(
   config: BunnyStreamConfig,
   videoGuid: string,
@@ -456,7 +406,7 @@ export async function getBunnyVideo(
   return (await res.json()) as BunnyVideoApiResponse;
 }
 
-/** Deletes a video from Bunny Stream (treats 404 as already deleted). */
+// Deletes a video from Bunny Stream (treats 404 as already deleted).
 export async function deleteBunnyVideo(
   config: BunnyStreamConfig,
   videoGuid: string,

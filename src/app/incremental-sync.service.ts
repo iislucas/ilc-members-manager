@@ -58,7 +58,8 @@ export const DELTA_LOOKBACK_MS = 10_000;
 //  12 — Prevent full sync from persisting offline/fromCache snapshots or advancing empty-cache cursors.
 //  13 — Normalise Member & InstructorPublicData mastersLevels to single ordered MasterLevel.
 //  14 — Added classCheckInEnabled opt-in toggle to School, Member, and InstructorPublicData.
-export const CACHE_SCHEMA_VERSION = 14;
+//  15 — Added normalized Bunny Stream metadata fields to VideoItem.
+export const CACHE_SCHEMA_VERSION = 15;
 
 export interface CachedCollectionBundle<T> {
   entries: T[];

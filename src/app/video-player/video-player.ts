@@ -30,7 +30,9 @@ import Hls from 'hls.js';
 import { VideoItem } from '../../../functions/src/data-model/vod';
 import { IconComponent } from '../icons/icon.component';
 import { SpinnerComponent } from '../spinner/spinner.component';
-import { fixFirebaseHlsUrl } from '../utils';
+import { fixFirebaseHlsUrl, normalizeHlsSegmentCacheKey } from '../utils';
+
+export { normalizeHlsSegmentCacheKey };
 
 export interface QualityLevel {
   id: number; // -1 for Auto, 0..N for explicit levels
@@ -70,16 +72,6 @@ export interface StreamingStats {
   url: string;
   playedPercent: number;
   resolutionLadder: ResolutionSizeEstimate[];
-}
-
-/**
- * Strips ephemeral Bunny CDN directory tokens (`/bcdn_token=.../`) when forming
- * the local browser CacheStorage key so rewatching a video across sessions hits
- * the same cached `.ts` segments instead of storing duplicate copies.
- * The original tokenized URL is still used for network fetches.
- */
-export function normalizeHlsSegmentCacheKey(url: string): string {
-  return url.replace(/\/bcdn_token=[^/]+(?=\/)/, '');
 }
 
 // Custom on-device CacheStorage Fragment Loader for instant offline replay and fast streaming
@@ -256,6 +248,8 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
   bufferAheadSeconds = signal<number>(0);
   droppedFrames = signal<number>(0);
   totalFrames = signal<number>(0);
+  private lastProgressTime = 0;
+  private lastProgressBufferEnd = 0;
 
   // Quality Levels
   availableQualities = signal<QualityLevel[]>([]);
@@ -440,6 +434,8 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
     this.currentResolutionLabel.set('Auto');
     this.isBuffering.set(false);
     this.isPlaying.set(false);
+    this.lastProgressTime = performance.now();
+    this.lastProgressBufferEnd = 0;
     this.pendingSeekPosition =
       this.initialPositionSeconds > 0 ? this.initialPositionSeconds : null;
 
@@ -686,6 +682,7 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
 
       this.hls.on(Hls.Events.MANIFEST_PARSED, (event, data) => {
         this.updateQualityLevels(data.levels);
+        video.playbackRate = this.playbackRate();
         if (this.pendingSeekPosition !== null) {
           video.currentTime = this.pendingSeekPosition;
           this.pendingSeekPosition = null;
@@ -793,8 +790,8 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
   }
 
   private setupNativeEvents(video: HTMLVideoElement): void {
-    let lastProgressTime = performance.now();
-    let lastProgressBufferEnd = 0;
+    this.lastProgressTime = performance.now();
+    this.lastProgressBufferEnd = 0;
 
     const applyPendingSeek = () => {
       if (this.pendingSeekPosition !== null && video.readyState >= 1) {
@@ -826,13 +823,13 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
       const totalBufferedSec = video.buffered.length > 0 ? video.buffered.end(video.buffered.length - 1) : 0;
       if (this.totalBytesDownloaded() === 0 || this.streamingEngine() !== 'HLS.js') {
         const now = performance.now();
-        const timeDeltaMs = Math.max(20, now - lastProgressTime);
+        const timeDeltaMs = Math.max(20, now - this.lastProgressTime);
         const estBitrateBps = this.currentBitrateMbps() > 0
           ? this.currentBitrateMbps() * 1000000
           : 2500000;
 
-        if (totalBufferedSec > lastProgressBufferEnd) {
-          const bufferDeltaSec = totalBufferedSec - lastProgressBufferEnd;
+        if (totalBufferedSec > this.lastProgressBufferEnd) {
+          const bufferDeltaSec = totalBufferedSec - this.lastProgressBufferEnd;
           const chunkBytes = Math.round(bufferDeltaSec * (estBitrateBps / 8));
           if (chunkBytes > 0) {
             this.totalBytesDownloaded.update((p) => p + chunkBytes);
@@ -843,8 +840,8 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
               this.currentBitrateMbps.set(mbps);
             }
           }
-          lastProgressBufferEnd = totalBufferedSec;
-          lastProgressTime = now;
+          this.lastProgressBufferEnd = totalBufferedSec;
+          this.lastProgressTime = now;
         }
       }
 

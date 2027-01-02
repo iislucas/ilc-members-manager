@@ -3,14 +3,15 @@
  * HTTPS webhook endpoint receiving Bunny Stream transcoding notifications.
  *
  * Security & correctness design:
- * 1. Optional shared secret verified via constant-time comparison
- *    (`?secret=<webhookSecret>` or `x-bunny-webhook-secret` header).
- * 2. Validates `VideoLibraryId` matches our configured Bunny library.
+ * 1. Fails closed: `webhookSecret` is required in `BUNNY_STREAM_CONFIG` and
+ *    verified via constant-time comparison (`?secret=...` or
+ *    `x-bunny-webhook-secret` header).
+ * 2. Requires `VideoLibraryId` and validates it matches our configured library.
  * 3. Calls `GET /library/{libraryId}/videos/{guid}` on Bunny Stream to read the
- *    authoritative REST status, available resolutions, duration, and storage size
- *    (this prevents spoofed webhook payloads from altering Firestore state and
- *    avoids webhook-vs-REST status enum mismatches).
- * 4. Never overwrites `manifestUrl` (Firebase Storage fallback) so rollback to
+ *    authoritative REST status, available resolutions, duration, and storage size.
+ * 4. Skips Firestore writes when no synced field changed (prevents replay
+ *    write amplification and client delta-sync storms).
+ * 5. Never overwrites `manifestUrl` (Firebase Storage fallback) so rollback to
  *    Firebase Storage remains instantaneous.
  */
 
@@ -18,7 +19,8 @@ import { onRequest } from 'firebase-functions/v2/https';
 import * as logger from 'firebase-functions/logger';
 import * as admin from 'firebase-admin';
 import { FieldValue } from 'firebase-admin/firestore';
-import { VodStatus, firestoreDocToVideoItem } from '../data-model/vod';
+import { FirestoreCollection } from '../data-model/collections';
+import { VideoItemFsDoc, VodStatus, firestoreDocToVideoItem } from '../data-model/vod';
 import {
   BunnyStreamConfig,
   BunnyVideoApiResponse,
@@ -79,6 +81,15 @@ function extractBunnyErrorMessage(remote: BunnyVideoApiResponse, mappedStatus: V
   return firstMsg?.message?.trim() || 'Bunny Stream transcoding failed.';
 }
 
+function sameStringArray(a: string[] | undefined, b: string[]): boolean {
+  const left = a ?? [];
+  if (left.length !== b.length) return false;
+  for (let i = 0; i < left.length; i++) {
+    if (left[i] !== b[i]) return false;
+  }
+  return true;
+}
+
 export async function handleBunnyStreamWebhook(
   req: BunnyWebhookRequestLike,
   res: BunnyWebhookResponseLike,
@@ -93,6 +104,13 @@ export async function handleBunnyStreamWebhook(
   if (!config) {
     logger.warn('bunnyStreamWebhook received event while BUNNY_STREAM_CONFIG is not configured.');
     res.status(503).json({ ok: false, error: 'Bunny Stream is not configured.' });
+    return;
+  }
+
+  // Fail closed: require webhookSecret to be explicitly configured before accepting webhooks.
+  if (!config.webhookSecret) {
+    logger.warn('bunnyStreamWebhook rejected because webhookSecret is not configured.');
+    res.status(503).json({ ok: false, error: 'Bunny webhook secret is not configured.' });
     return;
   }
 
@@ -111,21 +129,24 @@ export async function handleBunnyStreamWebhook(
     res.status(400).json({ ok: false, error: 'Missing VideoGuid.' });
     return;
   }
-  if (libraryId && libraryId !== config.libraryId) {
-    logger.warn('bunnyStreamWebhook VideoLibraryId mismatch', {
+  if (!libraryId || libraryId !== config.libraryId) {
+    logger.warn('bunnyStreamWebhook VideoLibraryId missing or mismatch', {
       expected: config.libraryId,
-      received: libraryId,
+      received: libraryId || '(missing)',
     });
-    res.status(400).json({ ok: false, error: 'VideoLibraryId mismatch.' });
+    res.status(400).json({ ok: false, error: 'Invalid or missing VideoLibraryId.' });
     return;
   }
 
   const db = deps?.db ?? admin.firestore();
-  const snap = await db.collection('videos').where('bunnyVideoId', '==', videoGuid).get();
+  const snap = await db
+    .collection(FirestoreCollection.Videos)
+    .where('bunnyVideoId', '==', videoGuid)
+    .get();
 
   if (snap.empty) {
     logger.info('bunnyStreamWebhook: no Firestore video matched VideoGuid', { videoGuid });
-    res.status(200).json({ ok: true, matched: 0, videoGuid });
+    res.status(200).json({ ok: true, matched: 0, updated: 0, videoGuid });
     return;
   }
 
@@ -133,7 +154,7 @@ export async function handleBunnyStreamWebhook(
   const remoteVideo = await fetchVideo(config, videoGuid);
   if (!remoteVideo) {
     logger.warn('bunnyStreamWebhook: Bunny API returned 404 for VideoGuid', { videoGuid });
-    res.status(200).json({ ok: true, matched: snap.size, skipped: 'not_found_in_bunny' });
+    res.status(200).json({ ok: true, matched: snap.size, updated: 0, skipped: 'not_found_in_bunny' });
     return;
   }
 
@@ -144,49 +165,76 @@ export async function handleBunnyStreamWebhook(
   let updatedCount = 0;
   for (const docSnap of snap.docs) {
     const existing = firestoreDocToVideoItem(docSnap);
-    const updates: Record<string, unknown> = {
-      bunnyLibraryId: config.libraryId,
-      bunnyStatus: mappedStatus,
-      bunnyError,
-      lastUpdated: FieldValue.serverTimestamp(),
-    };
-    if (resolutions.length > 0) {
-      updates['bunnyResolutions'] = resolutions;
+    const updates: Partial<VideoItemFsDoc> = {};
+    let changed = false;
+
+    if (existing.bunnyLibraryId !== config.libraryId) {
+      updates.bunnyLibraryId = config.libraryId;
+      changed = true;
     }
-    if (typeof remoteVideo.storageSize === 'number' && remoteVideo.storageSize >= 0) {
-      updates['bunnyStorageSizeBytes'] = remoteVideo.storageSize;
+    if (existing.bunnyStatus !== mappedStatus) {
+      updates.bunnyStatus = mappedStatus;
+      changed = true;
+    }
+    if ((existing.bunnyError || '') !== bunnyError) {
+      updates.bunnyError = bunnyError;
+      changed = true;
+    }
+    if (resolutions.length > 0 && !sameStringArray(existing.bunnyResolutions, resolutions)) {
+      updates.bunnyResolutions = resolutions;
+      changed = true;
+    }
+    if (
+      typeof remoteVideo.storageSize === 'number' &&
+      remoteVideo.storageSize >= 0 &&
+      existing.bunnyStorageSizeBytes !== remoteVideo.storageSize
+    ) {
+      updates.bunnyStorageSizeBytes = remoteVideo.storageSize;
+      changed = true;
     }
     if (
       (!existing.durationSeconds || existing.durationSeconds <= 0) &&
       typeof remoteVideo.length === 'number' &&
       remoteVideo.length > 0
     ) {
-      updates['durationSeconds'] = Math.round(remoteVideo.length);
+      updates.durationSeconds = Math.round(remoteVideo.length);
+      changed = true;
     }
 
     // Only mirror bunnyStatus into vodStatus when there is no Firebase fallback manifestUrl
     // (preserves uninterrupted Firebase playback if Bunny is still encoding or fails).
     if (!existing.manifestUrl && existing.bunnyUseForPlayback) {
-      updates['vodStatus'] = mappedStatus;
-      if (bunnyError) {
-        updates['vodError'] = bunnyError;
+      if (existing.vodStatus !== mappedStatus) {
+        updates.vodStatus = mappedStatus;
+        changed = true;
+      }
+      if (bunnyError && existing.vodError !== bunnyError) {
+        updates.vodError = bunnyError;
+        changed = true;
       }
     }
 
+    if (!changed) {
+      continue;
+    }
+
+    updates.lastUpdated = FieldValue.serverTimestamp();
     await docSnap.ref.update(updates);
     updatedCount++;
   }
 
-  logger.info('bunnyStreamWebhook updated video docs', {
+  logger.info('bunnyStreamWebhook processed video docs', {
     videoGuid,
     mappedStatus,
     resolutions,
+    matched: snap.size,
     updatedCount,
   });
 
   res.status(200).json({
     ok: true,
-    matched: updatedCount,
+    matched: snap.size,
+    updated: updatedCount,
     videoGuid,
     bunnyStatus: mappedStatus,
     resolutions,

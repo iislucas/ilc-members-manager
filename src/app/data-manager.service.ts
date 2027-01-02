@@ -59,7 +59,7 @@ import { MergeMembersRequest, MergeMembersResponse } from '../../functions/src/d
 import { Order, firestoreDocToOrder, OrderFsDoc, SquareSpaceOrder, SquareSpaceLineItem, MemberOrder, firestoreDocToMemberOrder, OrderKind } from '../../functions/src/data-model/orders';
 import { School, initSchool, SchoolFsDoc, firestoreDocToSchool } from '../../functions/src/data-model/schools';
 import { Counters } from '../../functions/src/data-model/system';
-import { VideoItem, VideoSeries, groupVideosIntoSeries, getVideoSeriesGroupingKey, firestoreDocToVideoItem, initVideoItem, VideoGrant, firestoreDocToVideoGrant, VideoProgress, firestoreDocToVideoProgress, VodStatus, VodAccessTier, GrantVideoAccessRequest, GrantVideoAccessResponse, SystemTagsDoc, SystemVideoTagsDoc, VideoTagMeta, initVideoTagMeta, TagItem, VideoTimeRange, MemberVideoTimeRanges, firestoreDocToMemberVideoTimeRanges, MemberVideoTimeRangesFsDoc } from '../../functions/src/data-model/vod';
+import { VideoItem, VideoSeries, groupVideosIntoSeries, getVideoSeriesGroupingKey, firestoreDocToVideoItem, initVideoItem, VideoGrant, firestoreDocToVideoGrant, VideoProgress, firestoreDocToVideoProgress, VodStatus, VodAccessTier, VodPlaybackSource, VodPreferredPlaybackSource, GrantVideoAccessRequest, GrantVideoAccessResponse, SystemTagsDoc, SystemVideoTagsDoc, VideoTagMeta, initVideoTagMeta, TagItem, VideoTimeRange, MemberVideoTimeRanges, firestoreDocToMemberVideoTimeRanges, MemberVideoTimeRangesFsDoc } from '../../functions/src/data-model/vod';
 import {
   RefundStripeOrderRequest,
   RefundStripeOrderResult,
@@ -4125,11 +4125,11 @@ export class DataManagerService implements OnDestroy {
    */
   async getVideoPlaybackSession(
     videoId: string,
-    preferredSource?: 'auto' | 'bunny' | 'firebase',
+    preferredSource?: VodPreferredPlaybackSource,
   ): Promise<{
     authorized: boolean;
     manifestUrl?: string;
-    playbackSource?: 'bunny' | 'firebase';
+    playbackSource?: VodPlaybackSource;
     hasBunnyStream?: boolean;
     bunnyStatus?: VodStatus;
     title?: string;
@@ -4141,11 +4141,11 @@ export class DataManagerService implements OnDestroy {
     trailerManifestUrl?: string;
   }> {
     const fn = httpsCallable<
-      { videoId: string; preferredSource?: 'auto' | 'bunny' | 'firebase' },
+      { videoId: string; preferredSource?: VodPreferredPlaybackSource },
       {
         authorized: boolean;
         manifestUrl?: string;
-        playbackSource?: 'bunny' | 'firebase';
+        playbackSource?: VodPlaybackSource;
         hasBunnyStream?: boolean;
         bunnyStatus?: VodStatus;
         title?: string;
@@ -4158,7 +4158,7 @@ export class DataManagerService implements OnDestroy {
       }
     >(getFunctions(this.firebaseService.app), 'getVideoPlaybackSession');
     const payload =
-      preferredSource && preferredSource !== 'auto'
+      preferredSource && preferredSource !== VodPreferredPlaybackSource.Auto
         ? { videoId, preferredSource }
         : { videoId };
     const result = await fn(payload);

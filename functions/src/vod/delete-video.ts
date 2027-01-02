@@ -7,6 +7,7 @@ import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import * as logger from 'firebase-functions/logger';
 import * as admin from 'firebase-admin';
 import { assertAdmin, allowedOrigins, recordTombstone, recordDeletionLog } from '../common';
+import { FirestoreCollection } from '../data-model/collections';
 import { DeletionSource, DeletionLogActor } from '../data-model/deletion-logs';
 import { firestoreDocToVideoItem, VideoItemFsDoc, VodStatus } from '../data-model/vod';
 import {
@@ -35,7 +36,7 @@ export const deleteVideoFromCatalog = onCall(
     }
 
     const db = admin.firestore();
-    const videoRef = db.collection('videos').doc(data.videoId);
+    const videoRef = db.collection(FirestoreCollection.Videos).doc(data.videoId);
     const videoSnap = await videoRef.get();
 
     if (videoSnap.exists) {

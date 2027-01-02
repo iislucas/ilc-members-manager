@@ -6,12 +6,14 @@
 
 import * as crypto from 'node:crypto';
 import { describe, it, expect, vi } from 'vitest';
-import { VodStatus } from '../data-model/vod';
+import {
+  VodPlaybackSource,
+  VodPreferredPlaybackSource,
+  VodStatus,
+} from '../data-model/vod';
 import {
   BunnyStreamConfig,
   DEFAULT_BUNNY_TOKEN_TTL_SECONDS,
-  createBunnyTusUploadSignature,
-  createBunnyVideo,
   deleteBunnyVideo,
   fetchBunnyVideoFromUrl,
   getBunnyVideo,
@@ -107,8 +109,8 @@ describe('signBunnyHlsUrl', () => {
       expiresAt,
     });
 
-    // Independently compute expected Bunny HS256 token:
-    // HMAC-SHA256(securityKey, pathAllowed + expires + "token_path=" + pathAllowed)
+    // Independently compute expected Bunny HS256 token matching
+    // BunnyWay/BunnyCDN.TokenAuthentication/nodejs/token.js (`isDirectory: true`).
     const pathAllowed = `/${guid}/`;
     const expectedHmac = crypto
       .createHmac('sha256', securityKey)
@@ -137,7 +139,6 @@ describe('signBunnyHlsUrl', () => {
       tokenReferer: 'https://app.iliqchuan.com/',
     });
 
-    // Alphabetical key order: token_ignore_params, token_path, token_referer
     const signingData =
       'token_ignore_params=true&token_path=/vid-guid/&token_referer=https://app.iliqchuan.com/';
     const expectedHmac = crypto
@@ -166,14 +167,14 @@ describe('resolveVideoPlaybackManifest', () => {
         bunnyUseForPlayback: false,
       },
       SAMPLE_CONFIG,
-      { isAdmin: false, preferredSource: 'bunny' }, // non-admin override must be ignored
+      { isAdmin: false, preferredSource: VodPreferredPlaybackSource.Bunny },
     );
-    expect(result.playbackSource).toBe('firebase');
+    expect(result.playbackSource).toBe(VodPlaybackSource.Firebase);
     expect(result.manifestUrl).toBe(firebaseUrl);
     expect(result.hasBunnyStream).toBe(true);
   });
 
-  it('allows admins to canary-test a staged Bunny video via preferredSource=bunny', () => {
+  it('allows admins to canary-test a staged Bunny video via preferredSource=Bunny', () => {
     const result = resolveVideoPlaybackManifest(
       {
         manifestUrl: firebaseUrl,
@@ -182,9 +183,9 @@ describe('resolveVideoPlaybackManifest', () => {
         bunnyUseForPlayback: false,
       },
       SAMPLE_CONFIG,
-      { isAdmin: true, preferredSource: 'bunny', expiresAt: 1800000000 },
+      { isAdmin: true, preferredSource: VodPreferredPlaybackSource.Bunny, expiresAt: 1800000000 },
     );
-    expect(result.playbackSource).toBe('bunny');
+    expect(result.playbackSource).toBe(VodPlaybackSource.Bunny);
     expect(result.manifestUrl).toContain('vz-abc12345-def.b-cdn.net/bcdn_token=HS256-');
     expect(result.manifestUrl).toContain('/guid-1/playlist.m3u8');
   });
@@ -200,7 +201,7 @@ describe('resolveVideoPlaybackManifest', () => {
       SAMPLE_CONFIG,
       { isAdmin: false, expiresAt: 1800000000 },
     );
-    expect(result.playbackSource).toBe('bunny');
+    expect(result.playbackSource).toBe(VodPlaybackSource.Bunny);
     expect(result.manifestUrl).toContain('/guid-2/playlist.m3u8');
   });
 
@@ -215,7 +216,7 @@ describe('resolveVideoPlaybackManifest', () => {
       SAMPLE_CONFIG,
       { isAdmin: false },
     );
-    expect(result.playbackSource).toBe('firebase');
+    expect(result.playbackSource).toBe(VodPlaybackSource.Firebase);
     expect(result.manifestUrl).toBe(firebaseUrl);
   });
 
@@ -228,9 +229,9 @@ describe('resolveVideoPlaybackManifest', () => {
         bunnyUseForPlayback: true,
       },
       SAMPLE_CONFIG,
-      { isAdmin: true, preferredSource: 'firebase' },
+      { isAdmin: true, preferredSource: VodPreferredPlaybackSource.Firebase },
     );
-    expect(result.playbackSource).toBe('firebase');
+    expect(result.playbackSource).toBe(VodPlaybackSource.Firebase);
     expect(result.manifestUrl).toBe(firebaseUrl);
     expect(result.hasBunnyStream).toBe(true);
   });
@@ -244,15 +245,15 @@ describe('resolveVideoPlaybackManifest', () => {
         bunnyUseForPlayback: true,
       },
       null,
-      { isAdmin: true, preferredSource: 'bunny' },
+      { isAdmin: true, preferredSource: VodPreferredPlaybackSource.Bunny },
     );
-    expect(result.playbackSource).toBe('firebase');
+    expect(result.playbackSource).toBe(VodPlaybackSource.Firebase);
     expect(result.manifestUrl).toBe(firebaseUrl);
     expect(result.hasBunnyStream).toBe(false);
   });
 });
 
-describe('Bunny status, resolution, webhook secret, and TUS helpers', () => {
+describe('Bunny status, resolution, and fail-closed webhook secret helpers', () => {
   it('maps Bunny REST status codes to VodStatus', () => {
     expect(mapBunnyApiStatusToVodStatus(0)).toBe(VodStatus.Queued);
     expect(mapBunnyApiStatusToVodStatus(1)).toBe(VodStatus.Queued);
@@ -274,45 +275,18 @@ describe('Bunny status, resolution, webhook secret, and TUS helpers', () => {
     expect(parseBunnyResolutions(null)).toEqual([]);
   });
 
-  it('verifies webhook secret with constant-time equality', () => {
-    expect(verifyBunnyWebhookSecret(undefined, undefined)).toBe(true);
+  it('verifies webhook secret fail-closed with constant-time equality', () => {
+    expect(verifyBunnyWebhookSecret(undefined, undefined)).toBe(false);
+    expect(verifyBunnyWebhookSecret('', '')).toBe(false);
     expect(verifyBunnyWebhookSecret('my-secret', 'my-secret')).toBe(true);
     expect(verifyBunnyWebhookSecret('my-secret', 'wrong')).toBe(false);
     expect(verifyBunnyWebhookSecret('my-secret', '')).toBe(false);
   });
-
-  it('generates SHA-256 TUS upload signature', () => {
-    const sig = createBunnyTusUploadSignature(
-      { libraryId: '123', apiKey: 'key' },
-      'guid-9',
-      1800000000,
-    );
-    const expected = crypto
-      .createHash('sha256')
-      .update('123key1800000000guid-9')
-      .digest('hex');
-    expect(sig).toBe(expected);
-  });
 });
 
 describe('Bunny REST API wrappers', () => {
-  it('calls createBunnyVideo, fetchBunnyVideoFromUrl, getBunnyVideo, and deleteBunnyVideo with AccessKey header', async () => {
+  it('calls fetchBunnyVideoFromUrl, getBunnyVideo, and deleteBunnyVideo with AccessKey header', async () => {
     const fetchMock = vi.fn();
-
-    fetchMock.mockResolvedValueOnce(
-      new Response(JSON.stringify({ videoLibraryId: 123456, guid: 'g1', title: 'Test', status: 0 }), {
-        status: 200,
-      }),
-    );
-    const created = await createBunnyVideo(SAMPLE_CONFIG, 'Test', { fetchImpl: fetchMock });
-    expect(created.guid).toBe('g1');
-    expect(fetchMock).toHaveBeenLastCalledWith(
-      'https://video.bunnycdn.com/library/123456/videos',
-      expect.objectContaining({
-        method: 'POST',
-        headers: expect.objectContaining({ AccessKey: 'secret-api-key' }),
-      }),
-    );
 
     fetchMock.mockResolvedValueOnce(
       new Response(JSON.stringify({ success: true, id: 'g2' }), { status: 200 }),
@@ -323,6 +297,13 @@ describe('Bunny REST API wrappers', () => {
       fetchMock,
     );
     expect(fetched.id).toBe('g2');
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      'https://video.bunnycdn.com/library/123456/videos/fetch',
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({ AccessKey: 'secret-api-key' }),
+      }),
+    );
 
     fetchMock.mockResolvedValueOnce(new Response('', { status: 404 }));
     expect(await getBunnyVideo(SAMPLE_CONFIG, 'missing', fetchMock)).toBeNull();
@@ -331,6 +312,6 @@ describe('Bunny REST API wrappers', () => {
     expect(await deleteBunnyVideo(SAMPLE_CONFIG, 'missing', fetchMock)).toBe(false);
 
     fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ success: true }), { status: 200 }));
-    expect(await deleteBunnyVideo(SAMPLE_CONFIG, 'g1', fetchMock)).toBe(true);
+    expect(await deleteBunnyVideo(SAMPLE_CONFIG, 'g2', fetchMock)).toBe(true);
   });
 });

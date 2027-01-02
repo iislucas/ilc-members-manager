@@ -23,6 +23,19 @@ export enum VodStatus {
   Failed = 'failed',
 }
 
+// Effective playback backend serving a streaming session.
+export enum VodPlaybackSource {
+  Bunny = 'bunny',
+  Firebase = 'firebase',
+}
+
+// Optional admin override for canary testing Bunny Stream vs Firebase Storage.
+export enum VodPreferredPlaybackSource {
+  Auto = 'auto',
+  Bunny = 'bunny',
+  Firebase = 'firebase',
+}
+
 /** Source origin of an individual video access grant. */
 export enum VideoGrantKind {
   StripePurchase = 'stripe_purchase',
@@ -563,6 +576,13 @@ export function initVideoItem(): VideoItem {
     vodStatus: VodStatus.None,
     manifestUrl: '',
     thumbnailUrl: '',
+    bunnyVideoId: '',
+    bunnyLibraryId: '',
+    bunnyStatus: VodStatus.None,
+    bunnyUseForPlayback: false,
+    bunnyResolutions: [],
+    bunnyError: '',
+    bunnyMigratedAt: '',
     spriteIntervalSeconds: 5,
     spriteWidth: 160,
     spriteHeight: 90,
@@ -577,7 +597,7 @@ export function initVideoItem(): VideoItem {
   };
 }
 
-export type VideoItemFsDoc = Omit<VideoItem, 'docId'> & {
+export type VideoItemFsDoc = Omit<VideoItem, 'docId' | 'lastUpdated'> & {
   lastUpdated: FsTimestamp;
 };
 

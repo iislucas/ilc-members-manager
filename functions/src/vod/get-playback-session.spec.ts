@@ -12,7 +12,14 @@ import {
   GetPlaybackSessionResponse,
   getVideoPlaybackSession,
 } from './get-playback-session';
-import { VideoItem, VodAccessTier, VodStatus, initVideoItem } from '../data-model/vod';
+import {
+  VideoItem,
+  VodAccessTier,
+  VodPlaybackSource,
+  VodPreferredPlaybackSource,
+  VodStatus,
+  initVideoItem,
+} from '../data-model/vod';
 
 interface RunnableCallable {
   run(req: CallableRequest<Partial<GetPlaybackSessionRequest>>): Promise<GetPlaybackSessionResponse>;
@@ -35,10 +42,12 @@ const BUNNY_ENV_JSON = JSON.stringify({
 describe('getVideoPlaybackSession (Bunny Stream integration)', () => {
   let videosStore: Record<string, VideoItem>;
   let aclStore: Record<string, { isAdmin: boolean }>;
+  let globalGrants: Array<{ videoId: string; memberEmail: string; expiresAt?: string }>;
   const origBunnyEnv = process.env['BUNNY_STREAM_CONFIG'];
 
   beforeEach(() => {
     process.env['BUNNY_STREAM_CONFIG'] = BUNNY_ENV_JSON;
+    globalGrants = [];
     videosStore = {
       vid_staged: {
         ...initVideoItem(),
@@ -109,6 +118,20 @@ describe('getVideoPlaybackSession (Bunny Stream integration)', () => {
             })),
           };
         }
+        if (name === 'video_grants') {
+          return {
+            where: vi.fn((_f1: string, _op1: string, videoIdVal: string) => ({
+              where: vi.fn((_f2: string, _op2: string, emailVal: string) => ({
+                get: vi.fn().mockImplementation(async () => {
+                  const matched = globalGrants
+                    .filter((g) => g.videoId === videoIdVal && g.memberEmail === emailVal)
+                    .map((g, idx) => ({ id: `g_${idx}`, data: () => g }));
+                  return { empty: matched.length === 0, docs: matched };
+                }),
+              })),
+            })),
+          };
+        }
         return {
           doc: vi.fn(() => ({
             get: vi.fn().mockResolvedValue({ exists: false, data: () => undefined }),
@@ -137,9 +160,9 @@ describe('getVideoPlaybackSession (Bunny Stream integration)', () => {
     vi.restoreAllMocks();
   });
 
-  it('keeps regular users on Firebase MP4 for staged Bunny videos even if they pass preferredSource=bunny', async () => {
+  it('keeps regular users on Firebase MP4 for staged Bunny videos even if they pass preferredSource=Bunny', async () => {
     const res = await runSession({
-      data: { videoId: 'vid_staged', preferredSource: 'bunny' },
+      data: { videoId: 'vid_staged', preferredSource: VodPreferredPlaybackSource.Bunny },
       auth: {
         uid: 'u1',
         token: { email: 'member@example.com', email_verified: true },
@@ -147,14 +170,14 @@ describe('getVideoPlaybackSession (Bunny Stream integration)', () => {
     } as unknown as CallableRequest<Partial<GetPlaybackSessionRequest>>);
 
     expect(res.authorized).toBe(true);
-    expect(res.playbackSource).toBe('firebase');
+    expect(res.playbackSource).toBe(VodPlaybackSource.Firebase);
     expect(res.manifestUrl).toBe(FIREBASE_MP4);
     expect(res.hasBunnyStream).toBe(true);
   });
 
-  it('allows admins to canary-test a staged Bunny video via preferredSource=bunny (including on Public videos)', async () => {
+  it('allows admins to canary-test a staged Bunny video via preferredSource=Bunny (including on Public videos)', async () => {
     const res = await runSession({
-      data: { videoId: 'vid_staged', preferredSource: 'bunny' },
+      data: { videoId: 'vid_staged', preferredSource: VodPreferredPlaybackSource.Bunny },
       auth: {
         uid: 'u-admin',
         token: { email: 'admin@iliqchuan.com', email_verified: true },
@@ -162,7 +185,7 @@ describe('getVideoPlaybackSession (Bunny Stream integration)', () => {
     } as unknown as CallableRequest<Partial<GetPlaybackSessionRequest>>);
 
     expect(res.authorized).toBe(true);
-    expect(res.playbackSource).toBe('bunny');
+    expect(res.playbackSource).toBe(VodPlaybackSource.Bunny);
     expect(res.manifestUrl).toContain('https://vz-ilc-test.b-cdn.net/bcdn_token=HS256-');
     expect(res.manifestUrl).toContain('/bunny-guid-staged/playlist.m3u8');
   });
@@ -177,12 +200,12 @@ describe('getVideoPlaybackSession (Bunny Stream integration)', () => {
     } as unknown as CallableRequest<Partial<GetPlaybackSessionRequest>>);
 
     expect(bunnyRes.authorized).toBe(true);
-    expect(bunnyRes.playbackSource).toBe('bunny');
+    expect(bunnyRes.playbackSource).toBe(VodPlaybackSource.Bunny);
     expect(bunnyRes.manifestUrl).toContain('/bunny-guid-active/playlist.m3u8');
     expect(bunnyRes.trailerManifestUrl).toContain('/bunny-guid-trailer/playlist.m3u8');
 
     const firebaseRes = await runSession({
-      data: { videoId: 'vid_active', preferredSource: 'firebase' },
+      data: { videoId: 'vid_active', preferredSource: VodPreferredPlaybackSource.Firebase },
       auth: {
         uid: 'u-admin',
         token: { email: 'admin@iliqchuan.com', email_verified: true },
@@ -190,9 +213,35 @@ describe('getVideoPlaybackSession (Bunny Stream integration)', () => {
     } as unknown as CallableRequest<Partial<GetPlaybackSessionRequest>>);
 
     expect(firebaseRes.authorized).toBe(true);
-    expect(firebaseRes.playbackSource).toBe('firebase');
+    expect(firebaseRes.playbackSource).toBe(VodPlaybackSource.Firebase);
     expect(firebaseRes.manifestUrl).toBe(FIREBASE_MP4);
     expect(firebaseRes.trailerManifestUrl).toBe(TRAILER_MP4);
+  });
+
+  it('serves signed Bunny HLS to non-admin users with an active grant and rejects unverified emails', async () => {
+    globalGrants.push({ videoId: 'vid_active', memberEmail: 'member@example.com' });
+
+    const unverifiedRes = await runSession({
+      data: { videoId: 'vid_active' },
+      auth: {
+        uid: 'u-unverified',
+        token: { email: 'member@example.com', email_verified: false },
+      },
+    } as unknown as CallableRequest<Partial<GetPlaybackSessionRequest>>);
+    expect(unverifiedRes.authorized).toBe(false);
+    expect(unverifiedRes.reason).toBe('unauthenticated');
+
+    const grantedRes = await runSession({
+      data: { videoId: 'vid_active', preferredSource: VodPreferredPlaybackSource.Firebase },
+      auth: {
+        uid: 'u-member',
+        token: { email: 'member@example.com', email_verified: true },
+      },
+    } as unknown as CallableRequest<Partial<GetPlaybackSessionRequest>>);
+    expect(grantedRes.authorized).toBe(true);
+    // Non-admin preferredSource=Firebase is ignored; active Bunny stream is served.
+    expect(grantedRes.playbackSource).toBe(VodPlaybackSource.Bunny);
+    expect(grantedRes.manifestUrl).toContain('/bunny-guid-active/playlist.m3u8');
   });
 
   it('gracefully serves Firebase MP4 when BUNNY_STREAM_CONFIG is empty', async () => {
@@ -207,7 +256,7 @@ describe('getVideoPlaybackSession (Bunny Stream integration)', () => {
     } as unknown as CallableRequest<Partial<GetPlaybackSessionRequest>>);
 
     expect(res.authorized).toBe(true);
-    expect(res.playbackSource).toBe('firebase');
+    expect(res.playbackSource).toBe(VodPlaybackSource.Firebase);
     expect(res.manifestUrl).toBe(FIREBASE_MP4);
     expect(res.hasBunnyStream).toBe(false);
   });

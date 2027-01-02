@@ -6,7 +6,9 @@
 
 import { Injectable, signal } from '@angular/core';
 import { VideoItem } from '../../functions/src/data-model/vod';
-import { fixFirebaseHlsUrl } from './utils';
+import { normalizeHlsSegmentCacheKey, resolveHlsUrl } from './utils';
+
+export const OFFLINE_VIDEO_ID_HEADER = 'X-ILC-Video-Id';
 
 export interface OfflineDownloadProgress {
   videoId: string;
@@ -66,26 +68,28 @@ export class VodOfflineStorageService {
       const videoMap: Record<string, { bytes: number; count: number; savedAt: string }> = {};
 
       for (const req of requests) {
+        const res = await cache.match(req);
+        if (!res) continue;
+
         const url = req.url;
-        let vidId = '';
-        const match = url.match(/\/vod\/([^/?#]+)\//) || url.match(/[?&]videoId=([^&#]+)/);
-        if (match && match[1]) {
-          vidId = match[1];
+        let vidId = res.headers.get(OFFLINE_VIDEO_ID_HEADER) || '';
+        if (!vidId) {
+          const match = url.match(/\/vod\/([^/?#]+)\//) || url.match(/[?&]videoId=([^&#]+)/);
+          if (match && match[1]) {
+            vidId = match[1];
+          }
         }
 
-        const res = await cache.match(req);
-        if (res) {
-          const blob = await res.blob();
-          const size = blob.size || 0;
-          totalBytes += size;
+        const blob = await res.blob();
+        const size = blob.size || 0;
+        totalBytes += size;
 
-          if (vidId) {
-            if (!videoMap[vidId]) {
-              videoMap[vidId] = { bytes: 0, count: 0, savedAt: new Date().toISOString() };
-            }
-            videoMap[vidId].bytes += size;
-            videoMap[vidId].count += 1;
+        if (vidId) {
+          if (!videoMap[vidId]) {
+            videoMap[vidId] = { bytes: 0, count: 0, savedAt: new Date().toISOString() };
           }
+          videoMap[vidId].bytes += size;
+          videoMap[vidId].count += 1;
         }
       }
 
@@ -174,9 +178,10 @@ export class VodOfflineStorageService {
           headers: {
             'Content-Type': 'video/mp4',
             'Cache-Control': 'public, max-age=31536000',
+            [OFFLINE_VIDEO_ID_HEADER]: videoId,
           },
         });
-        await cache.put(url, responseToCache);
+        await cache.put(normalizeHlsSegmentCacheKey(url), responseToCache);
         this.updateProgress(videoId, {
           videoId,
           percent: 100,
@@ -193,11 +198,12 @@ export class VodOfflineStorageService {
       const masterRes = await fetch(url, { signal: abortController.signal });
       const masterText = await masterRes.text();
       await cache.put(
-        url,
+        normalizeHlsSegmentCacheKey(url),
         new Response(masterText, {
           headers: {
             'Content-Type': 'application/x-mpegURL',
             'Cache-Control': 'public, max-age=3600',
+            [OFFLINE_VIDEO_ID_HEADER]: videoId,
           },
         }),
       );
@@ -207,8 +213,8 @@ export class VodOfflineStorageService {
       const subPlaylists: string[] = [];
 
       for (const line of lines) {
-        if (line && !line.startsWith('#') && line.endsWith('.m3u8')) {
-          subPlaylists.push(line.startsWith('http') ? line : fixFirebaseHlsUrl(line, url));
+        if (line && !line.startsWith('#') && line.includes('.m3u8')) {
+          subPlaylists.push(resolveHlsUrl(line, url));
         }
       }
 
@@ -220,24 +226,25 @@ export class VodOfflineStorageService {
         const subRes = await fetch(targetPlaylistUrl, { signal: abortController.signal });
         const subText = await subRes.text();
         await cache.put(
-          targetPlaylistUrl,
+          normalizeHlsSegmentCacheKey(targetPlaylistUrl),
           new Response(subText, {
             headers: {
               'Content-Type': 'application/x-mpegURL',
               'Cache-Control': 'public, max-age=3600',
+              [OFFLINE_VIDEO_ID_HEADER]: videoId,
             },
           }),
         );
         const subLines = subText.split('\n').map((l) => l.trim());
         for (const line of subLines) {
-          if (line && !line.startsWith('#') && (line.endsWith('.ts') || line.endsWith('.m4s') || line.endsWith('.mp4'))) {
-            chunkUrls.push(line.startsWith('http') ? line : fixFirebaseHlsUrl(line, targetPlaylistUrl));
+          if (line && !line.startsWith('#') && (line.includes('.ts') || line.includes('.m4s') || line.includes('.mp4'))) {
+            chunkUrls.push(resolveHlsUrl(line, targetPlaylistUrl));
           }
         }
       } else {
         for (const line of lines) {
-          if (line && !line.startsWith('#') && (line.endsWith('.ts') || line.endsWith('.m4s') || line.endsWith('.mp4'))) {
-            chunkUrls.push(line.startsWith('http') ? line : fixFirebaseHlsUrl(line, url));
+          if (line && !line.startsWith('#') && (line.includes('.ts') || line.includes('.m4s') || line.includes('.mp4'))) {
+            chunkUrls.push(resolveHlsUrl(line, url));
           }
         }
       }
@@ -252,8 +259,8 @@ export class VodOfflineStorageService {
       const unCachedChunkIndices: number[] = [];
 
       for (let i = 0; i < chunkUrls.length; i++) {
-        const chunkUrl = chunkUrls[i];
-        const existing = await cache.match(chunkUrl);
+        const cacheKey = normalizeHlsSegmentCacheKey(chunkUrls[i]);
+        const existing = await cache.match(cacheKey);
         if (existing) {
           alreadyCachedCount++;
           const b = await existing.blob();
@@ -292,6 +299,7 @@ export class VodOfflineStorageService {
 
         const idx = unCachedChunkIndices[step];
         const chunkUrl = chunkUrls[idx];
+        const cacheKey = normalizeHlsSegmentCacheKey(chunkUrl);
         const chunkRes = await fetch(chunkUrl, { signal: abortController.signal });
         if (!chunkRes.ok) {
           throw new Error(`Failed to download video chunk (${chunkRes.status})`);
@@ -301,11 +309,12 @@ export class VodOfflineStorageService {
 
         try {
           await cache.put(
-            chunkUrl,
+            cacheKey,
             new Response(chunkBuf, {
               headers: {
                 'Content-Type': 'video/MP2T',
                 'Cache-Control': 'public, max-age=31536000',
+                [OFFLINE_VIDEO_ID_HEADER]: videoId,
               },
             }),
           );
@@ -401,7 +410,12 @@ export class VodOfflineStorageService {
       const requests = await cache.keys();
 
       for (const req of requests) {
-        if (req.url.includes(`/vod/${videoId}/`) || req.url.includes(`videoId=${videoId}`)) {
+        let matches = req.url.includes(`/vod/${videoId}/`) || req.url.includes(`videoId=${videoId}`);
+        if (!matches) {
+          const cached = await cache.match(req);
+          matches = cached?.headers.get(OFFLINE_VIDEO_ID_HEADER) === videoId;
+        }
+        if (matches) {
           await cache.delete(req);
         }
       }

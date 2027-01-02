@@ -12,6 +12,7 @@ import * as logger from 'firebase-functions/logger';
 import * as admin from 'firebase-admin';
 import { FieldValue } from 'firebase-admin/firestore';
 import { assertAdmin, allowedOrigins } from '../common';
+import { FirestoreCollection } from '../data-model/collections';
 import { firestoreDocToUploadItem } from '../data-model/materials';
 import {
   VideoItem,
@@ -24,6 +25,7 @@ import {
 } from '../data-model/vod';
 import {
   bunnyStreamConfig,
+  deleteBunnyVideo,
   fetchBunnyVideoFromUrl,
   readBunnyStreamConfigSafe,
 } from './bunny-stream';
@@ -88,7 +90,7 @@ export const transcodeVideoForVod = onCall(
 
     const db = admin.firestore();
     const uploadRef = db
-      .collection('members')
+      .collection(FirestoreCollection.Members)
       .doc(data.memberDocId)
       .collection('uploads')
       .doc(data.uploadDocId);
@@ -107,7 +109,7 @@ export const transcodeVideoForVod = onCall(
     }
 
     const videoId = data.uploadDocId;
-    const videoRef = db.collection('videos').doc(videoId);
+    const videoRef = db.collection(FirestoreCollection.Videos).doc(videoId);
     const existingSnap = await videoRef.get();
     const existingVideo = existingSnap.exists
       ? firestoreDocToVideoItem(existingSnap)
@@ -201,10 +203,18 @@ export const transcodeVideoForVod = onCall(
     // Keeps Firebase manifestUrl + vodStatus=Ready so playback works immediately while
     // Bunny transcodes into adaptive HLS, then switches automatically once bunnyStatus=Ready.
     if (bunnyConfig?.useForNewUploads && uploadItem.url) {
-      if (updatedVideo.bunnyVideoId) {
+      if (updatedVideo.bunnyVideoId && updatedVideo.bunnyStatus !== VodStatus.Failed) {
         handledByBunny = true;
         jobId = `bunny:${updatedVideo.bunnyVideoId}`;
       } else {
+        // Best-effort cleanup of a previous failed Bunny entry before re-ingesting
+        if (updatedVideo.bunnyVideoId && updatedVideo.bunnyStatus === VodStatus.Failed) {
+          try {
+            await deleteBunnyVideo(bunnyConfig, updatedVideo.bunnyVideoId);
+          } catch (cleanupErr) {
+            logger.warn('Failed to delete previous failed Bunny video before retry:', cleanupErr);
+          }
+        }
         try {
           const fetchRes = await fetchBunnyVideoFromUrl(bunnyConfig, {
             url: uploadItem.url,

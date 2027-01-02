@@ -21,7 +21,7 @@ This guide explains how to set up **Bunny Stream**, safely canary-test 1–2 vid
    - Keep **HLS** enabled with resolutions **360p, 480p, 720p, 1080p** (MP4 fallback can be turned off to save storage).
    - Keep **Original file retention** OFF if you already keep originals or want minimal Bunny storage cost (optional).
 3. In your library's **Security** settings:
-   - Enable **CDN Token Authentication** (Advanced / SHA256 path tokens) so playback URLs expire automatically after 6 hours and cannot be hotlinked.
+   - **Enable CDN Token Authentication (Mandatory for paid/member-gated catalogs):** Because `/videos/{videoId}` catalog metadata is publicly readable, CDN Token Authentication (Advanced `HS256-` path tokens) is required so playback URLs expire automatically after 6 hours and gated videos cannot be hotlinked.
    - Note the **Token Authentication Key** (also visible under the linked Pull Zone → Security → Token Authentication).
    - Verify **CORS** headers include `https://app.iliqchuan.com` (Bunny Stream enables `*` for HLS by default; keep it enabled or whitelist `app.iliqchuan.com`).
 4. In your library's **API** tab, copy:
@@ -47,7 +47,7 @@ All Bunny settings live in a **single** Cloud Secret Manager secret (`BUNNY_STRE
 }
 ```
 
-> **Note:** Before you have a Bunny account, you can initialize the secret to `{}` so Cloud Functions deploy cleanly and continue serving 100% of videos from Firebase Storage.
+> **Note:** Before you have a Bunny account, initialize the secret to `{}` so Cloud Functions deploy cleanly and continue serving 100% of videos from Firebase Storage.
 
 Set the secret with Firebase CLI:
 
@@ -66,13 +66,13 @@ pnpm exec firebase deploy --project ilc-paris-class-tracker \
 
 ### Optional (recommended): Configure the Bunny Stream Webhook
 
-In Bunny Dashboard → your Video Library → **API → Webhook URL**, set:
+`bunnyStreamWebhook` fails closed unless `webhookSecret` is set in `BUNNY_STREAM_CONFIG`. In Bunny Dashboard → your Video Library → **API → Webhook URL**, set:
 
 ```text
 https://us-central1-ilc-paris-class-tracker.cloudfunctions.net/bunnyStreamWebhook?secret=YOUR_WEBHOOK_SECRET
 ```
 
-When Bunny finishes transcoding a video, the webhook automatically verifies the secret, fetches authoritative status + resolutions from Bunny's REST API, and updates the Firestore `/videos/{id}` document. (Even without the webhook, you can sync status anytime with `pnpm run bunny:migrate -- --sync-status --commit`.)
+> **Security note:** Bunny's webhook UI only accepts a URL (no custom headers), so `?secret=...` is passed in the query string. Because Cloud Run HTTP access logs record query strings, treat `webhookSecret` as a rotatable token scoped strictly to triggering status refreshes (the handler always queries Bunny's REST API for authoritative metadata rather than trusting webhook bodies). Even without the webhook, you can sync status anytime with `pnpm run bunny:migrate -- --sync-status --commit`.
 
 ---
 
@@ -96,7 +96,7 @@ When Bunny finishes transcoding a video, the webhook automatically verifies the 
    - Click **Test Bunny HLS** (or open `/videos/<id>?source=bunny`).
    - Verify:
      - Instant startup and adaptive quality selector (`Auto`, `1080p`, `720p`, `480p`, `360p`) in the player gear menu
-     - Seeking, chapter jumping, loop ranges, and watch progress saving
+     - Seeking, chapter jumping, loop ranges, offline download, and watch progress saving
      - Works on desktop Chrome/Firefox AND iOS Safari (native HLS)
      - Non-admin / incognito users still receive the Firebase MP4 URL until you activate the video.
 
@@ -132,13 +132,13 @@ Once you are happy with the canary test:
 
 ## Instant Rollback (Zero Downtime)
 
-As long as the original GCS files have not been deleted, you can roll back individual videos or the entire catalog in seconds:
+As long as the original GCS files have not been deleted, you can roll back individual videos or the entire catalog in seconds (Bunny-only videos whose GCS originals have already been deleted are automatically skipped):
 
 ```bash
 # Roll back specific videos
 pnpm run bunny:migrate -- --rollback --ids=VIDEO_DOC_ID_1 --commit
 
-# Or roll back every video to Firebase Storage immediately
+# Or roll back every video with a Firebase fallback immediately
 pnpm run bunny:migrate -- --rollback --all --commit
 ```
 
@@ -148,7 +148,9 @@ pnpm run bunny:migrate -- --rollback --all --commit
 
 Once Bunny Stream playback has been running smoothly for a couple of weeks and you want to eliminate the remaining ~\$8.60/mo GCS storage cost for raw video files:
 
-1. **Preview** what would be deleted (verifies every video live against Bunny's API and never touches thumbnails or spritesheets):
+> **Before cleaning up GCS originals:** Finalize any custom thumbnails you need via the admin Thumbnail Editor first — once `manifestUrl` is cleared, the GCS raw MP4 is removed (existing saved thumbnails and spritesheets in GCS are preserved untouched).
+
+1. **Preview** what would be deleted (verifies every video live against Bunny's API, skips GCS paths shared by multiple docs, and never touches thumbnails or spritesheets):
    ```bash
    pnpm run bunny:migrate -- --cleanup-gcs --all-active
    ```

@@ -12,7 +12,8 @@
  *   --sync-status         Poll Bunny Stream API and update `bunnyStatus`,
  *                         `bunnyResolutions`, and `bunnyStorageSizeBytes` in Firestore
  *   --activate            Flip `bunnyUseForPlayback: true` for ready Bunny videos
- *   --rollback            Flip `bunnyUseForPlayback: false` (instant Firebase fallback)
+ *   --rollback            Flip `bunnyUseForPlayback: false` (instant Firebase fallback;
+ *                         skips Bunny-only videos with no Firebase `manifestUrl`)
  *   --cleanup-gcs         (Optional, post-soak) Delete verified raw GCS video files
  *                         after confirming Bunny playback is live and healthy
  *
@@ -38,9 +39,16 @@
 
 import * as admin from 'firebase-admin';
 import { FieldValue } from 'firebase-admin/firestore';
-import { VideoItem, VodStatus, firestoreDocToVideoItem } from '../functions/src/data-model/vod';
+import { FirestoreCollection } from '../functions/src/data-model/collections';
+import {
+  VideoItem,
+  VideoItemFsDoc,
+  VodStatus,
+  firestoreDocToVideoItem,
+} from '../functions/src/data-model/vod';
 import {
   BunnyStreamConfig,
+  deleteBunnyVideo,
   fetchBunnyVideoFromUrl,
   getBunnyVideo,
   mapBunnyApiStatusToVodStatus,
@@ -97,10 +105,8 @@ function formatBytes(bytes: number): string {
   return `${val.toFixed(idx >= 2 ? 2 : 0)} ${units[idx]}`;
 }
 
-/**
- * Extracts the GCS object path from a Firebase Storage download URL or `gs://` URI
- * belonging to `bucketName`. Returns `null` if the URL does not point to this bucket.
- */
+// Extracts the GCS object path from a Firebase Storage download URL or `gs://` URI
+// belonging to `bucketName`. Returns `null` if the URL does not point to this bucket.
 export function extractGcsObjectPath(url: string, bucketName: string): string | null {
   if (!url) return null;
   if (url.startsWith(`gs://${bucketName}/`)) {
@@ -127,8 +133,8 @@ export function extractGcsObjectPath(url: string, bucketName: string): string | 
   return null;
 }
 
-/** Safety check: only allow GCS cleanup on actual video files, never thumbnails or spritesheets. */
-function isDeletableVideoObjectPath(objectPath: string): boolean {
+// Safety check: only allow GCS cleanup on actual raw video files, never thumbnails or spritesheets.
+export function isDeletableVideoObjectPath(objectPath: string): boolean {
   const lower = objectPath.toLowerCase();
   if (
     lower.endsWith('.jpg') ||
@@ -151,10 +157,8 @@ function isDeletableVideoObjectPath(objectPath: string): boolean {
   );
 }
 
-/**
- * Loads `BUNNY_STREAM_CONFIG` from `process.env.BUNNY_STREAM_CONFIG` first,
- * falling back to Google Cloud Secret Manager (`BUNNY_STREAM_CONFIG:latest`).
- */
+// Loads `BUNNY_STREAM_CONFIG` from `process.env.BUNNY_STREAM_CONFIG` first,
+// falling back to Google Cloud Secret Manager (`BUNNY_STREAM_CONFIG:latest`).
 async function loadBunnyConfig(): Promise<BunnyStreamConfig | null> {
   const fromEnv = parseBunnyStreamConfig(process.env['BUNNY_STREAM_CONFIG']);
   if (fromEnv) {
@@ -285,12 +289,22 @@ async function runImport(
   videos: VideoItem[],
   config: BunnyStreamConfig,
 ): Promise<void> {
-  let candidates = filterByTargetIds(videos).filter((v) => {
+  const scoped = filterByTargetIds(videos);
+  let skippedHlsCount = 0;
+
+  let candidates = scoped.filter((v) => {
     if (!v.manifestUrl) return false;
-    if (v.manifestUrl.includes('.m3u8')) return false; // skip already-HLS manifests
+    if (v.manifestUrl.includes('.m3u8')) {
+      skippedHlsCount++;
+      return false;
+    }
     if (!v.bunnyVideoId) return true;
     return RETRY_FAILED && v.bunnyStatus === VodStatus.Failed;
   });
+
+  if (skippedHlsCount > 0) {
+    console.log(`[IMPORT] Skipped ${skippedHlsCount} video(s) whose manifestUrl is already an .m3u8 playlist.`);
+  }
 
   if (LARGEST_FIRST) {
     candidates.sort((a, b) => (b.originalSize || 0) - (a.originalSize || 0));
@@ -321,6 +335,18 @@ async function runImport(
     }
 
     try {
+      // On --retry-failed, best-effort remove the previous failed Bunny entry to avoid orphans.
+      if (video.bunnyVideoId && video.bunnyStatus === VodStatus.Failed) {
+        try {
+          await deleteBunnyVideo(config, video.bunnyVideoId);
+        } catch (delErr) {
+          console.warn(
+            `${prefix} WARN — failed to delete previous failed Bunny video ${video.bunnyVideoId}:`,
+            delErr instanceof Error ? delErr.message : delErr,
+          );
+        }
+      }
+
       const fetchRes = await fetchBunnyVideoFromUrl(config, {
         url: downloadUrl,
         title: video.title || video.docId,
@@ -328,7 +354,7 @@ async function runImport(
       if (!fetchRes.id) {
         throw new Error(`Bunny fetch response missing video id: ${JSON.stringify(fetchRes)}`);
       }
-      await db.collection('videos').doc(video.docId).update({
+      const updates: Partial<VideoItemFsDoc> = {
         bunnyVideoId: fetchRes.id,
         bunnyLibraryId: config.libraryId,
         bunnyStatus: VodStatus.Queued,
@@ -336,7 +362,8 @@ async function runImport(
         bunnyMigratedAt: new Date().toISOString(),
         bunnyError: '',
         lastUpdated: FieldValue.serverTimestamp(),
-      });
+      };
+      await db.collection(FirestoreCollection.Videos).doc(video.docId).update(updates);
       queued++;
       console.log(`${prefix} QUEUED -> bunnyVideoId=${fetchRes.id} (staged)`);
     } catch (err) {
@@ -372,58 +399,81 @@ async function runSyncStatus(
   let ready = 0;
   let transcoding = 0;
   let failed = 0;
+  let errors = 0;
 
   await runWithConcurrency(candidates, CONCURRENCY, async (video, idx) => {
     const prefix = `[${idx + 1}/${candidates.length}] ${video.docId} (${video.bunnyVideoId})`;
-    const remote = await getBunnyVideo(config, video.bunnyVideoId!);
-    if (!remote) {
-      console.warn(`${prefix} NOT FOUND in Bunny Stream`);
-      return;
+    try {
+      const remote = await getBunnyVideo(config, video.bunnyVideoId!);
+      if (!remote) {
+        console.warn(`${prefix} NOT FOUND in Bunny Stream`);
+        return;
+      }
+
+      const mapped = mapBunnyApiStatusToVodStatus(remote.status);
+      const resolutions = parseBunnyResolutions(remote.availableResolutions);
+      const bunnyError =
+        mapped === VodStatus.Failed
+          ? remote.transcodingMessages?.find((m) => m.message?.trim())?.message?.trim() ||
+            'Bunny Stream transcoding failed.'
+          : '';
+
+      if (mapped === VodStatus.Ready) ready++;
+      else if (mapped === VodStatus.Failed) failed++;
+      else transcoding++;
+
+      console.log(
+        `${prefix} status=${mapped} (${remote.encodeProgress ?? 0}%) res=[${resolutions.join(',')}] size=${formatBytes(remote.storageSize || 0)}`,
+      );
+
+      if (!COMMIT) return;
+
+      const updates: Partial<VideoItemFsDoc> = {
+        bunnyLibraryId: config.libraryId,
+        bunnyStatus: mapped,
+        bunnyError,
+        lastUpdated: FieldValue.serverTimestamp(),
+      };
+      if (resolutions.length > 0) {
+        updates.bunnyResolutions = resolutions;
+      }
+      if (typeof remote.storageSize === 'number' && remote.storageSize >= 0) {
+        updates.bunnyStorageSizeBytes = remote.storageSize;
+      }
+      if (
+        (!video.durationSeconds || video.durationSeconds <= 0) &&
+        typeof remote.length === 'number' &&
+        remote.length > 0
+      ) {
+        updates.durationSeconds = Math.round(remote.length);
+      }
+      await db.collection(FirestoreCollection.Videos).doc(video.docId).update(updates);
+    } catch (err) {
+      errors++;
+      console.error(`${prefix} ERROR:`, err instanceof Error ? err.message : err);
     }
-
-    const mapped = mapBunnyApiStatusToVodStatus(remote.status);
-    const resolutions = parseBunnyResolutions(remote.availableResolutions);
-    const bunnyError =
-      mapped === VodStatus.Failed
-        ? remote.transcodingMessages?.find((m) => m.message?.trim())?.message?.trim() ||
-          'Bunny Stream transcoding failed.'
-        : '';
-
-    if (mapped === VodStatus.Ready) ready++;
-    else if (mapped === VodStatus.Failed) failed++;
-    else transcoding++;
-
-    console.log(
-      `${prefix} status=${mapped} (${remote.encodeProgress ?? 0}%) res=[${resolutions.join(',')}] size=${formatBytes(remote.storageSize || 0)}`,
-    );
-
-    if (!COMMIT) return;
-
-    const updates: Record<string, unknown> = {
-      bunnyLibraryId: config.libraryId,
-      bunnyStatus: mapped,
-      bunnyError,
-      lastUpdated: FieldValue.serverTimestamp(),
-    };
-    if (resolutions.length > 0) {
-      updates['bunnyResolutions'] = resolutions;
-    }
-    if (typeof remote.storageSize === 'number' && remote.storageSize >= 0) {
-      updates['bunnyStorageSizeBytes'] = remote.storageSize;
-    }
-    if (
-      (!video.durationSeconds || video.durationSeconds <= 0) &&
-      typeof remote.length === 'number' &&
-      remote.length > 0
-    ) {
-      updates['durationSeconds'] = Math.round(remote.length);
-    }
-    await db.collection('videos').doc(video.docId).update(updates);
   });
 
   console.log(
-    `\n[SYNC-STATUS] Done. Ready=${ready}, InProgress=${transcoding}, Failed=${failed}`,
+    `\n[SYNC-STATUS] Done. Ready=${ready}, InProgress=${transcoding}, Failed=${failed}, Errors=${errors}`,
   );
+}
+
+export function selectRollbackCandidates(videos: VideoItem[]): {
+  eligible: VideoItem[];
+  skippedNoFallback: VideoItem[];
+} {
+  const eligible: VideoItem[] = [];
+  const skippedNoFallback: VideoItem[] = [];
+  for (const v of videos) {
+    if (!v.bunnyUseForPlayback) continue;
+    if (v.manifestUrl) {
+      eligible.push(v);
+    } else {
+      skippedNoFallback.push(v);
+    }
+  }
+  return { eligible, skippedNoFallback };
 }
 
 async function runActivateOrRollback(
@@ -438,12 +488,24 @@ async function runActivateOrRollback(
     );
   }
 
-  const candidates = filterByTargetIds(videos).filter((v) => {
-    if (activate) {
-      return Boolean(v.bunnyVideoId) && v.bunnyStatus === VodStatus.Ready && !v.bunnyUseForPlayback;
+  const scoped = filterByTargetIds(videos);
+  let candidates: VideoItem[];
+  if (activate) {
+    candidates = scoped.filter(
+      (v) => Boolean(v.bunnyVideoId) && v.bunnyStatus === VodStatus.Ready && !v.bunnyUseForPlayback,
+    );
+  } else {
+    const { eligible, skippedNoFallback } = selectRollbackCandidates(scoped);
+    candidates = eligible;
+    if (skippedNoFallback.length > 0) {
+      console.warn(
+        `\n[ROLLBACK] WARNING: Skipping ${skippedNoFallback.length} Bunny-only video(s) with no Firebase manifestUrl (cannot roll back after GCS cleanup):`,
+      );
+      for (const s of skippedNoFallback.slice(0, 10)) {
+        console.warn(`  - ${s.docId} (${s.title})`);
+      }
     }
-    return Boolean(v.bunnyUseForPlayback);
-  });
+  }
 
   console.log(
     `\n[${label}] ${candidates.length} video(s) eligible (${COMMIT ? 'COMMIT' : 'DRY-RUN'})`,
@@ -453,10 +515,11 @@ async function runActivateOrRollback(
       console.log(`  DRY-RUN -> ${v.docId} (${v.title}) => bunnyUseForPlayback=${activate}`);
       continue;
     }
-    await db.collection('videos').doc(v.docId).update({
+    const updates: Partial<VideoItemFsDoc> = {
       bunnyUseForPlayback: activate,
       lastUpdated: FieldValue.serverTimestamp(),
-    });
+    };
+    await db.collection(FirestoreCollection.Videos).doc(v.docId).update(updates);
     console.log(`  UPDATED -> ${v.docId} (${v.title}) => bunnyUseForPlayback=${activate}`);
   }
 }
@@ -469,6 +532,15 @@ async function runCleanupGcs(
 ): Promise<void> {
   if (TARGET_IDS.length === 0 && !ALL_ACTIVE) {
     throw new Error('--cleanup-gcs requires either --ids=id1,id2 or --all-active.');
+  }
+
+  // Count how many catalog docs reference each GCS object path so shared objects are never deleted prematurely.
+  const objectRefCounts = new Map<string, number>();
+  for (const v of videos) {
+    const objPath = extractGcsObjectPath(v.manifestUrl || '', bucket.name);
+    if (objPath) {
+      objectRefCounts.set(objPath, (objectRefCounts.get(objPath) || 0) + 1);
+    }
   }
 
   const candidates = filterByTargetIds(videos).filter(
@@ -489,65 +561,93 @@ async function runCleanupGcs(
   }
 
   let deletedCount = 0;
+  let errors = 0;
   let reclaimedBytes = 0;
 
   for (const v of candidates) {
-    const objectPath = extractGcsObjectPath(v.manifestUrl, bucket.name);
-    if (!objectPath || !isDeletableVideoObjectPath(objectPath)) {
-      console.warn(`  SKIP ${v.docId} — manifestUrl is not a deletable raw GCS video path.`);
-      continue;
-    }
-
-    // Live verification against Bunny API before deleting any GCS source bytes
-    const remote = await getBunnyVideo(config, v.bunnyVideoId!);
-    const remoteResolutions = parseBunnyResolutions(remote?.availableResolutions);
-    if (!remote || remote.status !== 4 || remoteResolutions.length === 0) {
-      console.warn(
-        `  SKIP ${v.docId} — Bunny verification failed (status=${remote?.status}, resolutions=${remoteResolutions.join(',')}).`,
-      );
-      continue;
-    }
-
-    const file = bucket.file(objectPath);
-    const [exists] = await file.exists();
-    if (!exists) {
-      console.log(`  ALREADY GONE ${v.docId} (${objectPath})`);
-      if (COMMIT) {
-        await db.collection('videos').doc(v.docId).update({
-          manifestUrl: '',
-          lastUpdated: FieldValue.serverTimestamp(),
-        });
+    try {
+      const objectPath = extractGcsObjectPath(v.manifestUrl, bucket.name);
+      if (!objectPath || !isDeletableVideoObjectPath(objectPath)) {
+        console.warn(`  SKIP ${v.docId} — manifestUrl is not a deletable raw GCS video path.`);
+        continue;
       }
-      continue;
-    }
 
-    const [meta] = await file.getMetadata();
-    const sizeBytes = Number(meta.size || 0);
+      const refCount = objectRefCounts.get(objectPath) || 0;
+      if (refCount > 1) {
+        console.warn(
+          `  SKIP ${v.docId} — GCS object ${objectPath} is referenced by ${refCount} catalog docs.`,
+        );
+        continue;
+      }
 
-    if (!COMMIT) {
-      console.log(
-        `  DRY-RUN -> would delete gs://${bucket.name}/${objectPath} (${formatBytes(sizeBytes)}) [Bunny verified: ${remoteResolutions.join(',')}]`,
-      );
+      // Live verification against Bunny API before deleting any GCS source bytes
+      const remote = await getBunnyVideo(config, v.bunnyVideoId!);
+      const remoteResolutions = parseBunnyResolutions(remote?.availableResolutions);
+      if (!remote || remote.status !== 4 || remoteResolutions.length === 0) {
+        console.warn(
+          `  SKIP ${v.docId} — Bunny verification failed (status=${remote?.status}, resolutions=${remoteResolutions.join(',')}).`,
+        );
+        continue;
+      }
+
+      const file = bucket.file(objectPath);
+      const [exists] = await file.exists();
+      if (!exists) {
+        console.log(`  ALREADY GONE ${v.docId} (${objectPath})`);
+        if (COMMIT) {
+          const updates: Partial<VideoItemFsDoc> = {
+            manifestUrl: '',
+            lastUpdated: FieldValue.serverTimestamp(),
+          };
+          await db.collection(FirestoreCollection.Videos).doc(v.docId).update(updates);
+        }
+        continue;
+      }
+
+      const [meta] = await file.getMetadata();
+      const sizeBytes = Number(meta.size || 0);
+
+      if (!COMMIT) {
+        console.log(
+          `  DRY-RUN -> would delete gs://${bucket.name}/${objectPath} (${formatBytes(sizeBytes)}) [Bunny verified: ${remoteResolutions.join(',')}]`,
+        );
+        reclaimedBytes += sizeBytes;
+        continue;
+      }
+
+      await file.delete();
+      const updates: Partial<VideoItemFsDoc> = {
+        manifestUrl: '',
+        lastUpdated: FieldValue.serverTimestamp(),
+      };
+      await db.collection(FirestoreCollection.Videos).doc(v.docId).update(updates);
+      deletedCount++;
       reclaimedBytes += sizeBytes;
-      continue;
+      console.log(`  DELETED gs://${bucket.name}/${objectPath} (${formatBytes(sizeBytes)})`);
+    } catch (err) {
+      errors++;
+      console.error(`  ERROR ${v.docId}:`, err instanceof Error ? err.message : err);
     }
-
-    await file.delete();
-    await db.collection('videos').doc(v.docId).update({
-      manifestUrl: '',
-      lastUpdated: FieldValue.serverTimestamp(),
-    });
-    deletedCount++;
-    reclaimedBytes += sizeBytes;
-    console.log(`  DELETED gs://${bucket.name}/${objectPath} (${formatBytes(sizeBytes)})`);
   }
 
   console.log(
-    `\n[CLEANUP-GCS] Done. ${COMMIT ? `Deleted=${deletedCount}` : 'Dry-run reclaimable'}, Total=${formatBytes(reclaimedBytes)}`,
+    `\n[CLEANUP-GCS] Done. ${COMMIT ? `Deleted=${deletedCount}` : 'Dry-run reclaimable'}, Errors=${errors}, Total=${formatBytes(reclaimedBytes)}`,
   );
 }
 
 async function main(): Promise<void> {
+  const activeModes = [
+    MODE_IMPORT && '--import',
+    MODE_SYNC && '--sync-status',
+    MODE_ACTIVATE && '--activate',
+    MODE_ROLLBACK && '--rollback',
+    MODE_CLEANUP_GCS && '--cleanup-gcs',
+  ].filter(Boolean) as string[];
+
+  if (activeModes.length > 1) {
+    throw new Error(`Specify at most one mode flag at a time (got: ${activeModes.join(', ')}).`);
+  }
+
   if (!admin.apps.length) {
     admin.initializeApp({
       credential: admin.credential.applicationDefault(),
@@ -558,10 +658,10 @@ async function main(): Promise<void> {
 
   const db = admin.firestore();
   const bucket = admin.storage().bucket(BUCKET_NAME);
-  const snap = await db.collection('videos').get();
+  const snap = await db.collection(FirestoreCollection.Videos).get();
   const videos = snap.docs.map((d) => firestoreDocToVideoItem(d));
 
-  if (!MODE_IMPORT && !MODE_SYNC && !MODE_ACTIVATE && !MODE_ROLLBACK && !MODE_CLEANUP_GCS) {
+  if (activeModes.length === 0) {
     printStatusSummary(videos);
     return;
   }

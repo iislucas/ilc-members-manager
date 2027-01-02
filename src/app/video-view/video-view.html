@@ -133,38 +133,40 @@
 
         <!-- Admin-Only Bunny Stream Canary Test Bar -->
         @if (showAdminPlaybackSourceBar()) {
+          @let bunnyRes = v.bunnyResolutions;
           <div class="admin-playback-source-bar" role="region" aria-label="Admin playback source testing">
             <div class="source-bar-status">
               <span
                 class="source-pill"
-                [class.bunny]="activePlaybackSource() === 'bunny'"
-                [class.firebase]="activePlaybackSource() === 'firebase'"
+                [class.bunny]="activePlaybackSource() === VodPlaybackSource.Bunny"
+                [class.firebase]="activePlaybackSource() === VodPlaybackSource.Firebase"
               >
-                {{ activePlaybackSource() === 'bunny' ? 'Bunny HLS (Adaptive)' : 'Firebase Storage' }}
+                {{ activePlaybackSource() === VodPlaybackSource.Bunny ? 'Bunny HLS (Adaptive)' : 'Firebase Storage' }}
               </span>
               @if (!v.bunnyUseForPlayback) {
                 <span class="source-staged-note">
                   Staged (regular users still on Firebase)
                 </span>
               }
-              @if (v.bunnyResolutions?.length) {
-                <span class="source-resolutions">{{ v.bunnyResolutions?.join(' · ') }}</span>
+              @if (bunnyRes?.length) {
+                <span class="source-resolutions">{{ bunnyRes?.join(' · ') }}</span>
               }
-              @if (playbackSourceSwitchError()) {
-                <span class="source-error">{{ playbackSourceSwitchError() }}</span>
+              @if (playbackSourceSwitchError(); as switchErr) {
+                <span class="source-error" role="alert">{{ switchErr }}</span>
               }
             </div>
             <div class="source-bar-controls">
               <button
                 type="button"
                 class="source-toggle-btn"
-                [class.active]="activePlaybackSource() === 'bunny'"
+                [class.active]="activePlaybackSource() === VodPlaybackSource.Bunny"
+                [attr.aria-pressed]="activePlaybackSource() === VodPlaybackSource.Bunny"
                 [disabled]="isSwitchingPlaybackSource() || !isBunnyReady()"
                 [title]="isBunnyReady() ? 'Stream adaptive HLS from Bunny Stream' : 'Bunny transcoding status: ' + (sessionState()?.bunnyStatus || v.bunnyStatus || 'pending')"
-                (click)="switchPlaybackSource('bunny')"
+                (click)="switchPlaybackSource(VodPlaybackSource.Bunny)"
               >
                 @if (isBunnyReady()) {
-                  Test Bunny HLS
+                  {{ v.bunnyUseForPlayback ? 'Bunny HLS' : 'Test Bunny HLS' }}
                 } @else {
                   Bunny ({{ sessionState()?.bunnyStatus || v.bunnyStatus || 'pending' }})
                 }
@@ -172,10 +174,11 @@
               <button
                 type="button"
                 class="source-toggle-btn"
-                [class.active]="activePlaybackSource() === 'firebase'"
+                [class.active]="activePlaybackSource() === VodPlaybackSource.Firebase"
+                [attr.aria-pressed]="activePlaybackSource() === VodPlaybackSource.Firebase"
                 [disabled]="isSwitchingPlaybackSource() || !v.manifestUrl"
                 title="Compare against original Firebase Storage stream"
-                (click)="switchPlaybackSource('firebase')"
+                (click)="switchPlaybackSource(VodPlaybackSource.Firebase)"
               >
                 Firebase Fallback
               </button>
@@ -285,6 +288,27 @@
             </div>
           }
         }
+      } @else if (sessionState()?.authorized && !sessionState()?.manifestUrl) {
+        <!-- Authorized user, but no playback stream URL is currently available -->
+        <div class="locked-video-screen">
+          @if (v.thumbnailUrl) {
+            <img [src]="v.thumbnailUrl" [alt]="v.title" class="lock-backdrop" />
+          }
+          <div class="lock-overlay">
+            <div class="lock-card">
+              <div class="lock-icon-circle">
+                <app-icon name="error"></app-icon>
+              </div>
+              <h3>Video Stream Temporarily Unavailable</h3>
+              <p>You have access to this video, but its streaming source is not currently available. Please try refreshing or contact support.</p>
+              <div class="lock-actions">
+                <button type="button" class="primary-btn" (click)="loadVideo(v.docId)">
+                  Retry
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
       } @else {
         <!-- Locked Video Gating Screen (when no trailer is playable) -->
         <div class="locked-video-screen">

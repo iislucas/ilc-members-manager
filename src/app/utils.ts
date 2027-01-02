@@ -604,6 +604,33 @@ export function fixFirebaseHlsUrl(
   return reqParsed.toString();
 }
 
+// Resolves a relative HLS sub-playlist or segment URI against its parent playlist URL.
+// Uses Firebase Storage path repair for firebasestorage.googleapis.com URLs and standard
+// RFC URL resolution for CDN hosts such as Bunny Stream.
+export function resolveHlsUrl(
+  line: string,
+  basePlaylistUrl: string,
+): string {
+  if (/^https?:\/\//i.test(line)) {
+    return line;
+  }
+  if (basePlaylistUrl.includes('firebasestorage.googleapis.com')) {
+    return fixFirebaseHlsUrl(line, basePlaylistUrl);
+  }
+  try {
+    return new URL(line, basePlaylistUrl).toString();
+  } catch {
+    return line;
+  }
+}
+
+// Strips ephemeral Bunny CDN directory tokens (`/bcdn_token=.../`) when forming
+// browser CacheStorage keys so rewatching a video across sessions hits the same
+// cached `.ts` segments instead of storing duplicate copies.
+export function normalizeHlsSegmentCacheKey(url: string): string {
+  return url.replace(/\/bcdn_token=[^/]+(?=\/)/, '');
+}
+
 /**
  * Extracts a specific frame from a sprite sheet image at a given timestamp.
  */

@@ -13,14 +13,23 @@
  */
 
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
+import * as logger from 'firebase-functions/logger';
 import * as admin from 'firebase-admin';
 import { allowedOrigins, getMemberByEmail, hasActiveMembership, isActiveInstructor, verifiedAuthEmail } from '../common';
+import { FirestoreCollection } from '../data-model/collections';
 import { Member } from '../data-model/members';
-import { VideoItem, VodAccessTier, VodStatus, firestoreDocToVideoItem, isVideoGrantActive } from '../data-model/vod';
+import { ACL } from '../data-model/system';
+import {
+  VideoItem,
+  VodAccessTier,
+  VodPlaybackSource,
+  VodPreferredPlaybackSource,
+  VodStatus,
+  firestoreDocToVideoItem,
+  isVideoGrantActive,
+} from '../data-model/vod';
 import {
   BunnyStreamConfig,
-  PlaybackSource,
-  PreferredPlaybackSource,
   bunnyStreamConfig,
   readBunnyStreamConfigSafe,
   resolveVideoPlaybackManifest,
@@ -28,17 +37,15 @@ import {
 
 export interface GetPlaybackSessionRequest {
   videoId: string;
-  /**
-   * Optional playback source override for admins canary-testing Bunny Stream
-   * (`'bunny'` or `'firebase'`). Ignored for non-admin callers.
-   */
-  preferredSource?: PreferredPlaybackSource;
+  // Optional playback source override for admins canary-testing Bunny Stream
+  // (`'bunny'` or `'firebase'`). Ignored for non-admin callers.
+  preferredSource?: VodPreferredPlaybackSource;
 }
 
 export interface GetPlaybackSessionResponse {
   authorized: boolean;
   manifestUrl?: string;
-  playbackSource?: PlaybackSource;
+  playbackSource?: VodPlaybackSource;
   hasBunnyStream?: boolean;
   bunnyStatus?: VodStatus;
   title?: string;
@@ -54,16 +61,17 @@ export interface GetPlaybackSessionResponse {
   trailerManifestUrl?: string;
 }
 
-function normalizePreferredSource(raw?: string): PreferredPlaybackSource {
-  if (raw === 'bunny' || raw === 'firebase') return raw;
-  return 'auto';
+function normalizePreferredSource(raw?: string): VodPreferredPlaybackSource {
+  if (raw === VodPreferredPlaybackSource.Bunny) return VodPreferredPlaybackSource.Bunny;
+  if (raw === VodPreferredPlaybackSource.Firebase) return VodPreferredPlaybackSource.Firebase;
+  return VodPreferredPlaybackSource.Auto;
 }
 
 function buildAuthorizedResponse(
   video: VideoItem,
   bunnyConfig: BunnyStreamConfig | null,
   isAdmin: boolean,
-  preferredSource: PreferredPlaybackSource,
+  preferredSource: VodPreferredPlaybackSource,
   trailerManifestUrl: string | undefined,
   includeSeriesMeta = false,
 ): GetPlaybackSessionResponse {
@@ -71,6 +79,20 @@ function buildAuthorizedResponse(
     isAdmin,
     preferredSource,
   });
+
+  const isPublic =
+    video.accessTier === VodAccessTier.Public ||
+    (Array.isArray(video.accessTiers) && video.accessTiers.includes(VodAccessTier.Public));
+  if (
+    resolved.playbackSource === VodPlaybackSource.Bunny &&
+    !isPublic &&
+    !bunnyConfig?.tokenAuthKey
+  ) {
+    logger.warn('Serving gated Bunny Stream video without tokenAuthKey configured', {
+      videoId: video.docId,
+      bunnyVideoId: video.bunnyVideoId,
+    });
+  }
 
   const resp: GetPlaybackSessionResponse = {
     authorized: true,
@@ -101,7 +123,7 @@ export const getVideoPlaybackSession = onCall(
     }
 
     const db = admin.firestore();
-    const videoRef = db.collection('videos').doc(data.videoId);
+    const videoRef = db.collection(FirestoreCollection.Videos).doc(data.videoId);
     const videoSnap = await videoRef.get();
 
     if (!videoSnap.exists) {
@@ -124,7 +146,7 @@ export const getVideoPlaybackSession = onCall(
     let trailerItem: VideoItem | null = null;
     if (video.trailerVideoId) {
       try {
-        const trailerSnap = await db.collection('videos').doc(video.trailerVideoId).get();
+        const trailerSnap = await db.collection(FirestoreCollection.Videos).doc(video.trailerVideoId).get();
         if (trailerSnap.exists) {
           trailerItem = firestoreDocToVideoItem(trailerSnap);
         }
@@ -160,9 +182,10 @@ export const getVideoPlaybackSession = onCall(
     // so regular public traffic incurs zero extra Firestore reads.
     if (tiers.includes(VodAccessTier.Public) || video.accessTier === VodAccessTier.Public) {
       let isAdminForPublic = false;
-      if (email && preferredSource !== 'auto') {
-        const aclDoc = await db.collection('acl').doc(email).get();
-        isAdminForPublic = aclDoc.exists && aclDoc.data()?.isAdmin === true;
+      if (email && preferredSource !== VodPreferredPlaybackSource.Auto) {
+        const aclDoc = await db.collection(FirestoreCollection.Acl).doc(email).get();
+        const aclData = aclDoc.data() as ACL | undefined;
+        isAdminForPublic = aclDoc.exists && aclData?.isAdmin === true;
       }
       return buildAuthorizedResponse(
         video,
@@ -190,8 +213,9 @@ export const getVideoPlaybackSession = onCall(
     }
 
     // 4. Check if admin (admins have access to all videos)
-    const aclDoc = await db.collection('acl').doc(email).get();
-    const isAdmin = aclDoc.exists && aclDoc.data()?.isAdmin === true;
+    const aclDoc = await db.collection(FirestoreCollection.Acl).doc(email).get();
+    const aclData = aclDoc.data() as ACL | undefined;
+    const isAdmin = aclDoc.exists && aclData?.isAdmin === true;
     if (isAdmin) {
       return buildAuthorizedResponse(
         video,
@@ -235,7 +259,7 @@ export const getVideoPlaybackSession = onCall(
               video,
               bunnyConfig,
               false,
-              'auto',
+              VodPreferredPlaybackSource.Auto,
               trailerManifestUrl,
               true,
             );
@@ -247,7 +271,7 @@ export const getVideoPlaybackSession = onCall(
     // Also check global video_grants by email
     for (const targetId of grantTargetIds) {
       const globalGrantsQuery = await db
-        .collection('video_grants')
+        .collection(FirestoreCollection.VideoGrants)
         .where('videoId', '==', targetId)
         .where('memberEmail', '==', email)
         .get();
@@ -262,7 +286,7 @@ export const getVideoPlaybackSession = onCall(
           video,
           bunnyConfig,
           false,
-          'auto',
+          VodPreferredPlaybackSource.Auto,
           trailerManifestUrl,
           true,
         );
@@ -281,15 +305,15 @@ export const getVideoPlaybackSession = onCall(
     );
 
     if (tiers.includes(VodAccessTier.MembersOnly) && isMember) {
-      return buildAuthorizedResponse(video, bunnyConfig, false, 'auto', trailerManifestUrl);
+      return buildAuthorizedResponse(video, bunnyConfig, false, VodPreferredPlaybackSource.Auto, trailerManifestUrl);
     }
 
     if (tiers.includes(VodAccessTier.InstructorsOnly) && isInstructor) {
-      return buildAuthorizedResponse(video, bunnyConfig, false, 'auto', trailerManifestUrl);
+      return buildAuthorizedResponse(video, bunnyConfig, false, VodPreferredPlaybackSource.Auto, trailerManifestUrl);
     }
 
     if (tiers.includes(VodAccessTier.ClassVideoSubscribers) && isClassSubscriber) {
-      return buildAuthorizedResponse(video, bunnyConfig, false, 'auto', trailerManifestUrl);
+      return buildAuthorizedResponse(video, bunnyConfig, false, VodPreferredPlaybackSource.Auto, trailerManifestUrl);
     }
 
     // 7. Not authorized: select the most appropriate reason/action
