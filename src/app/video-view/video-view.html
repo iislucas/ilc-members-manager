@@ -131,6 +131,58 @@
           </div>
         }
 
+        <!-- Admin-Only Bunny Stream Canary Test Bar -->
+        @if (showAdminPlaybackSourceBar()) {
+          <div class="admin-playback-source-bar" role="region" aria-label="Admin playback source testing">
+            <div class="source-bar-status">
+              <span
+                class="source-pill"
+                [class.bunny]="activePlaybackSource() === 'bunny'"
+                [class.firebase]="activePlaybackSource() === 'firebase'"
+              >
+                {{ activePlaybackSource() === 'bunny' ? 'Bunny HLS (Adaptive)' : 'Firebase Storage' }}
+              </span>
+              @if (!v.bunnyUseForPlayback) {
+                <span class="source-staged-note">
+                  Staged (regular users still on Firebase)
+                </span>
+              }
+              @if (v.bunnyResolutions?.length) {
+                <span class="source-resolutions">{{ v.bunnyResolutions?.join(' · ') }}</span>
+              }
+              @if (playbackSourceSwitchError()) {
+                <span class="source-error">{{ playbackSourceSwitchError() }}</span>
+              }
+            </div>
+            <div class="source-bar-controls">
+              <button
+                type="button"
+                class="source-toggle-btn"
+                [class.active]="activePlaybackSource() === 'bunny'"
+                [disabled]="isSwitchingPlaybackSource() || !isBunnyReady()"
+                [title]="isBunnyReady() ? 'Stream adaptive HLS from Bunny Stream' : 'Bunny transcoding status: ' + (sessionState()?.bunnyStatus || v.bunnyStatus || 'pending')"
+                (click)="switchPlaybackSource('bunny')"
+              >
+                @if (isBunnyReady()) {
+                  Test Bunny HLS
+                } @else {
+                  Bunny ({{ sessionState()?.bunnyStatus || v.bunnyStatus || 'pending' }})
+                }
+              </button>
+              <button
+                type="button"
+                class="source-toggle-btn"
+                [class.active]="activePlaybackSource() === 'firebase'"
+                [disabled]="isSwitchingPlaybackSource() || !v.manifestUrl"
+                title="Compare against original Firebase Storage stream"
+                (click)="switchPlaybackSource('firebase')"
+              >
+                Firebase Fallback
+              </button>
+            </div>
+          </div>
+        }
+
         <!-- Active Video Player (Full Video or Trailer) -->
         <app-video-player
           [videoData]="activeVideoData()!"

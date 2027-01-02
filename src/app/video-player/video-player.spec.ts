@@ -5,7 +5,7 @@
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { VideoPlayerComponent } from './video-player';
+import { VideoPlayerComponent, normalizeHlsSegmentCacheKey } from './video-player';
 import { initVideoItem, VodAccessTier, VodStatus } from '../../../functions/src/data-model/vod';
 
 describe('VideoPlayerComponent', () => {
@@ -419,6 +419,20 @@ describe('VideoPlayerComponent', () => {
       const style = component.previewStyle() as Record<string, string>;
       expect(style['background-position']).toBe(`-${5 * 160}px -${1 * 90}px`);
       expect(style['background-size']).toBe('1600px 900px');
+    });
+  });
+
+  describe('normalizeHlsSegmentCacheKey', () => {
+    it('strips ephemeral Bunny bcdn_token path prefix while leaving non-Bunny URLs untouched', () => {
+      const signed =
+        'https://vz-abc.b-cdn.net/bcdn_token=HS256-xyz&token_path=%2Fguid-1%2F&expires=1800000000/guid-1/720p/video0.ts';
+      expect(normalizeHlsSegmentCacheKey(signed)).toBe(
+        'https://vz-abc.b-cdn.net/guid-1/720p/video0.ts',
+      );
+
+      const firebaseUrl =
+        'https://firebasestorage.googleapis.com/v0/b/proj/o/vod%2Fv1%2Fseg0.ts?alt=media';
+      expect(normalizeHlsSegmentCacheKey(firebaseUrl)).toBe(firebaseUrl);
     });
   });
 });

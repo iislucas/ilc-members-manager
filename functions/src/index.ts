@@ -194,6 +194,10 @@ lazy(
   () => require('./vod/on-transcode-finished') as typeof import('./vod/on-transcode-finished'),
   'onTranscodeJobFinished',
 );
+lazy(
+  () => require('./vod/bunny-webhook') as typeof import('./vod/bunny-webhook'),
+  'bunnyStreamWebhook',
+);
 lazy(() => require('./vod/grant-video') as typeof import('./vod/grant-video'), 'grantVideoAccess');
 lazy(
   () => require('./vod/create-vod-checkout-session') as typeof import('./vod/create-vod-checkout-session'),

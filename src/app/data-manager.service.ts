@@ -4123,9 +4123,15 @@ export class DataManagerService implements OnDestroy {
   /**
    * Requests a secure streaming playback session.
    */
-  async getVideoPlaybackSession(videoId: string): Promise<{
+  async getVideoPlaybackSession(
+    videoId: string,
+    preferredSource?: 'auto' | 'bunny' | 'firebase',
+  ): Promise<{
     authorized: boolean;
     manifestUrl?: string;
+    playbackSource?: 'bunny' | 'firebase';
+    hasBunnyStream?: boolean;
+    bunnyStatus?: VodStatus;
     title?: string;
     durationSeconds?: number;
     reason?: 'unauthenticated' | 'subscription_required' | 'instructor_required' | 'class_sub_required' | 'purchase_required';
@@ -4134,18 +4140,28 @@ export class DataManagerService implements OnDestroy {
     trailerVideoId?: string;
     trailerManifestUrl?: string;
   }> {
-    const fn = httpsCallable<{ videoId: string }, {
-      authorized: boolean;
-      manifestUrl?: string;
-      title?: string;
-      durationSeconds?: number;
-      reason?: 'unauthenticated' | 'subscription_required' | 'instructor_required' | 'class_sub_required' | 'purchase_required';
-      priceCents?: number;
-      stripePriceId?: string;
-      trailerVideoId?: string;
-      trailerManifestUrl?: string;
-    }>(getFunctions(this.firebaseService.app), 'getVideoPlaybackSession');
-    const result = await fn({ videoId });
+    const fn = httpsCallable<
+      { videoId: string; preferredSource?: 'auto' | 'bunny' | 'firebase' },
+      {
+        authorized: boolean;
+        manifestUrl?: string;
+        playbackSource?: 'bunny' | 'firebase';
+        hasBunnyStream?: boolean;
+        bunnyStatus?: VodStatus;
+        title?: string;
+        durationSeconds?: number;
+        reason?: 'unauthenticated' | 'subscription_required' | 'instructor_required' | 'class_sub_required' | 'purchase_required';
+        priceCents?: number;
+        stripePriceId?: string;
+        trailerVideoId?: string;
+        trailerManifestUrl?: string;
+      }
+    >(getFunctions(this.firebaseService.app), 'getVideoPlaybackSession');
+    const payload =
+      preferredSource && preferredSource !== 'auto'
+        ? { videoId, preferredSource }
+        : { videoId };
+    const result = await fn(payload);
     return result.data;
   }
 

@@ -54,6 +54,9 @@ import { VodOfflineStorageService } from '../vod-offline-storage.service';
 export interface PlaybackSessionState {
   authorized: boolean;
   manifestUrl?: string;
+  playbackSource?: 'bunny' | 'firebase';
+  hasBunnyStream?: boolean;
+  bunnyStatus?: VodStatus;
   title?: string;
   durationSeconds?: number;
   reason?:
@@ -119,6 +122,29 @@ export class VideoViewComponent implements OnInit {
   errorMessage = signal<string | null>(null);
   purchaseError = signal<string | null>(null);
   purchaseSuccessDismissed = signal<boolean>(false);
+
+  // Admin Bunny Stream Canary Switcher State
+  preferredPlaybackSource = signal<'auto' | 'bunny' | 'firebase'>('auto');
+  isSwitchingPlaybackSource = signal<boolean>(false);
+  playbackSourceSwitchError = signal<string | null>(null);
+
+  activePlaybackSource = computed<'bunny' | 'firebase'>(
+    () => this.sessionState()?.playbackSource || 'firebase',
+  );
+
+  showAdminPlaybackSourceBar = computed(() =>
+    Boolean(
+      this.isAdmin() &&
+      !this.isPlayingTrailer() &&
+      this.sessionState()?.authorized &&
+      (this.sessionState()?.hasBunnyStream || this.video()?.bunnyVideoId),
+    ),
+  );
+
+  isBunnyReady = computed(() => {
+    const status = this.sessionState()?.bunnyStatus ?? this.video()?.bunnyStatus;
+    return status === VodStatus.Ready;
+  });
 
   isSignedIn = computed(() => Boolean(this.firebaseState.user()));
   showPurchaseSuccessBanner = computed(
@@ -333,6 +359,12 @@ export class VideoViewComponent implements OnInit {
     this.isGiftPurchase.set(false);
     this.isGiftModalOpen.set(false);
     this.giftValidationError.set(null);
+    this.playbackSourceSwitchError.set(null);
+
+    const rawUrlSource = this.viewSignals.urlParams?.source?.();
+    const initialSource: 'auto' | 'bunny' | 'firebase' =
+      rawUrlSource === 'bunny' || rawUrlSource === 'firebase' ? rawUrlSource : 'auto';
+    this.preferredPlaybackSource.set(initialSource);
 
     // Scroll back to top when switching videos
     if (typeof window !== 'undefined') {
@@ -368,7 +400,10 @@ export class VideoViewComponent implements OnInit {
       }
 
       // 3. Request Playback Session
-      const session = await this.dataService.getVideoPlaybackSession(id);
+      const session =
+        initialSource !== 'auto'
+          ? await this.dataService.getVideoPlaybackSession(id, initialSource)
+          : await this.dataService.getVideoPlaybackSession(id);
       if (this.videoId() !== id) return;
       this.sessionState.set(session);
 
@@ -405,6 +440,38 @@ export class VideoViewComponent implements OnInit {
       if (this.videoId() === id) {
         this.isLoading.set(false);
       }
+    }
+  }
+
+  /**
+   * Admin-only canary A/B playback source switcher (`bunny` vs `firebase`).
+   * Keeps current playback position and re-fetches a signed session without
+   * affecting any regular users.
+   */
+  async switchPlaybackSource(source: 'bunny' | 'firebase'): Promise<void> {
+    const v = this.video();
+    if (!v || !this.isAdmin() || this.isSwitchingPlaybackSource()) return;
+
+    this.isSwitchingPlaybackSource.set(true);
+    this.playbackSourceSwitchError.set(null);
+    const resumeAt = this.currentPlayerTime();
+    if (resumeAt > 0) {
+      this.initialPositionSeconds.set(resumeAt);
+    }
+
+    try {
+      const session = await this.dataService.getVideoPlaybackSession(v.docId, source);
+      if (this.videoId() !== v.docId) return;
+      this.preferredPlaybackSource.set(source);
+      this.sessionState.set(session);
+      this.streamingStats.set(null);
+    } catch (err: unknown) {
+      console.error('Failed to switch playback source:', err);
+      this.playbackSourceSwitchError.set(
+        err instanceof Error ? err.message : 'Failed to switch playback source.',
+      );
+    } finally {
+      this.isSwitchingPlaybackSource.set(false);
     }
   }
 

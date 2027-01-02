@@ -46,6 +46,7 @@
     "sync:video-products": "pnpm --prefix functions exec ts-node -O '{\"module\": \"commonjs\", \"esModuleInterop\": true}' scripts/sync-video-stripe-products.ts",
     "vimeo:inventory": "pnpm --prefix functions exec ts-node -O '{\"module\": \"commonjs\", \"esModuleInterop\": true}' ../scripts/vimeo-inventory.ts",
     "vimeo:migrate": "pnpm --prefix functions exec ts-node -O '{\"module\": \"commonjs\", \"esModuleInterop\": true}' ../scripts/vimeo-migrate-to-gcs.ts",
+    "bunny:migrate": "pnpm --prefix functions exec ts-node -O '{\"module\": \"commonjs\", \"esModuleInterop\": true}' ../scripts/bunny-migrate-videos.ts",
     "watch": "ng build --watch --configuration development --project ilc-members-manager"
   },
   "prettier": {

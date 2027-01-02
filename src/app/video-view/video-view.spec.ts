@@ -1098,4 +1098,84 @@ describe('VideoViewComponent', () => {
       expect(mockDataService.getVideoPlaybackSession).toHaveBeenCalledWith('v100');
     });
   });
+
+  describe('Admin Bunny Stream Canary Switcher', () => {
+    it('hides the Bunny playback source bar from non-admin users even when Bunny is staged', async () => {
+      mockFirebaseState.user.set({ isAdmin: false, member: { docId: 'm1' } });
+      mockDataService.getVideoById.mockResolvedValue({
+        ...initVideoItem(),
+        docId: 'v100',
+        title: 'Canary Video',
+        accessTier: VodAccessTier.Public,
+        vodStatus: VodStatus.Ready,
+        manifestUrl: 'https://firebasestorage.googleapis.com/v0/b/proj/o/v.mp4?alt=media',
+        bunnyVideoId: 'bunny-guid-1',
+        bunnyStatus: VodStatus.Ready,
+        bunnyUseForPlayback: false,
+      });
+      mockDataService.getVideoPlaybackSession.mockResolvedValue({
+        authorized: true,
+        manifestUrl: 'https://firebasestorage.googleapis.com/v0/b/proj/o/v.mp4?alt=media',
+        playbackSource: 'firebase',
+        hasBunnyStream: true,
+        bunnyStatus: VodStatus.Ready,
+      });
+
+      await component.ngOnInit();
+      fixture.detectChanges();
+
+      const el = fixture.nativeElement as HTMLElement;
+      expect(el.querySelector('.admin-playback-source-bar')).toBeNull();
+    });
+
+    it('renders the admin playback source bar and switches between Bunny HLS and Firebase Fallback', async () => {
+      mockFirebaseState.user.set({ isAdmin: true, member: { docId: 'admin1' } });
+      mockDataService.getVideoById.mockResolvedValue({
+        ...initVideoItem(),
+        docId: 'v100',
+        title: 'Canary Video',
+        accessTier: VodAccessTier.Public,
+        vodStatus: VodStatus.Ready,
+        manifestUrl: 'https://firebasestorage.googleapis.com/v0/b/proj/o/v.mp4?alt=media',
+        bunnyVideoId: 'bunny-guid-1',
+        bunnyStatus: VodStatus.Ready,
+        bunnyUseForPlayback: false,
+        bunnyResolutions: ['360p', '720p', '1080p'],
+      });
+      mockDataService.getVideoPlaybackSession.mockResolvedValueOnce({
+        authorized: true,
+        manifestUrl: 'https://firebasestorage.googleapis.com/v0/b/proj/o/v.mp4?alt=media',
+        playbackSource: 'firebase',
+        hasBunnyStream: true,
+        bunnyStatus: VodStatus.Ready,
+      });
+
+      await component.ngOnInit();
+      fixture.detectChanges();
+
+      const el = fixture.nativeElement as HTMLElement;
+      const bar = el.querySelector('.admin-playback-source-bar');
+      expect(bar).toBeTruthy();
+      expect(bar?.textContent).toContain('Firebase Storage');
+      expect(bar?.textContent).toContain('Staged (regular users still on Firebase)');
+
+      // Switch to Bunny HLS
+      mockDataService.getVideoPlaybackSession.mockResolvedValueOnce({
+        authorized: true,
+        manifestUrl: 'https://vz-test.b-cdn.net/bcdn_token=HS256-abc&expires=999/bunny-guid-1/playlist.m3u8',
+        playbackSource: 'bunny',
+        hasBunnyStream: true,
+        bunnyStatus: VodStatus.Ready,
+      });
+      component.currentPlayerTime.set(42);
+      await component.switchPlaybackSource('bunny');
+      fixture.detectChanges();
+
+      expect(mockDataService.getVideoPlaybackSession).toHaveBeenLastCalledWith('v100', 'bunny');
+      expect(component.activePlaybackSource()).toBe('bunny');
+      expect(component.initialPositionSeconds()).toBe(42);
+      expect(component.activeManifestUrl()).toContain('/bunny-guid-1/playlist.m3u8');
+      expect(bar?.textContent).toContain('Bunny HLS (Adaptive)');
+    });
+  });
 });

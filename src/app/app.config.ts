@@ -365,6 +365,7 @@ export const initPathPatterns = {
   ]),
   [Views.VideoView]: addUrlParams(pathPattern`videos/${pv('videoId')}`, [
     { name: 'purchase_success', ephemeral: true },
+    { name: 'source', ephemeral: true },
   ]),
   [Views.ManageVod]: addUrlParams(pathPattern`manage-vod`, [
     'q', 'status', 'featured', 'accessTier', 'listing', 'year', 'instructorId', 'videoId',

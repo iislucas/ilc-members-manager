@@ -10,8 +10,9 @@
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import * as logger from 'firebase-functions/logger';
 import * as admin from 'firebase-admin';
+import { FieldValue } from 'firebase-admin/firestore';
 import { assertAdmin, allowedOrigins } from '../common';
-import { UploadItem, firestoreDocToUploadItem } from '../data-model/materials';
+import { firestoreDocToUploadItem } from '../data-model/materials';
 import {
   VideoItem,
   VideoInstructorRef,
@@ -21,6 +22,11 @@ import {
   firestoreDocToVideoItem,
   buildVideoInstructorFields,
 } from '../data-model/vod';
+import {
+  bunnyStreamConfig,
+  fetchBunnyVideoFromUrl,
+  readBunnyStreamConfigSafe,
+} from './bunny-stream';
 
 export interface TranscodeVideoRequest {
   uploadDocId: string;
@@ -67,7 +73,7 @@ export interface TranscodeVideoRequest {
 }
 
 export const transcodeVideoForVod = onCall(
-  { cors: allowedOrigins },
+  { cors: allowedOrigins, secrets: [bunnyStreamConfig] },
   async (request) => {
     logger.info('transcodeVideoForVod called', request.data);
     const adminMember = await assertAdmin(request);
@@ -188,155 +194,200 @@ export const transcodeVideoForVod = onCall(
     };
 
     let jobId = `job-${Date.now()}`;
+    const bunnyConfig = readBunnyStreamConfigSafe();
+    let handledByBunny = false;
 
-    // Attempt Google Cloud Transcoder job creation if configured
-    try {
-      if (
-        process.env.NODE_ENV === 'production' ||
-        process.env.ENABLE_GCP_TRANSCODER === 'true'
-      ) {
-        const { TranscoderServiceClient } = await import(
-          '@google-cloud/video-transcoder'
-        );
-        const transcoderClient = new TranscoderServiceClient();
-        const projectId = process.env.GCLOUD_PROJECT || 'ilc-members-manager';
-        const location = 'us-central1';
-
-        const rawStoragePath =
-          uploadItem.storagePath ||
-          `members/${data.memberDocId}/materials/originals/${data.uploadDocId}/original`;
-        const bucketName =
-          admin.storage().bucket().name || `${projectId}.appspot.com`;
-        const inputUri = `gs://${bucketName}/${rawStoragePath}`;
-        const outputUri = `gs://${bucketName}/vod/${videoId}/`;
-
-        const [job] = await transcoderClient.createJob({
-          parent: transcoderClient.locationPath(projectId, location),
-          job: {
-            inputUri,
-            outputUri,
-            config: {
-              elementaryStreams: [
-                {
-                  key: 'video-stream-1080p',
-                  videoStream: {
-                    h264: {
-                      heightPixels: 1080,
-                      bitrateBps: 4500000,
-                      frameRate: 30,
-                    },
-                  },
-                },
-                {
-                  key: 'video-stream-720p',
-                  videoStream: {
-                    h264: {
-                      heightPixels: 720,
-                      bitrateBps: 2200000,
-                      frameRate: 30,
-                    },
-                  },
-                },
-                {
-                  key: 'video-stream-360p',
-                  videoStream: {
-                    h264: {
-                      heightPixels: 360,
-                      bitrateBps: 800000,
-                      frameRate: 30,
-                    },
-                  },
-                },
-                {
-                  key: 'audio-stream0',
-                  audioStream: {
-                    codec: 'aac',
-                    bitrateBps: 128000,
-                    channelCount: 2,
-                  },
-                },
-              ],
-              muxStreams: [
-                {
-                  key: 'sd',
-                  fileName: 'sd.m3u8',
-                  container: 'ts',
-                  elementaryStreams: ['video-stream-360p', 'audio-stream0'],
-                  segmentSettings: {
-                    segmentDuration: {
-                      seconds: 6,
-                    },
-                  },
-                },
-                {
-                  key: 'hd',
-                  fileName: 'hd.m3u8',
-                  container: 'ts',
-                  elementaryStreams: ['video-stream-720p', 'audio-stream0'],
-                  segmentSettings: {
-                    segmentDuration: {
-                      seconds: 6,
-                    },
-                  },
-                },
-                {
-                  key: 'fhd',
-                  fileName: 'fhd.m3u8',
-                  container: 'ts',
-                  elementaryStreams: ['video-stream-1080p', 'audio-stream0'],
-                  segmentSettings: {
-                    segmentDuration: {
-                      seconds: 6,
-                    },
-                  },
-                },
-              ],
-              manifests: [
-                {
-                  fileName: 'manifest.m3u8',
-                  type: 'HLS',
-                  muxStreams: ['sd', 'hd', 'fhd'],
-                },
-              ],
-              spriteSheets: [
-                {
-                  format: 'jpeg',
-                  filePrefix: 'sprite@',
-                  spriteWidthPixels: 160,
-                  spriteHeightPixels: 90,
-                  columnCount: 10,
-                  rowCount: 10,
-                  interval: {
-                    seconds: 5,
-                  },
-                },
-              ],
-            },
-          },
-        });
-
-        if (job && job.name) {
-          jobId = job.name;
+    // Optional Bunny Stream ingestion for newly published videos.
+    // Keeps Firebase manifestUrl + vodStatus=Ready so playback works immediately while
+    // Bunny transcodes into adaptive HLS, then switches automatically once bunnyStatus=Ready.
+    if (bunnyConfig?.useForNewUploads && uploadItem.url) {
+      if (updatedVideo.bunnyVideoId) {
+        handledByBunny = true;
+        jobId = `bunny:${updatedVideo.bunnyVideoId}`;
+      } else {
+        try {
+          const fetchRes = await fetchBunnyVideoFromUrl(bunnyConfig, {
+            url: uploadItem.url,
+            title: updatedVideo.title,
+          });
+          if (fetchRes.id) {
+            updatedVideo.bunnyVideoId = fetchRes.id;
+            updatedVideo.bunnyLibraryId = bunnyConfig.libraryId;
+            updatedVideo.bunnyStatus = VodStatus.Queued;
+            updatedVideo.bunnyUseForPlayback = true;
+            updatedVideo.bunnyMigratedAt = nowIso;
+            updatedVideo.bunnyError = '';
+            jobId = `bunny:${fetchRes.id}`;
+            handledByBunny = true;
+            logger.info('Queued new VOD video in Bunny Stream', {
+              videoId,
+              bunnyVideoId: fetchRes.id,
+            });
+          } else {
+            logger.warn('Bunny Stream fetch did not return a video id; keeping Firebase playback', {
+              videoId,
+              fetchRes,
+            });
+          }
+        } catch (err) {
+          logger.warn(
+            'Bunny Stream ingestion failed for new upload; keeping Firebase playback:',
+            err,
+          );
         }
       }
-    } catch (err) {
-      logger.warn(
-        'GCP Transcoder API invocation skipped or failed, using simulation/ready mode:',
-        err,
-      );
     }
 
-    // Update status to Transcoding with Job ID (or Ready in dev/emulator if already available)
+    // Attempt Google Cloud Transcoder job creation if not handled by Bunny and explicitly configured
+    if (!handledByBunny) {
+      try {
+        if (
+          process.env.NODE_ENV === 'production' ||
+          process.env.ENABLE_GCP_TRANSCODER === 'true'
+        ) {
+          const { TranscoderServiceClient } = await import(
+            '@google-cloud/video-transcoder'
+          );
+          const transcoderClient = new TranscoderServiceClient();
+          const projectId = process.env.GCLOUD_PROJECT || 'ilc-members-manager';
+          const location = 'us-central1';
+
+          const rawStoragePath =
+            uploadItem.storagePath ||
+            `members/${data.memberDocId}/materials/originals/${data.uploadDocId}/original`;
+          const bucketName =
+            admin.storage().bucket().name || `${projectId}.appspot.com`;
+          const inputUri = `gs://${bucketName}/${rawStoragePath}`;
+          const outputUri = `gs://${bucketName}/vod/${videoId}/`;
+
+          const [job] = await transcoderClient.createJob({
+            parent: transcoderClient.locationPath(projectId, location),
+            job: {
+              inputUri,
+              outputUri,
+              config: {
+                elementaryStreams: [
+                  {
+                    key: 'video-stream-1080p',
+                    videoStream: {
+                      h264: {
+                        heightPixels: 1080,
+                        bitrateBps: 4500000,
+                        frameRate: 30,
+                      },
+                    },
+                  },
+                  {
+                    key: 'video-stream-720p',
+                    videoStream: {
+                      h264: {
+                        heightPixels: 720,
+                        bitrateBps: 2200000,
+                        frameRate: 30,
+                      },
+                    },
+                  },
+                  {
+                    key: 'video-stream-360p',
+                    videoStream: {
+                      h264: {
+                        heightPixels: 360,
+                        bitrateBps: 800000,
+                        frameRate: 30,
+                      },
+                    },
+                  },
+                  {
+                    key: 'audio-stream0',
+                    audioStream: {
+                      codec: 'aac',
+                      bitrateBps: 128000,
+                      channelCount: 2,
+                    },
+                  },
+                ],
+                muxStreams: [
+                  {
+                    key: 'sd',
+                    fileName: 'sd.m3u8',
+                    container: 'ts',
+                    elementaryStreams: ['video-stream-360p', 'audio-stream0'],
+                    segmentSettings: {
+                      segmentDuration: {
+                        seconds: 6,
+                      },
+                    },
+                  },
+                  {
+                    key: 'hd',
+                    fileName: 'hd.m3u8',
+                    container: 'ts',
+                    elementaryStreams: ['video-stream-720p', 'audio-stream0'],
+                    segmentSettings: {
+                      segmentDuration: {
+                        seconds: 6,
+                      },
+                    },
+                  },
+                  {
+                    key: 'fhd',
+                    fileName: 'fhd.m3u8',
+                    container: 'ts',
+                    elementaryStreams: ['video-stream-1080p', 'audio-stream0'],
+                    segmentSettings: {
+                      segmentDuration: {
+                        seconds: 6,
+                      },
+                    },
+                  },
+                ],
+                manifests: [
+                  {
+                    fileName: 'manifest.m3u8',
+                    type: 'HLS',
+                    muxStreams: ['sd', 'hd', 'fhd'],
+                  },
+                ],
+                spriteSheets: [
+                  {
+                    format: 'jpeg',
+                    filePrefix: 'sprite@',
+                    spriteWidthPixels: 160,
+                    spriteHeightPixels: 90,
+                    columnCount: 10,
+                    rowCount: 10,
+                    interval: {
+                      seconds: 5,
+                    },
+                  },
+                ],
+              },
+            },
+          });
+
+          if (job && job.name) {
+            jobId = job.name;
+          }
+        }
+      } catch (err) {
+        logger.warn(
+          'GCP Transcoder API invocation skipped or failed, using simulation/ready mode:',
+          err,
+        );
+      }
+    }
+
+    // Update status to Transcoding with Job ID (or Ready when immediate playback is available)
     updatedVideo.vodJobId = jobId;
     updatedVideo.vodStatus =
-      process.env.USE_EMULATOR === 'true' || !process.env.ENABLE_GCP_TRANSCODER
+      handledByBunny || process.env.USE_EMULATOR === 'true' || !process.env.ENABLE_GCP_TRANSCODER
         ? VodStatus.Ready
         : VodStatus.Transcoding;
 
     const { docId: _omittedDocId, ...videoPayload } = updatedVideo;
     await videoRef.set({
       ...videoPayload,
-      lastUpdated: admin.firestore.FieldValue.serverTimestamp(),
+      lastUpdated: FieldValue.serverTimestamp(),
     });
 
     // Update source upload record with VOD tracking status
@@ -353,6 +404,7 @@ export const transcodeVideoForVod = onCall(
       videoId,
       vodStatus: updatedVideo.vodStatus,
       jobId,
+      bunnyVideoId: updatedVideo.bunnyVideoId,
     };
   },
 );

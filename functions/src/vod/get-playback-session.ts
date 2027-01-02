@@ -13,19 +13,34 @@
  */
 
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
-import * as logger from 'firebase-functions/logger';
 import * as admin from 'firebase-admin';
 import { allowedOrigins, getMemberByEmail, hasActiveMembership, isActiveInstructor, verifiedAuthEmail } from '../common';
 import { Member } from '../data-model/members';
 import { VideoItem, VodAccessTier, VodStatus, firestoreDocToVideoItem, isVideoGrantActive } from '../data-model/vod';
+import {
+  BunnyStreamConfig,
+  PlaybackSource,
+  PreferredPlaybackSource,
+  bunnyStreamConfig,
+  readBunnyStreamConfigSafe,
+  resolveVideoPlaybackManifest,
+} from './bunny-stream';
 
 export interface GetPlaybackSessionRequest {
   videoId: string;
+  /**
+   * Optional playback source override for admins canary-testing Bunny Stream
+   * (`'bunny'` or `'firebase'`). Ignored for non-admin callers.
+   */
+  preferredSource?: PreferredPlaybackSource;
 }
 
 export interface GetPlaybackSessionResponse {
   authorized: boolean;
   manifestUrl?: string;
+  playbackSource?: PlaybackSource;
+  hasBunnyStream?: boolean;
+  bunnyStatus?: VodStatus;
   title?: string;
   durationSeconds?: number;
   reason?: 'unauthenticated' | 'subscription_required' | 'instructor_required' | 'class_sub_required' | 'purchase_required';
@@ -39,8 +54,46 @@ export interface GetPlaybackSessionResponse {
   trailerManifestUrl?: string;
 }
 
+function normalizePreferredSource(raw?: string): PreferredPlaybackSource {
+  if (raw === 'bunny' || raw === 'firebase') return raw;
+  return 'auto';
+}
+
+function buildAuthorizedResponse(
+  video: VideoItem,
+  bunnyConfig: BunnyStreamConfig | null,
+  isAdmin: boolean,
+  preferredSource: PreferredPlaybackSource,
+  trailerManifestUrl: string | undefined,
+  includeSeriesMeta = false,
+): GetPlaybackSessionResponse {
+  const resolved = resolveVideoPlaybackManifest(video, bunnyConfig, {
+    isAdmin,
+    preferredSource,
+  });
+
+  const resp: GetPlaybackSessionResponse = {
+    authorized: true,
+    manifestUrl: resolved.manifestUrl,
+    playbackSource: resolved.playbackSource,
+    hasBunnyStream: resolved.hasBunnyStream,
+    bunnyStatus: video.bunnyStatus,
+    title: video.title,
+    durationSeconds: video.durationSeconds,
+    trailerVideoId: video.trailerVideoId || undefined,
+    trailerManifestUrl,
+  };
+
+  if (includeSeriesMeta) {
+    resp.seriesId = video.seriesId || undefined;
+    resp.seriesTitle = video.seriesTitle || undefined;
+  }
+
+  return resp;
+}
+
 export const getVideoPlaybackSession = onCall(
-  { cors: allowedOrigins },
+  { cors: allowedOrigins, secrets: [bunnyStreamConfig] },
   async (request): Promise<GetPlaybackSessionResponse> => {
     const data = request.data as GetPlaybackSessionRequest;
     if (!data || !data.videoId) {
@@ -64,19 +117,30 @@ export const getVideoPlaybackSession = onCall(
       );
     }
 
-    // Optional trailer lookup
-    let trailerManifestUrl: string | undefined = undefined;
+    const bunnyConfig = readBunnyStreamConfigSafe();
+    const preferredSource = normalizePreferredSource(data.preferredSource);
+
+    // Optional trailer lookup (resolved lazily once we know whether caller is admin)
+    let trailerItem: VideoItem | null = null;
     if (video.trailerVideoId) {
       try {
         const trailerSnap = await db.collection('videos').doc(video.trailerVideoId).get();
         if (trailerSnap.exists) {
-          const trailerItem = firestoreDocToVideoItem(trailerSnap);
-          trailerManifestUrl = trailerItem.manifestUrl || undefined;
+          trailerItem = firestoreDocToVideoItem(trailerSnap);
         }
       } catch {
         // Trailer lookup is non-blocking
       }
     }
+
+    const resolveTrailerUrl = (isAdmin: boolean): string | undefined => {
+      if (!trailerItem) return undefined;
+      const resolved = resolveVideoPlaybackManifest(trailerItem, bunnyConfig, {
+        isAdmin,
+        preferredSource,
+      });
+      return resolved.manifestUrl || undefined;
+    };
 
     // 1. Collect all enabled access tiers
     const tiers: VodAccessTier[] = Array.isArray(video.accessTiers) && video.accessTiers.length > 0
@@ -89,20 +153,27 @@ export const getVideoPlaybackSession = onCall(
       (video.priceCents && video.priceCents > 0),
     );
 
-    // 2. Public tier is accessible to all viewers (including unauthenticated)
+    const email = verifiedAuthEmail(request);
+
+    // 2. Public tier is accessible to all viewers (including unauthenticated).
+    // Only check admin ACL when a signed-in user requests a canary source override
+    // so regular public traffic incurs zero extra Firestore reads.
     if (tiers.includes(VodAccessTier.Public) || video.accessTier === VodAccessTier.Public) {
-      return {
-        authorized: true,
-        manifestUrl: video.manifestUrl,
-        title: video.title,
-        durationSeconds: video.durationSeconds,
-        trailerVideoId: video.trailerVideoId || undefined,
-        trailerManifestUrl,
-      };
+      let isAdminForPublic = false;
+      if (email && preferredSource !== 'auto') {
+        const aclDoc = await db.collection('acl').doc(email).get();
+        isAdminForPublic = aclDoc.exists && aclDoc.data()?.isAdmin === true;
+      }
+      return buildAuthorizedResponse(
+        video,
+        bunnyConfig,
+        isAdminForPublic,
+        preferredSource,
+        resolveTrailerUrl(isAdminForPublic),
+      );
     }
 
     // 3. Gated tiers require authentication with a verified email
-    const email = verifiedAuthEmail(request);
     if (!email) {
       return {
         authorized: false,
@@ -114,7 +185,7 @@ export const getVideoPlaybackSession = onCall(
         seriesPriceCents: video.seriesPriceCents,
         seriesStripePriceId: video.seriesStripePriceId || undefined,
         trailerVideoId: video.trailerVideoId || undefined,
-        trailerManifestUrl,
+        trailerManifestUrl: resolveTrailerUrl(false),
       };
     }
 
@@ -122,15 +193,16 @@ export const getVideoPlaybackSession = onCall(
     const aclDoc = await db.collection('acl').doc(email).get();
     const isAdmin = aclDoc.exists && aclDoc.data()?.isAdmin === true;
     if (isAdmin) {
-      return {
-        authorized: true,
-        manifestUrl: video.manifestUrl,
-        title: video.title,
-        durationSeconds: video.durationSeconds,
-        trailerVideoId: video.trailerVideoId || undefined,
-        trailerManifestUrl,
-      };
+      return buildAuthorizedResponse(
+        video,
+        bunnyConfig,
+        true,
+        preferredSource,
+        resolveTrailerUrl(true),
+      );
     }
+
+    const trailerManifestUrl = resolveTrailerUrl(false);
 
     let member: Member | null = null;
     try {
@@ -159,16 +231,14 @@ export const getVideoPlaybackSession = onCall(
         if (grantSnap.exists) {
           const grantData = grantSnap.data();
           if (isVideoGrantActive({ expiresAt: grantData?.expiresAt })) {
-            return {
-              authorized: true,
-              manifestUrl: video.manifestUrl,
-              title: video.title,
-              durationSeconds: video.durationSeconds,
-              seriesId: video.seriesId || undefined,
-              seriesTitle: video.seriesTitle || undefined,
-              trailerVideoId: video.trailerVideoId || undefined,
+            return buildAuthorizedResponse(
+              video,
+              bunnyConfig,
+              false,
+              'auto',
               trailerManifestUrl,
-            };
+              true,
+            );
           }
         }
       }
@@ -188,16 +258,14 @@ export const getVideoPlaybackSession = onCall(
         isVideoGrantActive({ expiresAt: d.data()?.expiresAt }),
       );
       if (hasActiveGrant) {
-        return {
-          authorized: true,
-          manifestUrl: video.manifestUrl,
-          title: video.title,
-          durationSeconds: video.durationSeconds,
-          seriesId: video.seriesId || undefined,
-          seriesTitle: video.seriesTitle || undefined,
-          trailerVideoId: video.trailerVideoId || undefined,
+        return buildAuthorizedResponse(
+          video,
+          bunnyConfig,
+          false,
+          'auto',
           trailerManifestUrl,
-        };
+          true,
+        );
       }
     }
 
@@ -213,36 +281,15 @@ export const getVideoPlaybackSession = onCall(
     );
 
     if (tiers.includes(VodAccessTier.MembersOnly) && isMember) {
-      return {
-        authorized: true,
-        manifestUrl: video.manifestUrl,
-        title: video.title,
-        durationSeconds: video.durationSeconds,
-        trailerVideoId: video.trailerVideoId || undefined,
-        trailerManifestUrl,
-      };
+      return buildAuthorizedResponse(video, bunnyConfig, false, 'auto', trailerManifestUrl);
     }
 
     if (tiers.includes(VodAccessTier.InstructorsOnly) && isInstructor) {
-      return {
-        authorized: true,
-        manifestUrl: video.manifestUrl,
-        title: video.title,
-        durationSeconds: video.durationSeconds,
-        trailerVideoId: video.trailerVideoId || undefined,
-        trailerManifestUrl,
-      };
+      return buildAuthorizedResponse(video, bunnyConfig, false, 'auto', trailerManifestUrl);
     }
 
     if (tiers.includes(VodAccessTier.ClassVideoSubscribers) && isClassSubscriber) {
-      return {
-        authorized: true,
-        manifestUrl: video.manifestUrl,
-        title: video.title,
-        durationSeconds: video.durationSeconds,
-        trailerVideoId: video.trailerVideoId || undefined,
-        trailerManifestUrl,
-      };
+      return buildAuthorizedResponse(video, bunnyConfig, false, 'auto', trailerManifestUrl);
     }
 
     // 7. Not authorized: select the most appropriate reason/action

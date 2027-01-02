@@ -96,6 +96,16 @@ export type VideoItem = {
   vimeoSourceId?: string; // Original Vimeo video ID if imported
   vimeoLink?: string; // Original Vimeo URL if imported
 
+  // Bunny Stream Hosting & Adaptive HLS Migration Metadata
+  bunnyVideoId?: string; // Bunny Stream video GUID
+  bunnyLibraryId?: string; // Bunny Stream Video Library ID
+  bunnyStatus?: VodStatus; // Encoding status inside Bunny Stream
+  bunnyUseForPlayback?: boolean; // Per-video cutover switch (false = staged canary; true = active for all users)
+  bunnyResolutions?: string[]; // Encoded HLS renditions reported by Bunny (e.g. ['360p', '480p', '720p', '1080p'])
+  bunnyStorageSizeBytes?: number; // Encoded storage footprint in Bunny Stream
+  bunnyError?: string; // Last Bunny fetch/encoding error if failed
+  bunnyMigratedAt?: string; // ISO timestamp when video was imported into Bunny Stream
+
   // Media Endpoints
   manifestUrl: string; // HLS master manifest (protected/CDN URL)
   thumbnailUrl: string; // Public CDN URL for poster image
@@ -614,6 +624,14 @@ export function firestoreDocToVideoItem(doc: GenericFsDoc): VideoItem {
     forVodSeriesTitle: data.forVodSeriesTitle || seriesTitle,
     vimeoSourceId: data.vimeoSourceId || '',
     vimeoLink: data.vimeoLink || '',
+    bunnyVideoId: typeof data.bunnyVideoId === 'string' ? data.bunnyVideoId.trim() : '',
+    bunnyLibraryId: typeof data.bunnyLibraryId === 'string' ? data.bunnyLibraryId.trim() : '',
+    bunnyStatus: data.bunnyStatus || VodStatus.None,
+    bunnyUseForPlayback: Boolean(data.bunnyUseForPlayback),
+    bunnyResolutions: Array.isArray(data.bunnyResolutions) ? data.bunnyResolutions : [],
+    bunnyStorageSizeBytes: typeof data.bunnyStorageSizeBytes === 'number' ? data.bunnyStorageSizeBytes : undefined,
+    bunnyError: typeof data.bunnyError === 'string' ? data.bunnyError : '',
+    bunnyMigratedAt: typeof data.bunnyMigratedAt === 'string' ? data.bunnyMigratedAt : '',
     vodStatus: data.vodStatus || VodStatus.None,
     spriteColumnCount: typeof data.spriteColumnCount === 'number' ? data.spriteColumnCount : 5,
     spriteRowCount: typeof data.spriteRowCount === 'number' ? data.spriteRowCount : 5,

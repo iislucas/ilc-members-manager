@@ -7,15 +7,23 @@
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import * as logger from 'firebase-functions/logger';
 import * as admin from 'firebase-admin';
+import { FieldValue } from 'firebase-admin/firestore';
 import { assertAdmin, allowedOrigins } from '../common';
-import { VideoItem, VodStatus, firestoreDocToVideoItem } from '../data-model/vod';
+import { VodStatus, firestoreDocToVideoItem } from '../data-model/vod';
+import {
+  bunnyStreamConfig,
+  getBunnyVideo,
+  mapBunnyApiStatusToVodStatus,
+  parseBunnyResolutions,
+  readBunnyStreamConfigSafe,
+} from './bunny-stream';
 
 export interface CheckVodJobStatusRequest {
   videoId: string;
 }
 
 export const checkVodJobStatus = onCall(
-  { cors: allowedOrigins },
+  { cors: allowedOrigins, secrets: [bunnyStreamConfig] },
   async (request) => {
     await assertAdmin(request);
 
@@ -35,7 +43,51 @@ export const checkVodJobStatus = onCall(
     const video = firestoreDocToVideoItem(videoSnap);
     let updatedStatus = video.vodStatus;
     let vodError: string | undefined = video.vodError;
+    let updatedBunnyStatus = video.bunnyStatus;
+    let updatedBunnyResolutions = video.bunnyResolutions;
+    let updatedBunnyStorageSizeBytes = video.bunnyStorageSizeBytes;
+    let updatedBunnyError = video.bunnyError;
+    let updatedDurationSeconds = video.durationSeconds;
     const nowIso = new Date().toISOString();
+
+    // If this video has a Bunny Stream video GUID and Bunny is configured, refresh live status
+    const bunnyConfig = readBunnyStreamConfigSafe();
+    if (video.bunnyVideoId && bunnyConfig) {
+      try {
+        const remote = await getBunnyVideo(bunnyConfig, video.bunnyVideoId);
+        if (remote) {
+          updatedBunnyStatus = mapBunnyApiStatusToVodStatus(remote.status);
+          const parsedRes = parseBunnyResolutions(remote.availableResolutions);
+          if (parsedRes.length > 0) {
+            updatedBunnyResolutions = parsedRes;
+          }
+          if (typeof remote.storageSize === 'number' && remote.storageSize >= 0) {
+            updatedBunnyStorageSizeBytes = remote.storageSize;
+          }
+          if (
+            (!updatedDurationSeconds || updatedDurationSeconds <= 0) &&
+            typeof remote.length === 'number' &&
+            remote.length > 0
+          ) {
+            updatedDurationSeconds = Math.round(remote.length);
+          }
+          updatedBunnyError =
+            updatedBunnyStatus === VodStatus.Failed
+              ? remote.transcodingMessages?.find((m) => m.message?.trim())?.message?.trim() ||
+                'Bunny Stream transcoding failed.'
+              : '';
+
+          if (!video.manifestUrl && video.bunnyUseForPlayback) {
+            updatedStatus = updatedBunnyStatus;
+            if (updatedBunnyError) {
+              vodError = updatedBunnyError;
+            }
+          }
+        }
+      } catch (err) {
+        logger.warn('Error querying Bunny Stream video status:', err);
+      }
+    }
 
     // If job is in progress and has a GCP job ID, check live status via Transcoder API
     if (
@@ -105,11 +157,26 @@ export const checkVodJobStatus = onCall(
       }
     }
 
-    await videoRef.update({
+    const updatePayload: Record<string, unknown> = {
       vodStatus: updatedStatus,
       vodError: vodError || '',
-      lastUpdated: admin.firestore.FieldValue.serverTimestamp(),
-    });
+      lastUpdated: FieldValue.serverTimestamp(),
+    };
+    if (video.bunnyVideoId) {
+      if (updatedBunnyStatus) updatePayload['bunnyStatus'] = updatedBunnyStatus;
+      if (updatedBunnyResolutions && updatedBunnyResolutions.length > 0) {
+        updatePayload['bunnyResolutions'] = updatedBunnyResolutions;
+      }
+      if (typeof updatedBunnyStorageSizeBytes === 'number') {
+        updatePayload['bunnyStorageSizeBytes'] = updatedBunnyStorageSizeBytes;
+      }
+      updatePayload['bunnyError'] = updatedBunnyError || '';
+      if (updatedDurationSeconds && updatedDurationSeconds !== video.durationSeconds) {
+        updatePayload['durationSeconds'] = updatedDurationSeconds;
+      }
+    }
+
+    await videoRef.update(updatePayload);
 
     // Sync to source upload item if present
     if (video.sourceMemberDocId && video.sourceUploadDocId) {
@@ -133,6 +200,9 @@ export const checkVodJobStatus = onCall(
       vodStatus: updatedStatus,
       vodJobId: video.vodJobId || '',
       vodError: vodError || '',
+      bunnyStatus: updatedBunnyStatus,
+      bunnyResolutions: updatedBunnyResolutions,
+      bunnyError: updatedBunnyError || '',
     };
   },
 );

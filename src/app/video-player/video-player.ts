@@ -72,6 +72,16 @@ export interface StreamingStats {
   resolutionLadder: ResolutionSizeEstimate[];
 }
 
+/**
+ * Strips ephemeral Bunny CDN directory tokens (`/bcdn_token=.../`) when forming
+ * the local browser CacheStorage key so rewatching a video across sessions hits
+ * the same cached `.ts` segments instead of storing duplicate copies.
+ * The original tokenized URL is still used for network fetches.
+ */
+export function normalizeHlsSegmentCacheKey(url: string): string {
+  return url.replace(/\/bcdn_token=[^/]+(?=\/)/, '');
+}
+
 // Custom on-device CacheStorage Fragment Loader for instant offline replay and fast streaming
 export class CachedHlsFragmentLoader extends (Hls.DefaultConfig.loader as any) {
   constructor(config: any) {
@@ -88,11 +98,12 @@ export class CachedHlsFragmentLoader extends (Hls.DefaultConfig.loader as any) {
         url.includes('.ts') ||
         url.includes('.m4s') ||
         (url.includes('.mp4') && !url.includes('.m3u8'));
+      const cacheKey = normalizeHlsSegmentCacheKey(url);
 
       if (typeof window !== 'undefined' && 'caches' in window && isSegment) {
         try {
           const cache = await caches.open('ilc-vod-segment-cache-v1');
-          const match = await cache.match(url);
+          const match = await cache.match(cacheKey);
           if (match) {
             const buf = await match.arrayBuffer();
             const now = performance.now();
@@ -130,7 +141,7 @@ export class CachedHlsFragmentLoader extends (Hls.DefaultConfig.loader as any) {
                   'Cache-Control': 'public, max-age=31536000',
                 },
               });
-              await cache.put(url, resToCache);
+              await cache.put(cacheKey, resToCache);
             } catch {
               // Ignore cache write errors
             }
