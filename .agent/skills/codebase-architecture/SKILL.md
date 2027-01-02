@@ -35,9 +35,10 @@ to the relevant files instead of re-exploring.
 ### Video on Demand (VOD) & Class Video Library
 | Aspect | Where |
 |---|---|
-| `VideoItem`, `VideoGrant`, `VideoProgress`, `VodAccessTier`, `VodStatus` | [functions/src/data-model/vod.ts](../../functions/src/data-model/vod.ts) |
+| `VideoItem`, `VideoGrant`, `VideoProgress`, `VodAccessTier`, `VodStatus`, `VodPlaybackSource` | [functions/src/data-model/vod.ts](../../functions/src/data-model/vod.ts) |
 | Streaming Session & Access Verification (`getVideoPlaybackSession`) | [functions/src/vod/get-playback-session.ts](../../functions/src/vod/get-playback-session.ts) |
-| Transcoding Pipeline (GCP Transcoder API, Cloud Pub/Sub) | [functions/src/vod/transcode-video.ts](../../functions/src/vod/transcode-video.ts), [functions/src/vod/on-transcode-finished.ts](../../functions/src/vod/on-transcode-finished.ts) |
+| Bunny Stream Adaptive HLS Signing, Webhook & Staged Migration CLI (`pnpm bunny:migrate`) | [functions/src/vod/bunny-stream.ts](../../functions/src/vod/bunny-stream.ts), [functions/src/vod/bunny-webhook.ts](../../functions/src/vod/bunny-webhook.ts), [scripts/bunny-migrate-videos.ts](../../scripts/bunny-migrate-videos.ts), [docs/bunny-stream-migration.md](../../docs/bunny-stream-migration.md) |
+| Transcoding Pipeline (Bunny Stream / GCP Transcoder API, Cloud Pub/Sub) | [functions/src/vod/transcode-video.ts](../../functions/src/vod/transcode-video.ts), [functions/src/vod/on-transcode-finished.ts](../../functions/src/vod/on-transcode-finished.ts) |
 | Resumable Chunked Upload Engine (`ResumableUploadService`) | [src/app/manage-vod-upload/resumable-upload.service.ts](../../src/app/manage-vod-upload/resumable-upload.service.ts) |
 | VOD Upload Console with Multi-Part Series & Pause/Resume (`/manage-vod/upload`) | [src/app/manage-vod-upload/](../../src/app/manage-vod-upload/) |
 | Unified Catalog Component (`mode="vod"` \| `"class_library"`) | [src/app/videos-catalog/](../../src/app/videos-catalog/) |

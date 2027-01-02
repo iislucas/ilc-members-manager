@@ -4,17 +4,24 @@
  */
 
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
+import * as logger from 'firebase-functions/logger';
 import * as admin from 'firebase-admin';
 import { assertAdmin, allowedOrigins, recordTombstone, recordDeletionLog } from '../common';
+import { FirestoreCollection } from '../data-model/collections';
 import { DeletionSource, DeletionLogActor } from '../data-model/deletion-logs';
 import { firestoreDocToVideoItem, VideoItemFsDoc, VodStatus } from '../data-model/vod';
+import {
+  bunnyStreamConfig,
+  deleteBunnyVideo,
+  readBunnyStreamConfigSafe,
+} from './bunny-stream';
 
 export interface DeleteVideoRequest {
   videoId: string;
 }
 
 export const deleteVideoFromCatalog = onCall(
-  { cors: allowedOrigins },
+  { cors: allowedOrigins, secrets: [bunnyStreamConfig] },
   async (request) => {
     const adminMember = await assertAdmin(request);
     const actor: DeletionLogActor = {
@@ -29,11 +36,27 @@ export const deleteVideoFromCatalog = onCall(
     }
 
     const db = admin.firestore();
-    const videoRef = db.collection('videos').doc(data.videoId);
+    const videoRef = db.collection(FirestoreCollection.Videos).doc(data.videoId);
     const videoSnap = await videoRef.get();
 
     if (videoSnap.exists) {
       const video = firestoreDocToVideoItem(videoSnap);
+
+      if (video.bunnyVideoId) {
+        const bunnyConfig = readBunnyStreamConfigSafe();
+        if (bunnyConfig) {
+          try {
+            await deleteBunnyVideo(bunnyConfig, video.bunnyVideoId);
+          } catch (err) {
+            logger.warn('Best-effort Bunny Stream delete failed during catalog removal:', {
+              videoId: data.videoId,
+              bunnyVideoId: video.bunnyVideoId,
+              err,
+            });
+          }
+        }
+      }
+
       if (video.sourceMemberDocId && video.sourceUploadDocId) {
         const uploadRef = db
           .collection('members')

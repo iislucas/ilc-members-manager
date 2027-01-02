@@ -30,7 +30,9 @@ import Hls from 'hls.js';
 import { VideoItem } from '../../../functions/src/data-model/vod';
 import { IconComponent } from '../icons/icon.component';
 import { SpinnerComponent } from '../spinner/spinner.component';
-import { fixFirebaseHlsUrl } from '../utils';
+import { fixFirebaseHlsUrl, normalizeHlsSegmentCacheKey } from '../utils';
+
+export { normalizeHlsSegmentCacheKey };
 
 export interface QualityLevel {
   id: number; // -1 for Auto, 0..N for explicit levels
@@ -88,11 +90,12 @@ export class CachedHlsFragmentLoader extends (Hls.DefaultConfig.loader as any) {
         url.includes('.ts') ||
         url.includes('.m4s') ||
         (url.includes('.mp4') && !url.includes('.m3u8'));
+      const cacheKey = normalizeHlsSegmentCacheKey(url);
 
       if (typeof window !== 'undefined' && 'caches' in window && isSegment) {
         try {
           const cache = await caches.open('ilc-vod-segment-cache-v1');
-          const match = await cache.match(url);
+          const match = await cache.match(cacheKey);
           if (match) {
             const buf = await match.arrayBuffer();
             const now = performance.now();
@@ -130,7 +133,7 @@ export class CachedHlsFragmentLoader extends (Hls.DefaultConfig.loader as any) {
                   'Cache-Control': 'public, max-age=31536000',
                 },
               });
-              await cache.put(url, resToCache);
+              await cache.put(cacheKey, resToCache);
             } catch {
               // Ignore cache write errors
             }
@@ -245,6 +248,8 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
   bufferAheadSeconds = signal<number>(0);
   droppedFrames = signal<number>(0);
   totalFrames = signal<number>(0);
+  private lastProgressTime = 0;
+  private lastProgressBufferEnd = 0;
 
   // Quality Levels
   availableQualities = signal<QualityLevel[]>([]);
@@ -429,6 +434,8 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
     this.currentResolutionLabel.set('Auto');
     this.isBuffering.set(false);
     this.isPlaying.set(false);
+    this.lastProgressTime = performance.now();
+    this.lastProgressBufferEnd = 0;
     this.pendingSeekPosition =
       this.initialPositionSeconds > 0 ? this.initialPositionSeconds : null;
 
@@ -675,6 +682,7 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
 
       this.hls.on(Hls.Events.MANIFEST_PARSED, (event, data) => {
         this.updateQualityLevels(data.levels);
+        video.playbackRate = this.playbackRate();
         if (this.pendingSeekPosition !== null) {
           video.currentTime = this.pendingSeekPosition;
           this.pendingSeekPosition = null;
@@ -782,8 +790,8 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
   }
 
   private setupNativeEvents(video: HTMLVideoElement): void {
-    let lastProgressTime = performance.now();
-    let lastProgressBufferEnd = 0;
+    this.lastProgressTime = performance.now();
+    this.lastProgressBufferEnd = 0;
 
     const applyPendingSeek = () => {
       if (this.pendingSeekPosition !== null && video.readyState >= 1) {
@@ -815,13 +823,13 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
       const totalBufferedSec = video.buffered.length > 0 ? video.buffered.end(video.buffered.length - 1) : 0;
       if (this.totalBytesDownloaded() === 0 || this.streamingEngine() !== 'HLS.js') {
         const now = performance.now();
-        const timeDeltaMs = Math.max(20, now - lastProgressTime);
+        const timeDeltaMs = Math.max(20, now - this.lastProgressTime);
         const estBitrateBps = this.currentBitrateMbps() > 0
           ? this.currentBitrateMbps() * 1000000
           : 2500000;
 
-        if (totalBufferedSec > lastProgressBufferEnd) {
-          const bufferDeltaSec = totalBufferedSec - lastProgressBufferEnd;
+        if (totalBufferedSec > this.lastProgressBufferEnd) {
+          const bufferDeltaSec = totalBufferedSec - this.lastProgressBufferEnd;
           const chunkBytes = Math.round(bufferDeltaSec * (estBitrateBps / 8));
           if (chunkBytes > 0) {
             this.totalBytesDownloaded.update((p) => p + chunkBytes);
@@ -832,8 +840,8 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
               this.currentBitrateMbps.set(mbps);
             }
           }
-          lastProgressBufferEnd = totalBufferedSec;
-          lastProgressTime = now;
+          this.lastProgressBufferEnd = totalBufferedSec;
+          this.lastProgressTime = now;
         }
       }
 

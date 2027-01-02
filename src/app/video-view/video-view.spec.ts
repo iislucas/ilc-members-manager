@@ -10,7 +10,7 @@ import { DataManagerService } from '../data-manager.service';
 import { FirebaseStateService } from '../firebase-state.service';
 import { RoutingService } from '../routing.service';
 import { StripeService } from '../stripe.service';
-import { initVideoItem, VideoItem, VideoTimeRange, VodAccessTier, VodStatus, VideoGrant, VideoGrantKind } from '../../../functions/src/data-model/vod';
+import { initVideoItem, VideoItem, VideoTimeRange, VodAccessTier, VodPlaybackSource, VodPreferredPlaybackSource, VodStatus, VideoGrant, VideoGrantKind } from '../../../functions/src/data-model/vod';
 import { initMailSettings, MailSendingStatus, MailSettings } from '../../../functions/src/data-model/mail';
 import { signal, WritableSignal } from '@angular/core';
 import { Views } from '../app.config';
@@ -43,6 +43,7 @@ describe('VideoViewComponent', () => {
         };
         urlParams: {
           purchase_success: WritableSignal<string>;
+          source: WritableSignal<string>;
         };
       };
     };
@@ -104,6 +105,7 @@ describe('VideoViewComponent', () => {
           },
           urlParams: {
             purchase_success: signal(''),
+            source: signal(''),
           },
         },
       },
@@ -1096,6 +1098,125 @@ describe('VideoViewComponent', () => {
       checkBtn.click();
       await fixture.whenStable();
       expect(mockDataService.getVideoPlaybackSession).toHaveBeenCalledWith('v100');
+    });
+  });
+
+  describe('Admin Bunny Stream Canary Switcher', () => {
+    it('hides the Bunny playback source bar from non-admin users even when Bunny is staged', async () => {
+      mockFirebaseState.user.set({ isAdmin: false, member: { docId: 'm1' } });
+      mockDataService.getVideoById.mockResolvedValue({
+        ...initVideoItem(),
+        docId: 'v100',
+        title: 'Canary Video',
+        accessTier: VodAccessTier.Public,
+        vodStatus: VodStatus.Ready,
+        manifestUrl: 'https://firebasestorage.googleapis.com/v0/b/proj/o/v.mp4?alt=media',
+        bunnyVideoId: 'bunny-guid-1',
+        bunnyStatus: VodStatus.Ready,
+        bunnyUseForPlayback: false,
+      });
+      mockDataService.getVideoPlaybackSession.mockResolvedValue({
+        authorized: true,
+        manifestUrl: 'https://firebasestorage.googleapis.com/v0/b/proj/o/v.mp4?alt=media',
+        playbackSource: VodPlaybackSource.Firebase,
+        hasBunnyStream: true,
+        bunnyStatus: VodStatus.Ready,
+      });
+
+      await component.ngOnInit();
+      fixture.detectChanges();
+
+      const el = fixture.nativeElement as HTMLElement;
+      expect(el.querySelector('.admin-playback-source-bar')).toBeNull();
+    });
+
+    it('renders the admin playback source bar, switches between Bunny HLS and Firebase, and uses Bunny resolutions', async () => {
+      mockFirebaseState.user.set({ isAdmin: true, member: { docId: 'admin1' } });
+      const stagedVideo: VideoItem = {
+        ...initVideoItem(),
+        docId: 'v100',
+        title: 'Canary Video',
+        accessTier: VodAccessTier.Public,
+        vodStatus: VodStatus.Ready,
+        manifestUrl: 'https://firebasestorage.googleapis.com/v0/b/proj/o/v.mp4?alt=media',
+        bunnyVideoId: 'bunny-guid-1',
+        bunnyStatus: VodStatus.Ready,
+        bunnyUseForPlayback: false,
+        bunnyResolutions: ['360p', '720p', '1080p'],
+      };
+      mockDataService.getVideoById.mockResolvedValue(stagedVideo);
+      mockDataService.getVideoPlaybackSession.mockResolvedValueOnce({
+        authorized: true,
+        manifestUrl: 'https://firebasestorage.googleapis.com/v0/b/proj/o/v.mp4?alt=media',
+        playbackSource: VodPlaybackSource.Firebase,
+        hasBunnyStream: true,
+        bunnyStatus: VodStatus.Ready,
+      });
+
+      await component.ngOnInit();
+      fixture.detectChanges();
+
+      const el = fixture.nativeElement as HTMLElement;
+      const bar = el.querySelector('.admin-playback-source-bar');
+      expect(bar).toBeTruthy();
+      expect(bar?.textContent).toContain('Firebase Storage');
+      expect(bar?.textContent).toContain('Staged (regular users still on Firebase)');
+
+      // Switch to Bunny HLS
+      mockDataService.getVideoPlaybackSession.mockResolvedValueOnce({
+        authorized: true,
+        manifestUrl: 'https://vz-test.b-cdn.net/bcdn_token=HS256-abc&expires=999/bunny-guid-1/playlist.m3u8',
+        playbackSource: VodPlaybackSource.Bunny,
+        hasBunnyStream: true,
+        bunnyStatus: VodStatus.Ready,
+      });
+      component.currentPlayerTime.set(42);
+      await component.switchPlaybackSource(VodPlaybackSource.Bunny);
+      fixture.detectChanges();
+
+      expect(mockDataService.getVideoPlaybackSession).toHaveBeenLastCalledWith(
+        'v100',
+        VodPreferredPlaybackSource.Bunny,
+      );
+      expect(component.activePlaybackSource()).toBe(VodPlaybackSource.Bunny);
+      expect(component.initialPositionSeconds()).toBe(42);
+      expect(component.activeManifestUrl()).toContain('/bunny-guid-1/playlist.m3u8');
+      expect(component.getVideoResolutions(stagedVideo)).toEqual(['360p', '720p', '1080p']);
+      expect(bar?.textContent).toContain('Bunny HLS (Adaptive)');
+    });
+
+    it('honors ?source=bunny query parameter on initial load', async () => {
+      mockFirebaseState.user.set({ isAdmin: true, member: { docId: 'admin1' } });
+      mockRoutingService.signals.videoView.urlParams.source.set('bunny');
+      mockDataService.getVideoPlaybackSession.mockResolvedValueOnce({
+        authorized: true,
+        manifestUrl: 'https://vz-test.b-cdn.net/guid-1/playlist.m3u8',
+        playbackSource: VodPlaybackSource.Bunny,
+        hasBunnyStream: true,
+        bunnyStatus: VodStatus.Ready,
+      });
+
+      await component.ngOnInit();
+      expect(mockDataService.getVideoPlaybackSession).toHaveBeenCalledWith(
+        'v100',
+        VodPreferredPlaybackSource.Bunny,
+      );
+    });
+
+    it('shows a stream-unavailable notice instead of Access Restricted when authorized but manifestUrl is empty', async () => {
+      mockFirebaseState.user.set({ isAdmin: false, member: { docId: 'm1' } });
+      mockDataService.getVideoPlaybackSession.mockResolvedValue({
+        authorized: true,
+        manifestUrl: '',
+        playbackSource: VodPlaybackSource.Firebase,
+      });
+
+      await component.ngOnInit();
+      fixture.detectChanges();
+
+      const el = fixture.nativeElement as HTMLElement;
+      expect(el.textContent).toContain('Video Stream Temporarily Unavailable');
+      expect(el.textContent).not.toContain('Access Restricted');
     });
   });
 });
